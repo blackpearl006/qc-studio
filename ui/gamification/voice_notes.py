@@ -1207,6 +1207,7 @@ class PendingTranscriptionManager:
 WALKIE_TALKIE_RECORDER_JS = """\
 export const TARGET_SAMPLE_RATE = 16000;
 export const DEFAULT_MAX_DURATION_SEC = 60;
+export const DEFAULT_MIC_TIMEOUT_MS = 2500;
 export const PREFERRED_MIME_TYPES = [
   "audio/webm;codecs=opus",
   "audio/webm",
@@ -1332,6 +1333,7 @@ export function bytesToBase64(bytes) {
 export function createWalkieTalkieRecorder({
   maxDurationSec = DEFAULT_MAX_DURATION_SEC,
   targetSampleRate = TARGET_SAMPLE_RATE,
+  micTimeoutMs = DEFAULT_MIC_TIMEOUT_MS,
   slotToken = "",
   setTriggerValue = null,
   onLevel = null,
@@ -1339,8 +1341,11 @@ export function createWalkieTalkieRecorder({
   onError = null,
 } = {}) {
   const safeMaxDurationSec = Math.max(1, Math.min(DEFAULT_MAX_DURATION_SEC, Number(maxDurationSec) || DEFAULT_MAX_DURATION_SEC));
+  const parsedMicTimeoutMs = Number(micTimeoutMs);
+  const safeMicTimeoutMs = Number.isFinite(parsedMicTimeoutMs) && parsedMicTimeoutMs > 0 ? parsedMicTimeoutMs : DEFAULT_MIC_TIMEOUT_MS;
   let activeSlotToken = String(slotToken || "");
   let isRecording = false;
+  let isStarting = false;
   let cancelled = false;
   let mediaRecorder = null;
   let mediaStream = null;
@@ -1415,7 +1420,7 @@ export function createWalkieTalkieRecorder({
   }
 
   async function start(overrideSlotToken) {
-    if (isRecording) return false;
+    if (isRecording || isStarting) return false;
     const support = checkMicrophoneSupport();
     if (!support.supported) {
       emitError(support.reason, support.message);
@@ -1423,25 +1428,70 @@ export function createWalkieTalkieRecorder({
     }
 
     const capturedSlotToken = overrideSlotToken !== undefined ? String(overrideSlotToken || "") : activeSlotToken;
+    isStarting = true;
     cancelled = false;
     chunks = [];
 
+    let micTimedOut = false;
+    let micTimeoutTimer = null;
     try {
-      mediaStream = await globalThis.navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
+      const gumPromise = Promise.resolve().then(() =>
+        globalThis.navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        })
+      );
+      gumPromise.then(
+        (lateStream) => {
+          if ((micTimedOut || cancelled) && lateStream && typeof lateStream.getTracks === "function") {
+            for (const track of lateStream.getTracks()) {
+              try {
+                track.stop();
+              } catch (_err) {
+                // Ignore late track teardown errors.
+              }
+            }
+          }
         },
+        () => {}
+      );
+      const timeoutPromise = new Promise((_resolve, reject) => {
+        micTimeoutTimer = setTimeout(() => {
+          micTimedOut = true;
+          const timeoutErr = new Error("Microphone permission request timed out.");
+          timeoutErr.name = "TimeoutError";
+          reject(timeoutErr);
+        }, safeMicTimeoutMs);
       });
+      mediaStream = await Promise.race([gumPromise, timeoutPromise]);
     } catch (err) {
-      emitError("permission_denied", "Microphone access was denied or unavailable. Text notes remain available.", err);
+      isStarting = false;
+      if (micTimedOut) {
+        emitError("mic_timeout", "Mic unavailable — use Voice Note box", err);
+      } else {
+        emitError("permission_denied", "Microphone access was denied or unavailable. Text notes remain available.", err);
+      }
+      return false;
+    } finally {
+      if (micTimeoutTimer !== null) {
+        clearTimeout(micTimeoutTimer);
+        micTimeoutTimer = null;
+      }
+    }
+
+    if (cancelled) {
+      isStarting = false;
+      cleanupAudioGraph();
       return false;
     }
 
     const AudioCtxCtor = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!AudioCtxCtor) {
+      isStarting = false;
       cleanupAudioGraph();
       emitError("unsupported_audio_context", "Web Audio API AudioContext is unavailable in this browser.");
       return false;
@@ -1456,6 +1506,7 @@ export function createWalkieTalkieRecorder({
         source.connect(analyser);
       }
     } catch (err) {
+      isStarting = false;
       cleanupAudioGraph();
       closeAudioContext();
       emitError("audio_context_error", "Could not initialize audio capture graph.", err);
@@ -1464,6 +1515,7 @@ export function createWalkieTalkieRecorder({
 
     const MediaRecorderCtor = globalThis.MediaRecorder;
     if (!MediaRecorderCtor) {
+      isStarting = false;
       cleanupAudioGraph();
       closeAudioContext();
       emitError("unsupported_media_recorder", "MediaRecorder is unavailable in this browser.");
@@ -1474,6 +1526,7 @@ export function createWalkieTalkieRecorder({
     try {
       mediaRecorder = mimeType ? new MediaRecorderCtor(mediaStream, { mimeType }) : new MediaRecorderCtor(mediaStream);
     } catch (err) {
+      isStarting = false;
       cleanupAudioGraph();
       closeAudioContext();
       emitError("recorder_init_failed", "Could not initialize MediaRecorder.", err);
@@ -1539,6 +1592,7 @@ export function createWalkieTalkieRecorder({
     };
 
     startedAtMs = Date.now();
+    isStarting = false;
     isRecording = true;
     mediaRecorder.start();
     startMeterLoop();

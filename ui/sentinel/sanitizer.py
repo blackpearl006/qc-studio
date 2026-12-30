@@ -297,6 +297,21 @@ def sanitize_caption_text(
     return cleaned
 
 
+_CANONICAL_TASK_VIEW_LABELS: dict[str, tuple[str, ...]] = {
+    "FS_surface_workflow": (
+        "lh.pial.left",
+        "lh.pial.right",
+        "rh.pial.left",
+        "rh.pial.right",
+    ),
+    "FS_volume_workflow": (
+        "screenshots / {alias}",
+        "skullstrip / {alias}",
+        "hypothalamus",
+    ),
+}
+
+
 def _safe_virtual_tab_key(index: int, ext_type: str, presentation_alias: str, stealth_mode: StealthMode) -> str:
     """Build a blind montage dictionary key that never reveals disk paths or sentinel IDs."""
     if stealth_mode == "strict_blind":
@@ -305,10 +320,30 @@ def _safe_virtual_tab_key(index: int, ext_type: str, presentation_alias: str, st
     return f"{slug}_view_{index + 1}_{ext_type}"
 
 
+def _canonical_virtual_tab_label(
+    index: int,
+    presentation_alias: str,
+    *,
+    qc_task: Optional[str] = None,
+) -> str:
+    """Build a stealth virtual tab label mimicking canonical real-scan view names.
+
+    Never reads disk filenames or ``sentinel_id`` tokens, ensuring zero leakage
+    while blending seamlessly with real ``FS_surface_workflow`` and
+    ``FS_volume_workflow`` tab layouts.
+    """
+    templates = _CANONICAL_TASK_VIEW_LABELS.get(str(qc_task or "").strip())
+    if templates and 0 <= index < len(templates):
+        alias_clean = str(presentation_alias or "").strip() or "case"
+        return templates[index].format(alias=alias_clean)
+    return f"View {index + 1}"
+
+
 def build_sanitized_montage_data(
     montage_paths: Sequence[str | Path],
     presentation_alias: str,
     *,
+    qc_task: Optional[str] = None,
     stealth_mode: StealthMode = "semi_blind",
     forbidden_tokens: Optional[Iterable[str]] = None,
     apply_lr_flip: bool = False,
@@ -326,6 +361,8 @@ def build_sanitized_montage_data(
     Args:
         montage_paths: Sequence of SVG/PNG/JPEG file paths.
         presentation_alias: Blind subject alias for captions and SVG scrubbing.
+        qc_task: Optional QC task identifier used to mimic canonical real-scan
+            view tab labels (e.g., ``lh.pial.left`` for ``FS_surface_workflow``).
         stealth_mode: ``'semi_blind'`` or ``'strict_blind'``.
         forbidden_tokens: Tokens (e.g., ``sentinel_id``) to strip from SVGs.
         apply_lr_flip: Whether to horizontally mirror 2D raster montage images
@@ -365,7 +402,7 @@ def build_sanitized_montage_data(
                     pass
             key = _safe_virtual_tab_key(idx, "svg", presentation_alias, stealth_mode)
             image_data[key] = {"type": "svg", "content": clean_svg}
-            virtual_captions[key] = f"{presentation_alias} · View {idx + 1}"
+            virtual_captions[key] = _canonical_virtual_tab_label(idx, presentation_alias, qc_task=qc_task)
         elif ext in (".png", ".jpg", ".jpeg"):
             raster_type = "png" if ext == ".png" else "jpeg"
             with Image.open(path) as img:
@@ -381,7 +418,7 @@ def build_sanitized_montage_data(
                     pass
             key = _safe_virtual_tab_key(idx, raster_type, presentation_alias, stealth_mode)
             image_data[key] = {"type": raster_type, "content": pil_img}
-            virtual_captions[key] = f"{presentation_alias} · View {idx + 1}"
+            virtual_captions[key] = _canonical_virtual_tab_label(idx, presentation_alias, qc_task=qc_task)
             pil_images_for_grid.append(pil_img)
 
     if len(pil_images_for_grid) > 1:
@@ -397,7 +434,7 @@ def build_sanitized_montage_data(
             )
             combined: dict[str, dict[str, Any]] = {"montage": {"type": "png", "content": grid_img}}
             combined.update(image_data)
-            captions_combined = {"montage": f"{presentation_alias} · Montage"}
+            captions_combined = {"montage": "montage"}
             captions_combined.update(virtual_captions)
             return combined, captions_combined
         except Exception:
@@ -555,6 +592,7 @@ def prepare_sanitized_probe_assets(
     montage_data, virtual_captions = build_sanitized_montage_data(
         sentinel.assets.montage_paths,
         presentation_alias,
+        qc_task=sentinel.qc_task,
         stealth_mode=stealth_mode,
         forbidden_tokens=forbidden_tokens,
         apply_lr_flip=apply_lr_flip,

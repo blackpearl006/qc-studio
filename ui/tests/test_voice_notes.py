@@ -739,6 +739,31 @@ class TestRenderCoreVoiceNoteInput:
         assert render_core_voice_note_input(context=ctx, router=router, st_module=MagicMock()) is None
 
 
+def _run_walkie_talkie_node_scenario(scenario_js: str) -> str:
+    """Execute an isolated Node.js ESM test snippet against WALKIE_TALKIE_RECORDER_JS."""
+    harness = f"""
+import assert from "node:assert/strict";
+
+const source = {json.dumps(WALKIE_TALKIE_RECORDER_JS)};
+const dataUrl = "data:text/javascript;base64," + Buffer.from(source, "utf8").toString("base64");
+const mod = await import(dataUrl);
+
+function setNavigator(value) {{
+  Object.defineProperty(globalThis, "navigator", {{ value, configurable: true, writable: true }});
+}}
+
+{scenario_js}
+"""
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", harness],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Node harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    return proc.stdout
+
+
 class TestWalkieTalkieRecorderJs:
     """Syntax and Node.js runtime verification for WALKIE_TALKIE_RECORDER_JS."""
 
@@ -746,6 +771,9 @@ class TestWalkieTalkieRecorderJs:
         assert "ScriptProcessorNode" not in WALKIE_TALKIE_RECORDER_JS
         for token in (
             "export function createWalkieTalkieRecorder",
+            "DEFAULT_MIC_TIMEOUT_MS",
+            "micTimeoutMs",
+            "Promise.race",
             "isSecureContext",
             "mediaDevices",
             "getUserMedia",
@@ -763,120 +791,119 @@ class TestWalkieTalkieRecorderJs:
             assert token in WALKIE_TALKIE_RECORDER_JS
 
     @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
-    def test_js_esm_syntax_and_16khz_wav_roundtrip_in_node(self, tmp_path: Path):
-        """Verify ESM syntax, insecure-context guard, 48kHz->16kHz resample, and Python WAV compatibility."""
-        harness = f"""
-import assert from "node:assert/strict";
+    def test_walkie_talkie_js_exports_valid_esm_and_secure_context_guard(self):
+        """Verify ESM exports, default timeout constant, and insecure HTTP LAN rejection."""
+        stdout = _run_walkie_talkie_node_scenario(
+            """
+assert.equal(typeof mod.createWalkieTalkieRecorder, "function");
+assert.equal(typeof mod.checkMicrophoneSupport, "function");
+assert.equal(typeof mod.selectSupportedMimeType, "function");
+assert.equal(typeof mod.resampleToMono16k, "function");
+assert.equal(typeof mod.encodeMonoPcm16Wav, "function");
+assert.equal(mod.DEFAULT_MIC_TIMEOUT_MS, 2500);
 
-const source = {json.dumps(WALKIE_TALKIE_RECORDER_JS)};
-const dataUrl = "data:text/javascript;base64," + Buffer.from(source, "utf8").toString("base64");
-const mod = await import(dataUrl);
-
-// 1. Insecure HTTP LAN context must surface a friendly error and refuse to record.
-function setNavigator(value) {{
-  Object.defineProperty(globalThis, "navigator", {{ value, configurable: true, writable: true }});
-}}
-globalThis.window = {{ isSecureContext: false }};
-setNavigator({{ mediaDevices: {{ getUserMedia: async () => ({{ getTracks: () => [] }}) }} }});
+globalThis.window = { isSecureContext: false };
+setNavigator({ mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } });
 const errors = [];
-const blockedRec = mod.createWalkieTalkieRecorder({{
+const blockedRec = mod.createWalkieTalkieRecorder({
   maxDurationSec: 60,
   slotToken: "slot-insecure",
   onError: (err) => errors.push(err),
-}});
+});
 assert.equal(blockedRec.isSupported().supported, false);
 assert.equal(await blockedRec.start(), false);
 assert.equal(errors.length, 1);
 assert.equal(errors[0].code, "insecure_context");
 assert.match(errors[0].message, /https|localhost|SSH/i);
 
-// 2. Secure context with mocked MediaRecorder + AudioContext (48 kHz stereo -> 16 kHz mono WAV).
-globalThis.window = {{ isSecureContext: true }};
-let stoppedTracks = 0;
-setNavigator({{
-  mediaDevices: {{
-    getUserMedia: async () => ({{
-      getTracks: () => [{{ stop() {{ stoppedTracks += 1; }} }}],
-    }}),
-  }},
-}});
+assert.equal(mod.checkMicrophoneSupport({ isSecureContext: true }, {}).reason, "unsupported_browser");
+console.log("ESM_GUARD_OK");
+"""
+        )
+        assert "ESM_GUARD_OK" in stdout
 
-class FakeMediaRecorder {{
-  static isTypeSupported(mime) {{
+    @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+    def test_walkie_talkie_js_resamples_48khz_to_valid_16khz_wav(self, tmp_path: Path):
+        """Verify 48 kHz stereo -> 16 kHz mono PCM-16 WAV encoding and Python roundtrip."""
+        stdout = _run_walkie_talkie_node_scenario(
+            """
+globalThis.window = { isSecureContext: true };
+let stoppedTracks = 0;
+setNavigator({
+  mediaDevices: {
+    getUserMedia: async () => ({
+      getTracks: () => [{ stop() { stoppedTracks += 1; } }],
+    }),
+  },
+});
+
+class FakeMediaRecorder {
+  static isTypeSupported(mime) {
     return mime === "audio/mp4";
-  }}
-  constructor(_stream, opts = {{}}) {{
+  }
+  constructor(_stream, opts = {}) {
     this.mimeType = opts.mimeType || "";
     this.state = "inactive";
-  }}
-  start() {{
+  }
+  start() {
     this.state = "recording";
-  }}
-  stop() {{
+  }
+  stop() {
     this.state = "inactive";
-    this.ondataavailable?.({{ data: new Blob([new Uint8Array([1, 2, 3, 4])], {{ type: this.mimeType }}) }});
+    this.ondataavailable?.({ data: new Blob([new Uint8Array([1, 2, 3, 4])], { type: this.mimeType }) });
     this.onstop?.();
-  }}
-}}
+  }
+}
 globalThis.MediaRecorder = FakeMediaRecorder;
 
-// 0.25s stereo 48 kHz sine wave -> should resample cleanly to 4000 mono samples at 16 kHz.
+// 0.25s stereo 48 kHz sine wave -> resamples cleanly to 4000 mono samples at 16 kHz.
 const srcRate = 48000;
 const srcFrames = 12000;
 const left = new Float32Array(srcFrames);
 const right = new Float32Array(srcFrames);
-for (let i = 0; i < srcFrames; i += 1) {{
+for (let i = 0; i < srcFrames; i += 1) {
   const s = 0.5 * Math.sin((2 * Math.PI * 440 * i) / srcRate);
   left[i] = s;
   right[i] = s;
-}}
+}
 
 let audioCtxClosed = false;
-globalThis.AudioContext = class FakeAudioContext {{
-  createMediaStreamSource() {{
-    return {{ connect() {{}} }};
-  }}
-  createAnalyser() {{
-    return {{
+globalThis.AudioContext = class FakeAudioContext {
+  createMediaStreamSource() { return { connect() {} }; }
+  createAnalyser() {
+    return {
       fftSize: 64,
-      getByteTimeDomainData(arr) {{
-        arr.fill(160);
-      }},
-    }};
-  }}
-  async decodeAudioData() {{
-    return {{
+      getByteTimeDomainData(arr) { arr.fill(160); },
+    };
+  }
+  async decodeAudioData() {
+    return {
       numberOfChannels: 2,
       sampleRate: srcRate,
       length: srcFrames,
-      getChannelData(ch) {{
-        return ch === 0 ? left : right;
-      }},
-    }};
-  }}
-  close() {{
-    audioCtxClosed = true;
-  }}
-}};
+      getChannelData(ch) { return ch === 0 ? left : right; },
+    };
+  }
+  close() { audioCtxClosed = true; }
+};
 
 const levels = [];
 const completed = [];
 const triggers = [];
-const rec = mod.createWalkieTalkieRecorder({{
+const rec = mod.createWalkieTalkieRecorder({
   maxDurationSec: 60,
   slotToken: "slot-js-roundtrip",
-  setTriggerValue: (name, val) => triggers.push({{ name, val }}),
+  setTriggerValue: (name, val) => triggers.push({ name, val }),
   onLevel: (lvl) => levels.push(lvl),
   onComplete: (payload) => completed.push(payload),
-  onError: (err) => {{ throw new Error("Unexpected error: " + JSON.stringify(err)); }},
-}});
+  onError: (err) => { throw new Error("Unexpected error: " + JSON.stringify(err)); },
+});
 
 assert.equal(mod.selectSupportedMimeType(FakeMediaRecorder), "audio/mp4");
 assert.equal(await rec.start(), true);
 assert.ok(levels.length >= 1 && levels[0].rms > 0);
 assert.equal(rec.stop(), true);
 
-// Wait a microtask tick for async onstop decode/encode pipeline.
 await new Promise((resolve) => setTimeout(resolve, 20));
 
 assert.equal(stoppedTracks, 1);
@@ -890,17 +917,10 @@ assert.equal(triggers[0].val.duration_sec, 0.25);
 
 console.log("PAYLOAD_JSON:" + JSON.stringify(triggers[0].val));
 """
-        proc = subprocess.run(
-            ["node", "--input-type=module", "-e", harness],
-            capture_output=True,
-            text=True,
-            check=False,
         )
-        assert proc.returncode == 0, f"Node harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
-        payload_line = next(line for line in proc.stdout.splitlines() if line.startswith("PAYLOAD_JSON:"))
+        payload_line = next(line for line in stdout.splitlines() if line.startswith("PAYLOAD_JSON:"))
         payload = json.loads(payload_line.removeprefix("PAYLOAD_JSON:"))
 
-        # Feed JS-generated base64 WAV directly into Python VoiceNoteRouter + stdlib wave!
         router = VoiceNoteRouter(tmp_path)
         ctx = VoiceSlotContext(
             slot_token="slot-js-roundtrip",
@@ -919,6 +939,47 @@ console.log("PAYLOAD_JSON:" + JSON.stringify(triggers[0].val));
             assert wav_file.getsampwidth() == 2
             assert wav_file.getframerate() == 16000
             assert wav_file.getnframes() == 4000
+
+    @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+    def test_walkie_talkie_js_get_user_media_timeout_guard(self):
+        """A hanging getUserMedia call fails cleanly on timeout and releases late tracks."""
+        stdout = _run_walkie_talkie_node_scenario(
+            """
+globalThis.window = { isSecureContext: true };
+let resolveLateStream = null;
+let lateTracksStopped = 0;
+setNavigator({
+  mediaDevices: {
+    getUserMedia: () => new Promise((resolve) => { resolveLateStream = resolve; }),
+  },
+});
+
+const errors = [];
+const rec = mod.createWalkieTalkieRecorder({
+  micTimeoutMs: 60,
+  slotToken: "slot-timeout",
+  onError: (err) => errors.push(err),
+});
+
+const t0 = Date.now();
+const started = await rec.start();
+const elapsedMs = Date.now() - t0;
+
+assert.equal(started, false);
+assert.equal(rec.isRecording(), false);
+assert.ok(elapsedMs < 1000, `Expected timeout quickly, took ${elapsedMs}ms`);
+assert.equal(errors.length, 1);
+assert.equal(errors[0].code, "mic_timeout");
+assert.equal(errors[0].message, "Mic unavailable — use Voice Note box");
+
+// If the hung permission prompt resolves later, tracks must still be torn down cleanly.
+resolveLateStream({ getTracks: () => [{ stop() { lateTracksStopped += 1; } }] });
+await new Promise((resolve) => setTimeout(resolve, 10));
+assert.equal(lateTracksStopped, 1);
+console.log("TIMEOUT_GUARD_OK");
+"""
+        )
+        assert "TIMEOUT_GUARD_OK" in stdout
 
 
 class TestTranscribeVoiceNotesScript:

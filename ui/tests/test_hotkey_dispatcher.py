@@ -356,111 +356,100 @@ class TestPriorityModeAndKillSwitch:
         assert r_locked.reason == "hotkeys_disabled"
 
 
+def _build_recording_handlers() -> tuple[list[tuple], ActionHandlers]:
+    """Create ActionHandlers wired to append invoked callback tuples into a shared log."""
+    log: list[tuple] = []
+    handlers = ActionHandlers(
+        on_rate=lambda rating, ev: log.append(("rate", rating)),
+        on_bulk_rate=lambda rating, ev: log.append(("bulk_rate", rating)),
+        on_prev_subject=lambda ev: log.append(("prev_subject",)),
+        on_next_subject=lambda ev: log.append(("next_subject",)),
+        on_commit_and_next=lambda ev: log.append(("commit_and_next", ev.page_dwell_ms)),
+        on_facet_step=lambda delta, ev: log.append(("facet_step", delta)),
+        on_task_step=lambda delta, ev: log.append(("task_step", delta)),
+        on_toggle_autoplay=lambda ev: log.append(("toggle_autoplay",)),
+        on_focus_notes=lambda ev: log.append(("focus_notes",)),
+        on_toggle_reference_guide=lambda ev: log.append(("toggle_reference_guide",)),
+        on_toggle_mute=lambda ev: log.append(("toggle_mute",)),
+        on_create_checkpoint=lambda ev: log.append(("create_checkpoint",)),
+        on_toggle_cheatsheet=lambda ev: log.append(("toggle_cheatsheet",)),
+        on_escape_or_blur=lambda ev: log.append(("escape_or_blur",)),
+        on_undo_last_action=lambda ev: log.append(("undo_last_action",)),
+    )
+    return log, handlers
+
+
 class TestAllActionHandlersDispatch:
     """Verify every canonical Tier-2 action invokes its injected callback cleanly."""
 
-    def test_dispatches_all_core_and_game_actions(self):
-        log = []
-        handlers = ActionHandlers(
-            on_rate=lambda rating, ev: log.append(("rate", rating)),
-            on_bulk_rate=lambda rating, ev: log.append(("bulk_rate", rating)),
-            on_prev_subject=lambda ev: log.append(("prev_subject",)),
-            on_next_subject=lambda ev: log.append(("next_subject",)),
-            on_commit_and_next=lambda ev: log.append(("commit_and_next", ev.page_dwell_ms)),
-            on_facet_step=lambda delta, ev: log.append(("facet_step", delta)),
-            on_task_step=lambda delta, ev: log.append(("task_step", delta)),
-            on_toggle_autoplay=lambda ev: log.append(("toggle_autoplay",)),
-            on_focus_notes=lambda ev: log.append(("focus_notes",)),
-            on_toggle_reference_guide=lambda ev: log.append(("toggle_reference_guide",)),
-            on_toggle_mute=lambda ev: log.append(("toggle_mute",)),
-            on_create_checkpoint=lambda ev: log.append(("create_checkpoint",)),
-            on_toggle_cheatsheet=lambda ev: log.append(("toggle_cheatsheet",)),
-            on_escape_or_blur=lambda ev: log.append(("escape_or_blur",)),
-            on_undo_last_action=lambda ev: log.append(("undo_last_action",)),
-        )
+    @pytest.mark.parametrize(
+        "action, combo, expected_call, expected_focus",
+        [
+            ("rate_pass", "1", ("rate", "PASS"), None),
+            ("rate_fail", "2", ("rate", "FAIL"), None),
+            ("rate_uncertain", "3", ("rate", "UNCERTAIN"), None),
+            ("bulk_rate_pass", "Shift+1", ("bulk_rate", "PASS"), None),
+            ("bulk_rate_fail", "Shift+2", ("bulk_rate", "FAIL"), None),
+            ("bulk_rate_uncertain", "Shift+3", ("bulk_rate", "UNCERTAIN"), None),
+            ("prev_subject", "ArrowLeft", ("prev_subject",), None),
+            ("next_subject", "ArrowRight", ("next_subject",), None),
+            ("commit_and_next", "Enter", ("commit_and_next", 3000), None),
+            ("facet_prev", "ArrowUp", ("facet_step", -1), None),
+            ("facet_next", "ArrowDown", ("facet_step", 1), None),
+            ("task_prev", "[", ("task_step", -1), None),
+            ("task_next", "]", ("task_step", 1), None),
+            ("toggle_autoplay", "Space", ("toggle_autoplay",), None),
+            ("focus_notes", "n", ("focus_notes",), {"seq": 1, "target": "notes"}),
+            ("toggle_reference_guide", "g", ("toggle_reference_guide",), None),
+            ("toggle_mute", "m", ("toggle_mute",), None),
+            ("create_checkpoint", "Mod+Shift+S", ("create_checkpoint",), None),
+            ("toggle_cheatsheet", "?", ("toggle_cheatsheet",), None),
+            ("escape_or_blur", "Esc", ("escape_or_blur",), {"seq": 1, "target": "blur"}),
+        ],
+    )
+    def test_dispatches_core_action(self, action, combo, expected_call, expected_focus):
+        log, handlers = _build_recording_handlers()
         dispatcher = HotkeyDispatcher(handlers=handlers)
 
-        core_actions = [
-            ("rate_pass", "1"),
-            ("rate_fail", "2"),
-            ("rate_uncertain", "3"),
-            ("bulk_rate_pass", "Shift+1"),
-            ("bulk_rate_fail", "Shift+2"),
-            ("bulk_rate_uncertain", "Shift+3"),
-            ("prev_subject", "ArrowLeft"),
-            ("next_subject", "ArrowRight"),
-            ("commit_and_next", "Enter"),
-            ("facet_prev", "ArrowUp"),
-            ("facet_next", "ArrowDown"),
-            ("task_prev", "["),
-            ("task_next", "]"),
-            ("toggle_autoplay", "Space"),
-            ("focus_notes", "n"),
-            ("toggle_reference_guide", "g"),
-            ("toggle_mute", "m"),
-            ("create_checkpoint", "Mod+Shift+S"),
-            ("toggle_cheatsheet", "?"),
-            ("escape_or_blur", "Esc"),
-        ]
-        seq = 0
-        focus_directives = []
-        for action, combo in core_actions:
-            seq += 1
-            res = dispatcher.dispatch(
-                _make_event(seq=seq, action=action, combo=combo, page_dwell_ms=3000),
-                expected_page_token="p1",
-            )
-            assert res.handled is True, f"Failed to handle {action}: {res}"
-            if res.focus_directive is not None:
-                focus_directives.append(res.focus_directive)
-
-        # NeuroRunner Emergency Detour maps to on_bulk_rate("FAIL") and undo maps to on_undo_last_action.
-        seq += 1
-        assert (
-            dispatcher.dispatch(
-                _make_event(seq=seq, action="runner_emergency_detour", combo="Shift+ArrowDown", input_mode=InputMode.GAMIFICATION_MODE),
-                expected_page_token="p1",
-                active_game_id="neuro_runner",
-            ).handled
-            is True
-        )
-        seq += 1
-        assert (
-            dispatcher.dispatch(
-                _make_event(seq=seq, action="undo_last_action", combo="Z", input_mode=InputMode.GAMIFICATION_MODE),
-                expected_page_token="p1",
-                active_game_id="neuro_runner",
-            ).handled
-            is True
+        res = dispatcher.dispatch(
+            _make_event(seq=1, action=action, combo=combo, page_dwell_ms=3000),
+            expected_page_token="p1",
         )
 
-        assert focus_directives == [
+        assert res.handled is True, f"Failed to handle {action}: {res}"
+        assert res.focus_directive == expected_focus
+        assert log == [expected_call]
+
+    @pytest.mark.parametrize(
+        "action, combo, active_game_id, expected_call",
+        [
+            ("runner_emergency_detour", "Shift+ArrowDown", "neuro_runner", ("bulk_rate", "FAIL")),
+            ("undo_last_action", "Z", "neuro_runner", ("undo_last_action",)),
+        ],
+    )
+    def test_dispatches_game_mode_action(self, action, combo, active_game_id, expected_call):
+        log, handlers = _build_recording_handlers()
+        dispatcher = HotkeyDispatcher(handlers=handlers)
+
+        res = dispatcher.dispatch(
+            _make_event(seq=1, action=action, combo=combo, input_mode=InputMode.GAMIFICATION_MODE),
+            expected_page_token="p1",
+            active_game_id=active_game_id,
+        )
+
+        assert res.handled is True, f"Failed to handle {action}: {res}"
+        assert log == [expected_call]
+
+    def test_focus_directive_seq_increments_across_focus_actions(self):
+        _, handlers = _build_recording_handlers()
+        dispatcher = HotkeyDispatcher(handlers=handlers)
+
+        r_notes = dispatcher.dispatch(_make_event(seq=1, action="focus_notes", combo="n"), expected_page_token="p1")
+        r_blur = dispatcher.dispatch(_make_event(seq=2, action="escape_or_blur", combo="Esc"), expected_page_token="p1")
+
+        assert [r_notes.focus_directive, r_blur.focus_directive] == [
             {"seq": 1, "target": "notes"},
             {"seq": 2, "target": "blur"},
-        ]
-        assert log == [
-            ("rate", "PASS"),
-            ("rate", "FAIL"),
-            ("rate", "UNCERTAIN"),
-            ("bulk_rate", "PASS"),
-            ("bulk_rate", "FAIL"),
-            ("bulk_rate", "UNCERTAIN"),
-            ("prev_subject",),
-            ("next_subject",),
-            ("commit_and_next", 3000),
-            ("facet_step", -1),
-            ("facet_step", 1),
-            ("task_step", -1),
-            ("task_step", 1),
-            ("toggle_autoplay",),
-            ("focus_notes",),
-            ("toggle_reference_guide",),
-            ("toggle_mute",),
-            ("create_checkpoint",),
-            ("toggle_cheatsheet",),
-            ("escape_or_blur",),
-            ("bulk_rate", "FAIL"),
-            ("undo_last_action",),
         ]
 
     def test_unregistered_handler_returns_unhandled_action(self):

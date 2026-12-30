@@ -45,6 +45,7 @@ from sentinel.sanitizer import (
     build_sanitized_iqm_payload,
     build_sanitized_montage_data,
     generate_presentation_alias,
+    prepare_sanitized_probe_assets,
     sanitize_nifti_bytes,
     sanitize_svg_content,
 )
@@ -313,6 +314,48 @@ class TestStealthSanitizer:
         assert len(dist_df) == orig_len + 1
         assert dist_df.iloc[-1]["bids_name"] == "sub-CMH8942"
         assert dist_df.iloc[-1]["snr_total"] == pytest.approx(12.5)
+
+    @pytest.mark.parametrize(
+        "qc_task, num_images, expected_labels",
+        [
+            ("FS_surface_workflow", 4, ["lh.pial.left", "lh.pial.right", "rh.pial.left", "rh.pial.right"]),
+            ("FS_volume_workflow", 3, ["screenshots / sub-ED95", "skullstrip / sub-ED95", "hypothalamus"]),
+            ("FS_preproc_workflow", 2, ["View 1", "View 2"]),
+            (None, 2, ["View 1", "View 2"]),
+        ],
+    )
+    def test_canonical_task_tab_labels_mimic_real_scans_without_leaks(self, tmp_path, qc_task, num_images, expected_labels):
+        paths = []
+        for idx in range(num_images):
+            img_path = tmp_path / f"sentinel_secret_007_sub-LEAK{idx}_diskname.png"
+            Image.new("RGB", (32, 24), color=(10 + idx * 10, 20, 30)).save(img_path)
+            paths.append(img_path)
+
+        if qc_task is not None:
+            item = SentinelItem(
+                sentinel_id="sentinel_secret_007",
+                pipeline="fsqc",
+                qc_task=qc_task,
+                difficulty="obvious",
+                assets=SentinelAssets(montage_paths=[str(p) for p in paths]),
+                ground_truth=SentinelGroundTruth(expected_final_qc="FAIL"),
+            )
+            prepared = prepare_sanitized_probe_assets(item, "sub-ED95", asset_root=tmp_path)
+            montage_data = prepared["montage_data"]
+            captions = prepared["virtual_captions"]
+        else:
+            montage_data, captions = build_sanitized_montage_data(
+                paths,
+                "sub-ED95",
+                forbidden_tokens=["sentinel_secret_007"],
+            )
+
+        view_keys = [key for key in montage_data if key != "montage"]
+        assert [captions[key] for key in view_keys] == expected_labels
+        for key, caption in captions.items():
+            for forbidden in ("sentinel_secret_007", "sentinel", "LEAK", "diskname", "·"):
+                assert forbidden not in key
+                assert forbidden not in caption
 
 
 class TestZeroContaminationFirewallAndStreamController:
