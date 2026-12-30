@@ -83,6 +83,8 @@ def test_plugin_satisfies_protocol_and_declares_all_slots():
     plugin = CortexRangePlugin()
     assert isinstance(plugin, GamificationPlugin)
     assert plugin.metadata.plugin_id == "cortex_range"
+    assert plugin.embeds_panel_controls is True
+    assert CortexRangePlugin.embeds_panel_controls is True
     assert plugin.metadata.supports_standalone_arcade is True
     assert plugin.metadata.supports_non_violent_policy is True
     assert set(plugin.metadata.supported_slots) == {
@@ -456,6 +458,89 @@ def test_handle_event_voice_note_remediation_navigation_and_completion():
     assert snap["fsm_state"] == "REMEDIATION"
 
 
+def test_scans_rated_and_shots_by_weapon_never_double_count_on_paired_events():
+    plugin = CortexRangePlugin()
+    plugin.handle_event(SessionStartedEvent(session_id="s1", rater_id="r1", pipeline="fsqc", qc_tasks=("FS_surface_workflow",)))
+
+    # Simulate two rifle shots on the same item where qc_viewer emits both RegionFlaggedEvent and RatingSubmittedEvent.
+    for target_id in ("L temp pole", "L banks sts"):
+        plugin.handle_event(
+            RegionFlaggedEvent(
+                session_id="s1",
+                item_token="itm_1",
+                qc_task="FS_surface_workflow",
+                target_id=target_id,
+                rating="FAIL",
+                weapon_class="rifle",
+            )
+        )
+        plugin.handle_event(
+            RatingSubmittedEvent(
+                session_id="s1",
+                item_token="itm_1",
+                qc_task="FS_surface_workflow",
+                final_qc="Mixed",
+                weapon_class="rifle",
+                target_scope="region_or_facet",
+            )
+        )
+
+    assert plugin.state.scans_rated == 1
+    assert plugin.state.shots_by_weapon == {"rifle": 2}
+
+    # Heavy bulk shot on same item adds heavy_bulk once and keeps scans_rated at 1 unique item.
+    plugin.handle_event(
+        RatingSubmittedEvent(
+            session_id="s1",
+            item_token="itm_1",
+            qc_task="FS_surface_workflow",
+            final_qc="FAIL",
+            weapon_class="heavy_bulk",
+            target_scope="whole_brain_bulk",
+        )
+    )
+    assert plugin.state.scans_rated == 1
+    assert plugin.state.shots_by_weapon == {"rifle": 2, "heavy_bulk": 1}
+
+    # Committing a second unique scan via explicit All-Clear navigation increments scans_rated to 2.
+    plugin.handle_event(NavigationEvent(session_id="s1", from_item_token="itm_2", to_item_token="itm_3", direction="next", committed=True))
+    assert plugin.state.scans_rated == 2
+
+
+def test_weapon_pref_sync_updates_state_and_hud_top_label(monkeypatch):
+    plugin = CortexRangePlugin()
+    emitted_pref = {
+        "action_type": "update_plugin_pref",
+        "action_id": "act_weapon_sync_1",
+        "source": "cortex_range",
+        "page_token": "itm_1",
+        "key": "equipped_weapon_id",
+        "value": "sniper",
+    }
+    fake_renderer = MagicMock(return_value={"plugin_action": emitted_pref, "voice_note_blob": None})
+    fake_st = SimpleNamespace(components=SimpleNamespace(v2=SimpleNamespace(component=MagicMock(return_value=fake_renderer))))
+    monkeypatch.setattr("gamification.plugins.cortex_range._import_streamlit", lambda st_module=None: fake_st)
+
+    side_ctx = RenderContext(slot=SlotId.SIDE_PANEL_RIGHT, session_id="s1", item_token="itm_1", qc_task="FS_surface_workflow", pipeline="fsqc")
+    eff = plugin.render_slot(side_ctx, container=MagicMock())
+    assert len(eff.actions) == 1
+    assert isinstance(eff.actions[0], UpdatePluginPrefAction)
+    assert plugin.state.equipped_weapon_id == "sniper"
+
+    hud_ui = MagicMock()
+    hud_ctx = RenderContext(slot=SlotId.HUD_TOP, session_id="s1", item_token="itm_1", qc_task="FS_surface_workflow", pipeline="fsqc")
+    plugin.render_slot(hud_ctx, container=hud_ui)
+    hud_markdown = hud_ui.markdown.call_args.args[0]
+    assert "Optical Sniper Rifle" in hud_markdown
+
+    # Heavy weapon selection also updates heavy_weapon_id cleanly.
+    plugin._apply_local_pref_update(
+        UpdatePluginPrefAction(action_id="act_w_f35", source="cortex_range", page_token="itm_1", key="equipped_weapon_id", value="f35")
+    )
+    assert plugin.state.equipped_weapon_id == "f35"
+    assert plugin.state.heavy_weapon_id == "f35"
+
+
 # ---------- 7. Lazy Mock-Safe v2 Component, Offline Safety & Slot Rendering ----------
 
 
@@ -559,7 +644,119 @@ def test_all_five_slots_render_cleanly_with_mock_container():
         assert eff is not None
 
 
-# ---------- 8. Node.js ESM Syntax Verification on Embedded JS ----------
+# ---------- 8. Node.js ESM Syntax, 3D Math & Runtime Verification ----------
+
+
+def _run_node_esm(script: str) -> str:
+    """Execute an ES module verification script under Node.js and return stdout."""
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Node check failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
+    return proc.stdout
+
+
+def _node_dom_harness_prelude() -> str:
+    """Shared lightweight Node.js DOM + 2D canvas harness for mounting CORTEX_RANGE_JS."""
+    return """
+function makeClassList() {
+  const s = new Set();
+  return {
+    add(...items) { for (const x of items) s.add(x); },
+    remove(...items) { for (const x of items) s.delete(x); },
+    toggle(x, f) { if (f === undefined) { s.has(x) ? s.delete(x) : s.add(x); } else { f ? s.add(x) : s.delete(x); } },
+    contains(x) { return s.has(x); },
+  };
+}
+
+function makeEl(tag = "div", { webgl = false } = {}) {
+  const attrs = new Map();
+  const listeners = new Map();
+  const children = [];
+  const gradStub = { addColorStop() {} };
+  const ctx2d = new Proxy({
+    measureText: (t) => ({ width: String(t || "").length * 6 }),
+    createRadialGradient: () => gradStub,
+    createLinearGradient: () => gradStub,
+  }, { get(t, p) { return p in t ? t[p] : () => {}; } });
+  const el = {
+    tagName: tag.toUpperCase(),
+    hidden: false,
+    disabled: false,
+    value: "all",
+    title: "",
+    width: 420,
+    height: 375,
+    clientWidth: 420,
+    clientHeight: 375,
+    textContent: "",
+    innerHTML: "",
+    className: "",
+    isConnected: true,
+    children,
+    classList: makeClassList(),
+    style: { setProperty() {} },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.get(k) ?? null; },
+    appendChild(child) { children.push(child); return child; },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+    dispatch(type, ev = {}) { for (const fn of listeners.get(type) || []) fn(ev); },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: el.clientWidth, height: el.clientHeight }),
+    getContext: (kind) => (kind === "2d" ? ctx2d : (webgl && kind === "webgl2" ? null : null)),
+    querySelector(sel) {
+      if (sel === ".cr-weapon-name") {
+        if (!el._nameSpan) el._nameSpan = makeEl("span");
+        return el._nameSpan;
+      }
+      return makeEl("span");
+    },
+    querySelectorAll: () => [],
+  };
+  return el;
+}
+
+function setupDomEnv() {
+  const winListeners = new Map();
+  globalThis.window = {
+    isSecureContext: true,
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { winListeners.get(type)?.delete(fn); },
+  };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.document = { createElement: (tag) => makeEl(tag) };
+
+  const els = new Map();
+  for (const name of [
+    "stage", "gl-canvas", "fb-canvas", "hud-canvas", "status-pill", "status-text",
+    "coins-pill", "calib-pill", "streak-pill", "mute-btn", "cam-group", "hemi-group",
+    "lobe-group", "lobe-select", "mode-tag", "xray-btn", "rifle-btn", "scope-btn",
+    "engine-badge", "sentinel-banner", "mic-toast", "stage-hint", "weapon-row",
+    "heavy-row", "chips", "dwell-fill", "dwell-label", "ptt-btn", "undo-btn", "confirm-btn"
+  ]) {
+    els.set(name, makeEl(name.includes("canvas") ? "canvas" : "div"));
+  }
+
+  const parentElement = makeEl("div");
+  parentElement.querySelector = (sel) => {
+    const m = sel.match(/data-el="([^"]+)"/);
+    return m ? els.get(m[1]) || null : null;
+  };
+  parentElement.querySelectorAll = () => [];
+  return { winListeners, els, parentElement };
+}
+"""
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
@@ -570,21 +767,220 @@ def test_embedded_js_passes_node_esm_syntax_and_exports_default():
         "const mod = await import(url);\n"
         'if (typeof mod.default !== "function") throw new Error("Missing default export function");\n'
         'if (typeof mod.createWalkieTalkieRecorder !== "function") throw new Error("Missing Walkie-Talkie helper export");\n'
+        'if (typeof mod.buildHemisphereGeometry !== "function") throw new Error("Missing buildHemisphereGeometry export");\n'
+        'if (typeof mod.buildEllipsoidGeometry !== "function") throw new Error("Missing buildEllipsoidGeometry export");\n'
+        'if (typeof mod.computeShatterEnvelope !== "function") throw new Error("Missing computeShatterEnvelope export");\n'
         'console.log("ESM_OK");\n'
     )
-    proc = subprocess.run(
-        ["node", "--input-type=module", "-e", script],
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert proc.returncode == 0, f"Node ESM check failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
-    assert "ESM_OK" in proc.stdout
+    assert "ESM_OK" in _run_node_esm(script)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
-def test_embedded_js_mounts_fallback_2d_and_emits_heavy_plugin_action(fsqc_schema):
+def test_webgl2_geometry_has_outward_ccw_winding_and_normals_in_node(fsqc_schema):
+    targets = build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"])
+    rendered_targets = build_renderer_targets(targets, "surface_68")
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+const targets = {json.dumps(rendered_targets)};
+
+function checkOutwardMesh(geom, label) {{
+  const v = geom.vertices;
+  const idx = geom.indices;
+  const [cx, cy, cz] = geom.center;
+  const stride = 16;
+  const nVerts = v.length / stride;
+  assert.equal(Number.isInteger(nVerts), true, `${{label}} vertex stride must be 16`);
+
+  let posVertDots = 0;
+  let sumVertDot = 0;
+  for (let i = 0; i < nVerts; i += 1) {{
+    const o = i * stride;
+    const dx = v[o] - cx, dy = v[o + 1] - cy, dz = v[o + 2] - cz;
+    const dLen = Math.hypot(dx, dy, dz) || 1;
+    const dot = (dx * v[o + 3] + dy * v[o + 4] + dz * v[o + 5]) / dLen;
+    if (dot > 0) posVertDots += 1;
+    sumVertDot += dot;
+  }}
+  assert.ok(posVertDots / nVerts > 0.96, `${{label}} outward vertex normal ratio too low: ${{posVertDots / nVerts}}`);
+  assert.ok(sumVertDot / nVerts > 0.72, `${{label}} mean outward normal dot too low: ${{sumVertDot / nVerts}}`);
+
+  let posFaceDots = 0;
+  let nonDegenerate = 0;
+  for (let t = 0; t < idx.length; t += 3) {{
+    const oa = idx[t] * stride, ob = idx[t + 1] * stride, oc = idx[t + 2] * stride;
+    const abx = v[ob] - v[oa], aby = v[ob + 1] - v[oa + 1], abz = v[ob + 2] - v[oa + 2];
+    const acx = v[oc] - v[oa], acy = v[oc + 1] - v[oa + 1], acz = v[oc + 2] - v[oa + 2];
+    const nx = aby * acz - abz * acy;
+    const ny = abz * acx - abx * acz;
+    const nz = abx * acy - aby * acx;
+    const nLen = Math.hypot(nx, ny, nz);
+    if (nLen < 1e-8) continue;
+    nonDegenerate += 1;
+    const mx = (v[oa] + v[ob] + v[oc]) / 3 - cx;
+    const my = (v[oa + 1] + v[ob + 1] + v[oc + 1]) / 3 - cy;
+    const mz = (v[oa + 2] + v[ob + 2] + v[oc + 2]) / 3 - cz;
+    if (mx * nx + my * ny + mz * nz > 0) posFaceDots += 1;
+  }}
+  assert.ok(posFaceDots / nonDegenerate > 0.96, `${{label}} outward CCW face winding ratio too low: ${{posFaceDots / nonDegenerate}}`);
+}}
+
+checkOutwardMesh(mod.buildHemisphereGeometry(-1, targets, "surface_68", 24, 32), "LH");
+checkOutwardMesh(mod.buildHemisphereGeometry(1, targets, "surface_68", 24, 32), "RH");
+for (const shape of ["oval", "arch", "seahorse", "stem", "cerebellum"]) {{
+  checkOutwardMesh(mod.buildEllipsoidGeometry([0.2, -0.1, 0.0], [0.15, 0.14, 0.22], shape, "#38bdf8", 0, 1), shape);
+}}
+console.log("WINDING_OK");
+"""
+    assert "WINDING_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_surface_68_lateral_picking_never_selects_medial_wall_in_node(fsqc_schema):
+    targets = build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"])
+    payload = build_renderer_payload(
+        page_token="itm_pick_1",
+        slot_token="slot_pick_1",
+        qc_task="FS_surface_workflow",
+        pipeline="fsqc",
+        targets=targets,
+        policy="standard",
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+const {{ els, parentElement }} = setupDomEnv();
+const emitted = [];
+const cleanup = mod.default({{
+  data: {json.dumps(payload)},
+  parentElement,
+  setTriggerValue: (name, value) => emitted.push({{ name, value }}),
+}});
+
+const stage = els.get("stage");
+// Simulate pointer click directly on lateral cortical center (width=420, height=375).
+stage.dispatch("pointerdown", {{ button: 0, clientX: 210, clientY: 190, pointerId: 1 }});
+stage.dispatch("pointerup", {{ button: 0, clientX: 210, clientY: 190, pointerId: 1 }});
+
+const flagEvent = emitted.find((e) => e.value && e.value.action_type === "flag_region");
+assert.ok(flagEvent, "Expected lateral surface click to emit flag_region");
+const targetMeta = {json.dumps(payload["targets"])}.find((t) => t.target_id === flagEvent.value.target_id);
+assert.ok(targetMeta, "Matched target metadata must exist");
+assert.notEqual(targetMeta.wall, "medial", `Lateral click must never hit back-wall medial parcel, got ${{targetMeta.target_id}}`);
+
+parentElement.isConnected = false;
+cleanup();
+console.log("PICK_LATERAL_OK");
+"""
+    assert "PICK_LATERAL_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_aspect_adaptive_camera_frames_brain_and_drones_at_35_and_50_pct_in_node(fsqc_schema):
+    drone_targets = build_targets_for_task("FS_preproc_workflow", fsqc_schema["FS_preproc_workflow"]["rating"])
+    rendered_drones = build_renderer_targets(drone_targets, "preproc_drones")
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+const drones = {json.dumps(rendered_drones)};
+const cam = {{ yaw: -1.35, pitch: 0.10, zoom: 1.0, panX: 0, panY: 0 }};
+
+for (const [w, h] of [[340, 375], [540, 375]]) {{
+  // Dual-hemisphere brain extremes in surface_68 must stay strictly within viewport bounds.
+  const brainMats = mod.buildCameraMatrices(cam, w, h, "surface_68");
+  for (const pt of [[-0.82, 0, 0], [0.82, 0, 0], [0, 0.84, 0], [0, -0.78, 0], [0, 0, 1.18], [0, 0, -1.18]]) {{
+    const pr = mod.projectPoint3D(pt, brainMats, w, h);
+    assert.ok(pr.sx >= 10 && pr.sx <= w - 10, `Brain clipped X at ${{w}}x${{h}}: ${{pr.sx}}`);
+    assert.ok(pr.sy >= 10 && pr.sy <= h - 10, `Brain clipped Y at ${{w}}x${{h}}: ${{pr.sy}}`);
+  }}
+  // All 6 orbiting preproc_drones across full orbit must stay strictly within viewport bounds.
+  const droneMats = mod.buildCameraMatrices(cam, w, h, "preproc_drones");
+  for (const d of drones) {{
+    for (let k = 0; k < 8; k += 1) {{
+      const ang = (k / 8) * Math.PI * 2;
+      const pos3 = [Math.cos(ang) * d.orbit_r, d.orbit_y, Math.sin(ang) * d.orbit_r];
+      const pr = mod.projectPoint3D(pos3, droneMats, w, h);
+      assert.ok(pr.sx >= 8 && pr.sx <= w - 8, `Drone ${{d.target_id}} clipped X at ${{w}}x${{h}}: ${{pr.sx}}`);
+      assert.ok(pr.sy >= 8 && pr.sy <= h - 8, `Drone ${{d.target_id}} clipped Y at ${{w}}x${{h}}: ${{pr.sy}}`);
+    }}
+  }}
+}}
+console.log("FRAMING_OK");
+"""
+    assert "FRAMING_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_heavy_shatter_envelope_peaks_and_reassembles_to_zero_in_node():
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+
+assert.equal(mod.computeShatterEnvelope(0.0), 0.0);
+const peak = mod.computeShatterEnvelope(0.45);
+assert.ok(peak > 0.95 && peak <= 1.0, `Expected peak near 1.0 at 0.45s, got ${{peak}}`);
+const midReturn = mod.computeShatterEnvelope(0.80);
+assert.ok(midReturn > 0.05 && midReturn < peak, `Expected magnetic return at 0.80s, got ${{midReturn}}`);
+assert.equal(mod.computeShatterEnvelope(1.12), 0.0);
+assert.equal(mod.computeShatterEnvelope(2.0), 0.0);
+console.log("SHATTER_OK");
+"""
+    assert "SHATTER_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_embedded_js_mounts_fallback_2d_and_hides_preproc_brain_controls(fsqc_schema):
+    targets = build_targets_for_task("FS_preproc_workflow", fsqc_schema["FS_preproc_workflow"]["rating"])
+    payload = build_renderer_payload(
+        page_token="itm_node_fb",
+        slot_token="slot_node_fb",
+        qc_task="FS_preproc_workflow",
+        pipeline="fsqc",
+        targets=targets,
+        policy="standard",
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+const {{ els, parentElement }} = setupDomEnv();
+const cleanup = mod.default({{
+  data: {json.dumps(payload)},
+  parentElement,
+  setTriggerValue: () => {{}},
+}});
+
+assert.equal(els.get("engine-badge").textContent, "Canvas 2D PBR");
+assert.equal(els.get("cam-group").hidden, true);
+assert.equal(els.get("hemi-group").hidden, true);
+assert.equal(els.get("lobe-group").hidden, true);
+assert.equal(els.get("mode-tag").hidden, false);
+
+const weaponNames = els.get("weapon-row").children.map((b) => b.querySelector(".cr-weapon-name").textContent);
+assert.deepEqual(weaponNames, ["Pistol", "M15/AK", "Sniper", "Heavy"]);
+const heavyNames = els.get("heavy-row").children.map((b) => b.textContent);
+assert.deepEqual(heavyNames, ["Bazooka", "Tank", "Torpedo", "F-35"]);
+
+parentElement.isConnected = false;
+cleanup();
+console.log("FALLBACK_MOUNT_OK");
+"""
+    assert "FALLBACK_MOUNT_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_embedded_js_weapon_switch_syncs_pref_and_heavy_fire_emits_bulk_action(fsqc_schema):
     targets = build_targets_for_task("FS_preproc_workflow", fsqc_schema["FS_preproc_workflow"]["rating"])
     payload = build_renderer_payload(
         page_token="itm_node_1",
@@ -594,89 +990,13 @@ def test_embedded_js_mounts_fallback_2d_and_emits_heavy_plugin_action(fsqc_schem
         targets=targets,
         policy="non_violent",
     )
-
-    harness = f"""
+    script = f"""
 import assert from "node:assert/strict";
 const src = {json.dumps(CORTEX_RANGE_JS)};
 const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
 const mod = await import(url);
-
-const winListeners = new Map();
-globalThis.window = {{
-  isSecureContext: true,
-  addEventListener(type, fn) {{
-    if (!winListeners.has(type)) winListeners.set(type, new Set());
-    winListeners.get(type).add(fn);
-  }},
-  removeEventListener(type, fn) {{
-    winListeners.get(type)?.delete(fn);
-  }},
-}};
-globalThis.requestAnimationFrame = () => 1;
-globalThis.cancelAnimationFrame = () => {{}};
-
-function makeClassList() {{
-  const s = new Set();
-  return {{
-    add(...items) {{ for (const x of items) s.add(x); }},
-    remove(...items) {{ for (const x of items) s.delete(x); }},
-    toggle(x, f) {{ if (f === undefined) {{ s.has(x) ? s.delete(x) : s.add(x); }} else {{ f ? s.add(x) : s.delete(x); }} }},
-    contains(x) {{ return s.has(x); }},
-  }};
-}}
-
-function makeEl(tag = "div") {{
-  const attrs = new Map();
-  const children = [];
-  const ctx2d = new Proxy({{
-    measureText: () => ({{ width: 40 }}),
-    createRadialGradient: () => ({{ addColorStop() {{}} }}),
-  }}, {{ get(t, p) {{ return p in t ? t[p] : () => {{}}; }} }});
-  const el = {{
-    tagName: tag.toUpperCase(),
-    hidden: false,
-    width: 420,
-    height: 410,
-    clientWidth: 420,
-    clientHeight: 410,
-    textContent: "",
-    innerHTML: "",
-    className: "",
-    isConnected: true,
-    classList: makeClassList(),
-    style: {{ setProperty() {{}} }},
-    setAttribute(k, v) {{ attrs.set(k, String(v)); }},
-    getAttribute(k) {{ return attrs.get(k) ?? null; }},
-    appendChild(child) {{ children.push(child); return child; }},
-    addEventListener() {{}},
-    removeEventListener() {{}},
-    getBoundingClientRect: () => ({{ left: 0, top: 0, width: 420, height: 410 }}),
-    getContext: (kind) => (kind === "2d" ? ctx2d : null),
-    querySelector: () => makeEl("span"),
-    querySelectorAll: () => [],
-  }};
-  return el;
-}}
-
-globalThis.document = {{ createElement: (tag) => makeEl(tag) }};
-
-const els = new Map();
-for (const name of [
-  "stage", "gl-canvas", "fb-canvas", "hud-canvas", "status-pill", "status-text",
-  "coins-pill", "calib-pill", "streak-pill", "mute-btn", "hemi-group", "lobe-group",
-  "xray-btn", "rifle-btn", "scope-btn", "engine-badge", "sentinel-banner", "mic-toast",
-  "weapon-row", "heavy-row", "chips", "dwell-fill", "dwell-label", "ptt-btn", "undo-btn", "confirm-btn"
-]) {{
-  els.set(name, makeEl(name.includes("canvas") ? "canvas" : "div"));
-}}
-
-const parentElement = makeEl("div");
-parentElement.querySelector = (sel) => {{
-  const m = sel.match(/data-el="([^"]+)"/);
-  return m ? els.get(m[1]) || null : null;
-}};
-parentElement.querySelectorAll = () => [];
-
+{_node_dom_harness_prelude()}
+const {{ winListeners, parentElement }} = setupDomEnv();
 const emitted = [];
 const cleanup = mod.default({{
   data: {json.dumps(payload)},
@@ -684,31 +1004,64 @@ const cleanup = mod.default({{
   setTriggerValue: (name, value) => emitted.push({{ name, value }}),
 }});
 
-assert.equal(els.get("engine-badge").textContent, "Canvas 2D PBR");
-
-// Switch to heavy bulk via Tier-1 qcstudio:input and fire!
 for (const fn of winListeners.get("qcstudio:input") || []) {{
   fn({{ detail: {{ action: "fps_cycle_heavy", phase: "keydown" }} }});
   fn({{ detail: {{ action: "fps_fire", phase: "keydown" }} }});
 }}
 
-assert.equal(emitted.length, 1);
-assert.equal(emitted[0].name, "plugin_action");
-assert.equal(emitted[0].value.action_type, "set_bulk_facets");
-assert.equal(emitted[0].value.weapon_class, "heavy_bulk");
-assert.equal(emitted[0].value.target_scope, "whole_brain_bulk");
-assert.equal(emitted[0].value.rating, "FAIL");
+assert.equal(emitted.length, 2);
+assert.equal(emitted[0].value.action_type, "update_plugin_pref");
+assert.equal(emitted[0].value.key, "equipped_weapon_id");
+assert.equal(emitted[0].value.value, "bazooka");
+assert.equal(emitted[1].name, "plugin_action");
+assert.equal(emitted[1].value.action_type, "set_bulk_facets");
+assert.equal(emitted[1].value.weapon_class, "heavy_bulk");
+assert.equal(emitted[1].value.target_scope, "whole_brain_bulk");
+assert.equal(emitted[1].value.rating, "FAIL");
 
 parentElement.isConnected = false;
 cleanup();
-console.log("RUNTIME_OK");
+console.log("HEAVY_EMIT_OK");
 """
-    proc = subprocess.run(
-        ["node", "--input-type=module", "-e", harness],
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
+    assert "HEAVY_EMIT_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_embedded_js_walkie_talkie_shows_inline_mic_blocked_status(fsqc_schema):
+    targets = build_targets_for_task("FS_preproc_workflow", fsqc_schema["FS_preproc_workflow"]["rating"])
+    payload = build_renderer_payload(
+        page_token="itm_mic_1",
+        slot_token="slot_mic_1",
+        qc_task="FS_preproc_workflow",
+        pipeline="fsqc",
+        targets=targets,
+        policy="standard",
     )
-    assert proc.returncode == 0, f"Node runtime harness failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
-    assert "RUNTIME_OK" in proc.stdout
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+const {{ els, parentElement }} = setupDomEnv();
+const cleanup = mod.default({{
+  data: {json.dumps(payload)},
+  parentElement,
+  setTriggerValue: () => {{}},
+}});
+
+// Trigger PTT click via shell click event with no browser microphone API available.
+parentElement.dispatch("click", {{
+  target: {{ closest: (sel) => (sel === "[data-act]" ? {{ getAttribute: () => "toggle-ptt" }} : null) }},
+}});
+await new Promise((r) => setTimeout(r, 20));
+
+const toast = els.get("mic-toast");
+assert.equal(toast.hidden, false);
+assert.ok(toast.textContent.includes("Mic blocked"), `Expected inline mic blocked message, got: ${{toast.textContent}}`);
+
+parentElement.isConnected = false;
+cleanup();
+console.log("MIC_TOAST_OK");
+"""
+    assert "MIC_TOAST_OK" in _run_node_esm(script)

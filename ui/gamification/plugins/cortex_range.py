@@ -159,6 +159,7 @@ class CortexRangeState(BaseModel):
     rank_title: str = "Trainee"
 
     scans_rated: int = 0
+    rated_item_tokens: list[str] = Field(default_factory=list)
     sentinels_seen: int = 0
     sentinels_passed: int = 0
     sniper_pinpoint_bonuses: int = 0
@@ -459,6 +460,8 @@ def _route_voice_note_blob_best_effort(payload: dict[str, Any], ctx: RenderConte
 class CortexRangePlugin(BaseGamificationPlugin):
     """Flagship first-person anatomical 3D neuro-QC range plugin."""
 
+    embeds_panel_controls: bool = True
+
     _metadata: PluginMetadata = PluginMetadata(
         plugin_id="cortex_range",
         display_name="Cortex Range FPS",
@@ -488,6 +491,7 @@ class CortexRangePlugin(BaseGamificationPlugin):
         self._seen_action_ids: set[str] = set()
         self._seen_voice_order: deque[str] = deque()
         self._seen_voice_keys: set[str] = set()
+        self._last_region_flag_sig: Optional[tuple[str, str, str]] = None
 
     @property
     def state(self) -> CortexRangeState:
@@ -537,6 +541,7 @@ class CortexRangePlugin(BaseGamificationPlugin):
             self._state.pipeline = event.pipeline
             self._state.policy = event.policy
             self._state.scans_rated = 0
+            self._state.rated_item_tokens = []
             self._state.sentinels_seen = 0
             self._state.sentinels_passed = 0
             self._state.sniper_pinpoint_bonuses = 0
@@ -546,6 +551,7 @@ class CortexRangePlugin(BaseGamificationPlugin):
             self._state.shots_by_weapon = {}
             self._state.shot_history = []
             self._state.last_sentinel_feedback = None
+            self._last_region_flag_sig = None
             return PluginEffect(telemetry_patch={"plugin_id": "cortex_range", "policy": event.policy})
 
         if isinstance(event, ItemLoadedEvent):
@@ -560,6 +566,7 @@ class CortexRangePlugin(BaseGamificationPlugin):
             )
             self._state.active_page_entered_ts = time.time()
             self._state.shot_history = []
+            self._last_region_flag_sig = None
 
             # Keep a post-commit Sentinel feedback banner visible for one loaded scan, then expire.
             fb = self._state.last_sentinel_feedback
@@ -572,11 +579,13 @@ class CortexRangePlugin(BaseGamificationPlugin):
 
         if isinstance(event, RegionFlaggedEvent):
             if event.rating is None:
+                self._last_region_flag_sig = None
                 self._pop_shot_for_target(event.target_id)
                 return PluginEffect(sound_cue="undo")
 
             w_cls = str(event.weapon_class or "rifle")
             self._state.shots_by_weapon[w_cls] = self._state.shots_by_weapon.get(w_cls, 0) + 1
+            self._last_region_flag_sig = (str(event.item_token or ""), str(event.qc_task or ""), w_cls)
             self._state.shot_history.append(
                 ShotHistoryEntry(
                     item_token=event.item_token,
@@ -593,23 +602,32 @@ class CortexRangePlugin(BaseGamificationPlugin):
             return PluginEffect(sound_cue=w_cls)
 
         if isinstance(event, RatingSubmittedEvent):
-            self._state.scans_rated += 1
+            self._record_rated_item_token(event.item_token or f"__anon_{event.qc_task}")
             if event.weapon_class:
                 w_cls = str(event.weapon_class)
-                self._state.shots_by_weapon[w_cls] = self._state.shots_by_weapon.get(w_cls, 0) + 1
-                if event.target_scope == "whole_brain_bulk":
-                    self._state.shot_history.append(
-                        ShotHistoryEntry(
-                            item_token=event.item_token,
-                            qc_task=event.qc_task,
-                            target_id=event.qc_task,
-                            target_mode=self._state.active_target_mode,
-                            weapon_id=self._state.heavy_weapon_id,
-                            weapon_class="heavy_bulk",
-                            rating=str(event.final_qc or "FAIL"),
-                            is_bulk=True,
+                sig = (str(event.item_token or ""), str(event.qc_task or ""), w_cls)
+                is_paired_region_rollup = self._last_region_flag_sig == sig and event.target_scope in (
+                    "region_or_facet",
+                    "pinpoint_facet",
+                )
+                self._last_region_flag_sig = None
+                if not is_paired_region_rollup:
+                    self._state.shots_by_weapon[w_cls] = self._state.shots_by_weapon.get(w_cls, 0) + 1
+                    if event.target_scope == "whole_brain_bulk":
+                        self._state.shot_history.append(
+                            ShotHistoryEntry(
+                                item_token=event.item_token,
+                                qc_task=event.qc_task,
+                                target_id=event.qc_task,
+                                target_mode=self._state.active_target_mode,
+                                weapon_id=self._state.heavy_weapon_id,
+                                weapon_class="heavy_bulk",
+                                rating=str(event.final_qc or "FAIL"),
+                                is_bulk=True,
+                            )
                         )
-                    )
+            else:
+                self._last_region_flag_sig = None
             if event.confidence == "explicit_pass":
                 return PluginEffect(sound_cue="all_clear")
             return PluginEffect()
@@ -680,7 +698,10 @@ class CortexRangePlugin(BaseGamificationPlugin):
             return PluginEffect()
 
         if isinstance(event, NavigationEvent):
+            self._last_region_flag_sig = None
             self._state.shot_history = []
+            if event.committed and event.from_item_token:
+                self._record_rated_item_token(event.from_item_token)
             return PluginEffect()
 
         if isinstance(event, SessionCompletedEvent):
@@ -724,6 +745,15 @@ class CortexRangePlugin(BaseGamificationPlugin):
         return self.handle_event(event)
 
     # ---------- Internal State & Dedup Helpers ----------
+
+    def _record_rated_item_token(self, item_token: str) -> None:
+        """Track unique committed/rated item tokens so repeated shots never inflate ``scans_rated``."""
+        tok = str(item_token or "").strip()
+        if not tok:
+            return
+        if tok not in self._state.rated_item_tokens:
+            self._state.rated_item_tokens.append(tok)
+        self._state.scans_rated = max(self._state.scans_rated, len(self._state.rated_item_tokens))
 
     def _weapon_id_for_class(self, weapon_class: str) -> str:
         if weapon_class == "heavy_bulk":
@@ -816,6 +846,13 @@ class CortexRangePlugin(BaseGamificationPlugin):
             self._state.rifle_variant = str(action.value)  # type: ignore[assignment]
         elif key == "policy" and str(action.value) in ("standard", "non_violent"):
             self._state.policy = str(action.value)  # type: ignore[assignment]
+        elif key == "equipped_weapon_id" and str(action.value) in ARSENAL_BY_ID:
+            wid = str(action.value)
+            self._state.equipped_weapon_id = wid
+            if wid in HEAVY_WEAPON_IDS:
+                self._state.heavy_weapon_id = wid
+        elif key == "heavy_weapon_id" and str(action.value) in HEAVY_WEAPON_IDS:
+            self._state.heavy_weapon_id = str(action.value)
 
     def build_viewport_payload(self, ctx: RenderContext) -> dict[str, Any]:
         """Build the privacy-safe payload passed to ``qc_studio.cortex_range_fps``."""
@@ -928,7 +965,7 @@ class CortexRangePlugin(BaseGamificationPlugin):
                     if self._mark_action_seen(parsed.action_id):
                         if isinstance(parsed, UpdatePluginPrefAction):
                             self._apply_local_pref_update(parsed)
-                        elif isinstance(parsed, FlagRegionAction) and parsed.weapon_class:
+                        elif isinstance(parsed, (FlagRegionAction, SetBulkFacetsAction, SetRatingAction)) and parsed.weapon_class:
                             self._state.equipped_weapon_id = self._weapon_id_for_class(parsed.weapon_class)
                         actions_out.append(parsed)
                         request_rerun = True
@@ -1003,8 +1040,11 @@ class CortexRangePlugin(BaseGamificationPlugin):
         keys_pill = "🔫 FPS KEYS (Alt+G)" if ctx.extra.get("gamification_keys_enabled", True) else "⌨️ CORE KEYS (Alt+G)"
         weapons = get_qc_weapons(ctx.policy)
         equipped = next((w for w in weapons if w.weapon_id == self._state.equipped_weapon_id), weapons[0])
+        equipped_label = equipped.display_name
+        if equipped.weapon_id == "rifle" and ctx.policy == "standard":
+            equipped_label = "AK-47 Tactical Rifle" if self._state.rifle_variant == "ak47" else "M15 Tactical Rifle"
         ui.markdown(
-            f"**Cortex Range FPS** · {status_badge} · `{equipped.display_name}` · "
+            f"**Cortex Range FPS** · {status_badge} · `{equipped_label}` · "
             f"🪙 **{self._state.coins}** · 🔥 **{self._state.streak}** · "
             f"Calib: `{self._state.fsm_state}` · `{keys_pill}`"
         )

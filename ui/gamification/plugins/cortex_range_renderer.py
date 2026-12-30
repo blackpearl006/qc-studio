@@ -505,45 +505,50 @@ def build_renderer_payload(
 CORTEX_RANGE_HTML = """\
 <div class="cr-shell" role="region" aria-label="Cortex Range FPS Neuro-QC Viewport">
   <div class="cr-topbar">
-    <div class="cr-status-pill is-clear" data-el="status-pill">
+    <div class="cr-status-pill is-clear" data-el="status-pill" title="ALL CLEAR (PASS) — Pending Confirm">
       <span class="cr-status-dot"></span>
-      <span data-el="status-text">ALL CLEAR (PASS) — Pending Confirm</span>
+      <span data-el="status-text">ALL CLEAR</span>
     </div>
     <div class="cr-metrics">
-      <span class="cr-pill cr-coins" data-el="coins-pill" title="Calibration &amp; QC Coins">🪙 0</span>
-      <span class="cr-pill cr-calib" data-el="calib-pill" title="Calibration Standing">CALIBRATED</span>
-      <span class="cr-pill cr-streak" data-el="streak-pill" title="Clean Streak">🔥 0</span>
+      <span class="cr-pill cr-coins" data-el="coins-pill" title="Calibration &amp; QC Coins">🪙0</span>
+      <span class="cr-pill cr-calib" data-el="calib-pill" title="Calibration Standing: CALIBRATED">CALIB</span>
+      <span class="cr-pill cr-streak" data-el="streak-pill" title="Clean Streak">🔥0</span>
       <div class="cr-split-group" role="group" aria-label="Split width">
-        <button type="button" class="cr-mini-btn" data-ratio="0.35">35%</button>
-        <button type="button" class="cr-mini-btn" data-ratio="0.42">42%</button>
-        <button type="button" class="cr-mini-btn" data-ratio="0.50">50%</button>
+        <button type="button" class="cr-mini-btn" data-ratio="0.35" title="35% split width">35</button>
+        <button type="button" class="cr-mini-btn" data-ratio="0.42" title="42% split width">42</button>
+        <button type="button" class="cr-mini-btn" data-ratio="0.50" title="50% split width">50</button>
       </div>
       <button type="button" class="cr-mini-btn" data-act="toggle-mute" data-el="mute-btn" title="Mute / Unmute audio (M)">🔊</button>
     </div>
   </div>
 
   <div class="cr-cam-bar">
-    <div class="cr-btn-group" role="group" aria-label="Camera views">
-      <button type="button" class="cr-cam-btn is-active" data-cam="lateral" title="Lateral view (Q/E)">Lat</button>
-      <button type="button" class="cr-cam-btn" data-cam="medial" title="Medial wall view (Q/E)">Med</button>
-      <button type="button" class="cr-cam-btn" data-cam="superior" title="Superior view (Q/E)">Sup</button>
-      <button type="button" class="cr-cam-btn" data-cam="inferior" title="Inferior view (Q/E)">Inf</button>
-    </div>
-    <div class="cr-btn-group" data-el="hemi-group" role="group" aria-label="Hemisphere selector">
-      <button type="button" class="cr-cam-btn is-active" data-hemi="dual" title="Both hemispheres (X)">Dual</button>
-      <button type="button" class="cr-cam-btn" data-hemi="lh" title="Left hemisphere (X)">LH</button>
-      <button type="button" class="cr-cam-btn" data-hemi="rh" title="Right hemisphere (X)">RH</button>
-    </div>
-    <div class="cr-btn-group" data-el="lobe-group" role="group" aria-label="Lobe focus zoom">
-      <button type="button" class="cr-cam-btn is-active" data-lobe="all">All</button>
-      <button type="button" class="cr-cam-btn" data-lobe="frontal">Front</button>
-      <button type="button" class="cr-cam-btn" data-lobe="temporal">Temp</button>
-      <button type="button" class="cr-cam-btn" data-lobe="parietal">Par</button>
-      <button type="button" class="cr-cam-btn" data-lobe="occipital">Occ</button>
+    <div class="cr-cam-left">
+      <div class="cr-btn-group" data-el="cam-group" role="group" aria-label="Camera views">
+        <button type="button" class="cr-cam-btn is-active" data-cam="lateral" title="Lateral view (Q/E)">Lat</button>
+        <button type="button" class="cr-cam-btn" data-cam="medial" title="Medial wall view (Q/E)">Med</button>
+        <button type="button" class="cr-cam-btn" data-cam="superior" title="Superior view (Q/E)">Sup</button>
+        <button type="button" class="cr-cam-btn" data-cam="inferior" title="Inferior view (Q/E)">Inf</button>
+      </div>
+      <div class="cr-btn-group" data-el="hemi-group" role="group" aria-label="Hemisphere selector">
+        <button type="button" class="cr-cam-btn is-active" data-hemi="dual" title="Both hemispheres (X)">Dual</button>
+        <button type="button" class="cr-cam-btn" data-hemi="lh" title="Left hemisphere (X)">LH</button>
+        <button type="button" class="cr-cam-btn" data-hemi="rh" title="Right hemisphere (X)">RH</button>
+      </div>
+      <div class="cr-lobe-wrap" data-el="lobe-group">
+        <select class="cr-lobe-select" data-el="lobe-select" aria-label="Lobe focus zoom" title="Zoom to cortical lobe">
+          <option value="all">Lobe: All</option>
+          <option value="frontal">Frontal</option>
+          <option value="temporal">Temporal</option>
+          <option value="parietal">Parietal</option>
+          <option value="occipital">Occipital</option>
+        </select>
+      </div>
+      <span class="cr-mode-tag" data-el="mode-tag" hidden>6 Artifact Drones · Orbit</span>
     </div>
     <div class="cr-cam-right">
       <button type="button" class="cr-cam-btn cr-xray-btn" data-act="toggle-xray" data-el="xray-btn" hidden>X-Ray</button>
-      <button type="button" class="cr-cam-btn" data-act="toggle-rifle-variant" data-el="rifle-btn" hidden>M15</button>
+      <button type="button" class="cr-cam-btn" data-act="toggle-rifle-variant" data-el="rifle-btn" title="Switch M15 / AK-47 silhouette" hidden>M15</button>
       <button type="button" class="cr-cam-btn" data-act="toggle-scope" data-el="scope-btn" title="Optical Sniper Scope (RMB / Shift)">Scope</button>
       <span class="cr-engine-badge" data-el="engine-badge">WebGL2</span>
     </div>
@@ -555,7 +560,7 @@ CORTEX_RANGE_HTML = """\
     <canvas class="cr-hud-canvas" data-el="hud-canvas"></canvas>
     <div class="cr-sentinel-banner" data-el="sentinel-banner" hidden></div>
     <div class="cr-mic-toast" data-el="mic-toast" hidden></div>
-    <div class="cr-stage-hint" data-el="stage-hint">Drag: 360° Orbit · Click/F: Shoot · RMB/Shift: Scope · Q/E/X: View · T: Radio · Z: Undo</div>
+    <div class="cr-stage-hint" data-el="stage-hint">Drag: Orbit · Click: Flag · RMB: Scope · T: Radio · Z: Undo</div>
   </div>
 
   <div class="cr-arsenal">
@@ -572,7 +577,7 @@ CORTEX_RANGE_HTML = """\
       </div>
       <div class="cr-action-btns">
         <button type="button" class="cr-ptt-btn" data-act="toggle-ptt" data-el="ptt-btn" title="Walkie-Talkie Voice Note (Hold T or click)">📻 PTT [T]</button>
-        <button type="button" class="cr-undo-btn" data-act="undo" data-el="undo-btn" title="Undo last shot (Z)">↩ Undo [Z]</button>
+        <button type="button" class="cr-undo-btn" data-act="undo" data-el="undo-btn" title="Undo last shot (Z)">↩ Undo</button>
         <button type="button" class="cr-confirm-btn" data-act="confirm-next" data-el="confirm-btn">✅ CONFIRM ALL CLEAR &amp; NEXT ↵</button>
       </div>
     </div>
@@ -596,24 +601,26 @@ CORTEX_RANGE_CSS = """\
 }
 .cr-topbar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 7px 10px;
-  background: rgba(15, 23, 42, 0.88);
+  gap: 4px;
+  padding: 5px 8px;
+  background: rgba(15, 23, 42, 0.90);
   border-bottom: 1px solid rgba(148, 163, 184, 0.16);
 }
 .cr-status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
+  gap: 5px;
+  padding: 2px 7px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
   border: 1px solid rgba(16, 185, 129, 0.45);
   background: rgba(16, 185, 129, 0.14);
   color: #6ee7b7;
@@ -634,8 +641,8 @@ CORTEX_RANGE_CSS = """\
   color: #d1fae5;
 }
 .cr-status-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: currentColor;
   box-shadow: 0 0 8px currentColor;
@@ -643,17 +650,19 @@ CORTEX_RANGE_CSS = """\
 .cr-metrics {
   display: flex;
   align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
+  gap: 3px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 .cr-pill {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 5px;
   background: rgba(30, 41, 59, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.2);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .cr-coins { color: #fde047; border-color: rgba(250, 204, 21, 0.3); }
 .cr-calib { color: #6ee7b7; }
@@ -666,18 +675,20 @@ CORTEX_RANGE_CSS = """\
   align-items: center;
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: 6px;
+  border-radius: 5px;
   overflow: hidden;
+  flex-shrink: 0;
 }
 .cr-mini-btn, .cr-cam-btn {
   appearance: none;
   border: none;
   background: transparent;
   color: #cbd5e1;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
-  padding: 4px 7px;
+  padding: 3px 5px;
   cursor: pointer;
+  white-space: nowrap;
   transition: background 120ms ease, color 120ms ease;
 }
 .cr-mini-btn:hover, .cr-cam-btn:hover {
@@ -690,32 +701,68 @@ CORTEX_RANGE_CSS = """\
 }
 .cr-cam-bar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 5px;
-  padding: 5px 10px;
-  background: rgba(9, 14, 26, 0.86);
+  gap: 4px;
+  padding: 4px 8px;
+  background: rgba(9, 14, 26, 0.88);
   border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+.cr-cam-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex-wrap: nowrap;
 }
 .cr-cam-right {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.cr-lobe-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.cr-lobe-select {
+  appearance: auto;
+  background: rgba(15, 23, 42, 0.92);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 4px;
+  cursor: pointer;
+  max-width: 78px;
+}
+.cr-lobe-select:focus {
+  outline: 1px solid rgba(56, 189, 248, 0.65);
+}
+.cr-mode-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: #7dd3fc;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 .cr-xray-btn.is-active {
   background: rgba(56, 189, 248, 0.35);
   color: #7dd3fc;
 }
 .cr-engine-badge {
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
-  padding: 2px 6px;
+  padding: 2px 5px;
   border-radius: 4px;
   background: rgba(16, 185, 129, 0.14);
   border: 1px solid rgba(16, 185, 129, 0.35);
   color: #6ee7b7;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
 }
 .cr-engine-badge.is-fallback {
   background: rgba(245, 158, 11, 0.14);
@@ -725,7 +772,7 @@ CORTEX_RANGE_CSS = """\
 .cr-stage {
   position: relative;
   width: 100%;
-  height: 410px;
+  height: 375px;
   background: radial-gradient(ellipse at 50% 42%, #13223d 0%, #091122 52%, #04070e 100%);
   overflow: hidden;
   cursor: crosshair;
@@ -748,9 +795,9 @@ CORTEX_RANGE_CSS = """\
   left: 50%;
   transform: translateX(-50%);
   z-index: 6;
-  padding: 6px 14px;
+  padding: 5px 12px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.03em;
   backdrop-filter: blur(8px);
@@ -770,51 +817,60 @@ CORTEX_RANGE_CSS = """\
 }
 .cr-mic-toast {
   position: absolute;
-  bottom: 30px;
-  left: 10px;
+  bottom: 28px;
+  left: 92px;
   right: 10px;
-  z-index: 6;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.92);
-  border: 1px solid rgba(250, 204, 21, 0.45);
+  z-index: 7;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(250, 204, 21, 0.55);
   color: #fef08a;
-  font-size: 11px;
-  line-height: 1.35;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
 }
 .cr-stage-hint {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 6px;
+  left: 94px;
+  right: 10px;
+  bottom: 7px;
   z-index: 4;
-  text-align: center;
-  font-size: 10px;
+  text-align: right;
+  font-size: 9.5px;
   color: rgba(203, 213, 225, 0.72);
   pointer-events: none;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity 400ms ease;
+}
+.cr-stage-hint.is-faded {
+  opacity: 0;
 }
 .cr-arsenal {
-  padding: 7px 10px 5px;
+  padding: 5px 8px 4px;
   background: rgba(10, 15, 29, 0.94);
   border-top: 1px solid rgba(148, 163, 184, 0.16);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 .cr-weapon-row {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 5px;
+  gap: 4px;
 }
 .cr-weapon-btn {
   appearance: none;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
-  padding: 6px 7px;
-  border-radius: 8px;
+  gap: 1px;
+  padding: 4px 6px;
+  border-radius: 7px;
   border: 1px solid rgba(148, 163, 184, 0.22);
   background: rgba(20, 29, 49, 0.85);
   color: #e2e8f0;
@@ -832,25 +888,30 @@ CORTEX_RANGE_CSS = """\
   box-shadow: 0 0 0 1px var(--accent, #38bdf8), 0 0 14px rgba(56, 189, 248, 0.22);
   transform: translateY(-1px);
 }
+.cr-weapon-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
 .cr-weapon-slot {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 800;
   color: var(--accent, #38bdf8);
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
 }
 .cr-weapon-name {
   font-size: 11px;
   font-weight: 700;
   line-height: 1.15;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
-  width: 100%;
 }
 .cr-weapon-role {
-  font-size: 9.5px;
+  font-size: 9px;
   color: #94a3b8;
   font-weight: 600;
+  white-space: nowrap;
 }
 .cr-heavy-row {
   display: grid;
@@ -863,13 +924,12 @@ CORTEX_RANGE_CSS = """\
   background: rgba(15, 23, 42, 0.78);
   color: #cbd5e1;
   border-radius: 6px;
-  padding: 4px 6px;
+  padding: 3px 4px;
   font-size: 10px;
   font-weight: 700;
   cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: center;
 }
 .cr-heavy-pill:hover {
   border-color: rgba(249, 115, 22, 0.55);
@@ -881,22 +941,24 @@ CORTEX_RANGE_CSS = """\
   color: #fed7aa;
 }
 .cr-footer {
-  padding: 7px 10px 9px;
+  padding: 5px 8px 7px;
   background: rgba(7, 11, 20, 0.96);
   border-top: 1px solid rgba(148, 163, 184, 0.14);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 5px;
 }
 .cr-chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  min-height: 22px;
+  min-height: 20px;
+  max-height: 52px;
+  overflow-y: auto;
 }
 .cr-chip-empty {
-  font-size: 11px;
+  font-size: 10.5px;
   color: #6ee7b7;
   font-weight: 600;
 }
@@ -904,9 +966,9 @@ CORTEX_RANGE_CSS = """\
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
+  padding: 2px 6px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   border: 1px solid rgba(239, 68, 68, 0.45);
   background: rgba(239, 68, 68, 0.18);
@@ -930,16 +992,16 @@ CORTEX_RANGE_CSS = """\
 .cr-commit-row {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 .cr-dwell-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 .cr-dwell-track {
   flex: 1;
-  height: 6px;
+  height: 5px;
   border-radius: 999px;
   background: rgba(30, 41, 59, 0.95);
   overflow: hidden;
@@ -956,10 +1018,10 @@ CORTEX_RANGE_CSS = """\
   box-shadow: 0 0 10px rgba(16, 185, 129, 0.7);
 }
 .cr-dwell-label {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   color: #94a3b8;
-  min-width: 112px;
+  min-width: 102px;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -967,15 +1029,16 @@ CORTEX_RANGE_CSS = """\
 .cr-action-btns {
   display: grid;
   grid-template-columns: auto auto 1fr;
-  gap: 6px;
+  gap: 5px;
 }
 .cr-ptt-btn, .cr-undo-btn, .cr-confirm-btn {
   appearance: none;
-  border-radius: 8px;
-  padding: 7px 10px;
-  font-size: 11.5px;
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
   border: 1px solid rgba(148, 163, 184, 0.25);
   background: rgba(30, 41, 59, 0.92);
   color: #e2e8f0;
@@ -1101,15 +1164,28 @@ function smooth3(x, y, z) {
 }
 
 function gyralRidgeField(x, y, z) {
-  // Domain-warped ridged fBM creates sinuous winding cortical gyri & narrow sulci.
-  const wx = x * 3.1 + 0.42 * smooth3(x * 2.2 + 3.1, y * 2.2 - 1.7, z * 2.2 + 0.8);
-  const wy = y * 3.1 + 0.42 * smooth3(x * 2.2 - 4.3, y * 2.2 + 2.5, z * 2.2 - 1.9);
-  const wz = z * 3.1 + 0.42 * smooth3(x * 2.2 + 1.4, y * 2.2 + 3.8, z * 2.2 + 5.2);
-  const r1 = 1.0 - Math.abs(smooth3(wx * 1.45, wy * 1.45, wz * 1.45));
-  const r2 = 1.0 - Math.abs(smooth3(wx * 2.95 + 7.1, wy * 2.95 - 3.3, wz * 2.95 + 2.4));
-  const r3 = 1.0 - Math.abs(smooth3(wx * 5.6 - 2.1, wy * 5.6 + 6.7, wz * 5.6 - 4.8));
-  const combined = r1 * 0.58 + r2 * 0.29 + r3 * 0.13;
-  return Math.pow(clamp(combined, 0, 1), 0.72);
+  // Domain-warped ridged fBM producing plump rounded cortical gyri & narrow winding sulci.
+  const wx = x * 3.3 + 0.56 * smooth3(x * 2.1 + 3.1, y * 2.1 - 1.7, z * 2.1 + 0.8);
+  const wy = y * 3.3 + 0.56 * smooth3(x * 2.1 - 4.3, y * 2.1 + 2.5, z * 2.1 - 1.9);
+  const wz = z * 3.3 + 0.56 * smooth3(x * 2.1 + 1.4, y * 2.1 + 3.8, z * 2.1 + 5.2);
+  const r1 = 1.0 - Math.abs(smooth3(wx * 1.40, wy * 1.40, wz * 1.40));
+  const r2 = 1.0 - Math.abs(smooth3(wx * 2.75 + 7.1, wy * 2.75 - 3.3, wz * 2.75 + 2.4));
+  const r3 = 1.0 - Math.abs(smooth3(wx * 5.20 - 2.1, wy * 5.20 + 6.7, wz * 5.20 - 4.8));
+  const raw = clamp(r1 * 0.58 + r2 * 0.28 + r3 * 0.14, 0, 1);
+  const crown = Math.pow(raw, 1.32);
+  const valley = clamp((raw - 0.26) / 0.74, 0, 1);
+  return clamp(crown * 0.62 + valley * 0.38, 0.02, 1.0);
+}
+
+function computeShatterEnvelope(ageSec, peakSec = 0.45, totalSec = 1.12, reducedMotion = false) {
+  const maxAmp = reducedMotion ? 0.24 : 1.0;
+  if (ageSec <= 0 || ageSec >= totalSec) return 0.0;
+  if (ageSec <= peakSec) {
+    const t = clamp(ageSec / Math.max(0.01, peakSec), 0, 1);
+    return maxAmp * (1.0 - Math.pow(1.0 - t, 3));
+  }
+  const u = clamp((ageSec - peakSec) / Math.max(0.01, totalSec - peakSec), 0, 1);
+  return maxAmp * Math.pow(1.0 - u, 2.2);
 }
 
 // ---------- Minimal 4x4 Matrix & 3D Camera Math ----------
@@ -1164,10 +1240,18 @@ function mat4RotateY(rad) {
   return new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]);
 }
 
-function buildCameraMatrices(cam, width, height) {
+function buildCameraMatrices(cam, width, height, targetMode = "surface_68") {
   const aspect = Math.max(0.25, width / Math.max(1, height));
-  const proj = mat4Perspective((38 * Math.PI) / 180, aspect, 0.1, 30.0);
-  const dist = 3.35 / clamp(cam.zoom, 0.72, 2.65);
+  const fovDeg = 38;
+  const proj = mat4Perspective((fovDeg * Math.PI) / 180, aspect, 0.1, 30.0);
+  const tanHalfFov = Math.tan((fovDeg * Math.PI) / 360);
+  const isOrbitMode = targetMode === "preproc_drones" || targetMode === "generic_multi";
+  const minHalfW = isOrbitMode ? 1.82 : 1.44;
+  const minHalfH = isOrbitMode ? 1.32 : 1.16;
+  const distForW = minHalfW / (tanHalfFov * Math.max(0.52, aspect));
+  const distForH = minHalfH / tanHalfFov;
+  const baseDist = clamp(Math.max(3.6, distForW, distForH), 3.6, isOrbitMode ? 7.6 : 6.2);
+  const dist = baseDist / clamp(cam.zoom, 0.72, 2.65);
   const trans = mat4Translate(cam.panX || 0, cam.panY || 0, -dist);
   const rx = mat4RotateX(cam.pitch);
   const ry = mat4RotateY(cam.yaw);
@@ -1211,17 +1295,17 @@ function rotateNormal3D(norm, rotMat) {
 // ---------- Procedural 3D Anatomical Geometry Builders ----------
 function deformCorticalPoint(sx, sy, sz, sideSign) {
   // Sculpt realistic human cerebral hemisphere with Sylvian fissure, temporal pole,
-  // frontal/occipital curvature, central sulcus, and flat medial longitudinal wall.
+  // frontal/occipital curvature, central & superior temporal sulci, and flat medial longitudinal wall.
   const lateralSide = sx * sideSign;
-  let x = sx * 0.66;
+  let x = sx * 0.62;
   let y = sy * 0.80;
   let z = sz * 1.18;
 
-  // Flatten medial wall cleanly against interhemispheric fissure.
+  // Flatten medial wall cleanly against interhemispheric longitudinal fissure (no L/R overlap).
   if (lateralSide < 0) {
-    x = sx * 0.20;
+    x = sx * 0.14;
     const hilum = Math.exp(-((y + 0.08) * (y + 0.08) * 9.0 + (z - 0.04) * (z - 0.04) * 5.0));
-    x += sideSign * hilum * 0.14;
+    x += sideSign * hilum * 0.09;
   }
 
   // Frontal pole rounding + slight orbital floor flattening.
@@ -1243,36 +1327,51 @@ function deformCorticalPoint(sx, sy, sz, sideSign) {
     clamp((lateralSide - 0.12) / 0.65, 0, 1) *
     Math.exp(-Math.pow((y + 0.30) / 0.32, 2)) *
     Math.exp(-Math.pow((z - 0.04) / 0.56, 2));
-  x += sideSign * tempMask * 0.21;
+  x += sideSign * tempMask * 0.20;
   y -= tempMask * 0.11;
   z += tempMask * 0.14;
 
   // Deep Sylvian fissure (lateral sulcus) groove above temporal lobe.
   const sylvianY = -0.12 + clamp(-z * 0.38, -0.22, 0.26);
   const sylvianMask =
-    clamp((lateralSide - 0.25) / 0.6, 0, 1) *
-    Math.exp(-Math.pow((y - sylvianY) / 0.085, 2)) *
-    clamp((z + 0.45) / 0.4, 0, 1) *
+    clamp((lateralSide - 0.22) / 0.58, 0, 1) *
+    Math.exp(-Math.pow((y - sylvianY) / 0.082, 2)) *
+    clamp((z + 0.48) / 0.4, 0, 1) *
     clamp((0.58 - z) / 0.35, 0, 1);
 
   // Central sulcus (Rolando) oblique groove separating frontal & parietal lobes.
   const centralZ = -0.06 - y * 0.22;
   const centralMask =
     clamp((y + 0.05) / 0.55, 0, 1) *
-    clamp((lateralSide + 0.1) / 0.6, 0, 1) *
-    Math.exp(-Math.pow((z - centralZ) / 0.065, 2));
+    clamp((lateralSide + 0.12) / 0.6, 0, 1) *
+    Math.exp(-Math.pow((z - centralZ) / 0.062, 2));
 
-  // Multi-octave gyral & sulcal ridges.
-  const gyrus = gyralRidgeField(x * 1.15, y * 1.15, z * 1.15);
-  const sulcusCarve = sylvianMask * 0.095 + centralMask * 0.042;
-  const disp = (gyrus - 0.46) * 0.068 - sulcusCarve;
+  // Superior temporal sulcus running below Sylvian fissure.
+  const stsY = sylvianY - 0.22;
+  const stsMask =
+    clamp((lateralSide - 0.30) / 0.55, 0, 1) *
+    Math.exp(-Math.pow((y - stsY) / 0.06, 2)) *
+    clamp((z + 0.55) / 0.35, 0, 1) *
+    clamp((0.42 - z) / 0.35, 0, 1);
 
-  const rLen = Math.hypot(x, y, z) || 1.0;
-  x += (x / rLen) * disp + sideSign * 0.11;
-  y += (y / rLen) * disp + 0.05;
-  z += (z / rLen) * disp;
+  // Medial parieto-occipital & calcarine sulci.
+  const medialMask = clamp((-lateralSide - 0.10) / 0.45, 0, 1);
+  const calcarineMask =
+    medialMask *
+    Math.exp(-Math.pow((y + 0.06 - (z + 0.72) * 0.24) / 0.06, 2)) *
+    clamp((-z - 0.32) / 0.3, 0, 1);
 
-  const curv = clamp(gyrus - sulcusCarve * 4.5, 0.04, 1.0);
+  // Deeper multi-octave gyral & sulcal ridges with dark valley AO.
+  const gyrus = gyralRidgeField(x * 1.18, y * 1.18, z * 1.18);
+  const sulcusCarve = sylvianMask * 0.115 + centralMask * 0.056 + stsMask * 0.044 + calcarineMask * 0.048;
+  const medialScale = lateralSide < 0 ? 0.52 : 1.0;
+  const disp = ((gyrus - 0.44) * 0.088 - sulcusCarve) * medialScale;
+
+  x += sx * disp + sideSign * 0.18;
+  y += sy * disp + 0.04;
+  z += sz * disp;
+
+  const curv = clamp(gyrus - sulcusCarve * 4.8, 0.02, 1.0);
   const isMedial = lateralSide < -0.14;
   return { pos: [x, y, z], curv, isMedial };
 }
@@ -1305,10 +1404,11 @@ function assignSurfaceParcel(pos, isMedial, sideSign, targets, targetMode) {
   return { parcelIdx: bestIdx, color: hexToRgb01(bestColor) };
 }
 
-function buildHemisphereGeometry(sideSign, targets, targetMode, rings = 40, segs = 52) {
+function buildHemisphereGeometry(sideSign, targets, targetMode, rings = 48, segs = 64) {
   const verts = [];
   const basePos = [];
   const curvs = [];
+  const isMedials = [];
   const parcelIds = [];
   const colors = [];
   const normals = [];
@@ -1328,6 +1428,7 @@ function buildHemisphereGeometry(sideSign, targets, targetMode, rings = 40, segs
       const assigned = assignSurfaceParcel(deformed.pos, deformed.isMedial, sideSign, targets, targetMode);
       basePos.push(deformed.pos);
       curvs.push(deformed.curv);
+      isMedials.push(Boolean(deformed.isMedial));
       parcelIds.push(assigned.parcelIdx);
       colors.push(assigned.color);
       normals.push([0, 0, 0]);
@@ -1337,17 +1438,18 @@ function buildHemisphereGeometry(sideSign, targets, targetMode, rings = 40, segs
   }
 
   const rowStride = segs + 1;
+  // Outward counter-clockwise (CCW) triangle winding so face normals strictly face outward!
   for (let r = 0; r < rings; r += 1) {
     for (let s = 0; s < segs; s += 1) {
       const i0 = r * rowStride + s;
       const i1 = i0 + 1;
       const i2 = i0 + rowStride;
       const i3 = i2 + 1;
-      indices.push(i0, i2, i1, i1, i2, i3);
+      indices.push(i0, i1, i2, i1, i3, i2);
     }
   }
 
-  // Accumulate smooth vertex normals.
+  // Accumulate smooth outward area-weighted vertex normals from CCW triangles.
   for (let t = 0; t < indices.length; t += 3) {
     const a = basePos[indices[t]];
     const b = basePos[indices[t + 1]];
@@ -1369,25 +1471,114 @@ function buildHemisphereGeometry(sideSign, targets, targetMode, rings = 40, segs
     }
   }
 
+  // Weld seam normals across theta=0 / theta=2pi and average poles for seamless shading.
+  for (let r = 0; r <= rings; r += 1) {
+    const aIdx = r * rowStride;
+    const bIdx = aIdx + segs;
+    const na = normals[aIdx];
+    const nb = normals[bIdx];
+    const sx = na[0] + nb[0];
+    const sy = na[1] + nb[1];
+    const sz = na[2] + nb[2];
+    na[0] = nb[0] = sx;
+    na[1] = nb[1] = sy;
+    na[2] = nb[2] = sz;
+  }
+  for (const poleRow of [0, rings]) {
+    let px = 0;
+    let py = 0;
+    let pz = 0;
+    for (let s = 0; s < segs; s += 1) {
+      const vn = normals[poleRow * rowStride + s];
+      px += vn[0];
+      py += vn[1];
+      pz += vn[2];
+    }
+    for (let s = 0; s <= segs; s += 1) {
+      const vn = normals[poleRow * rowStride + s];
+      vn[0] = px;
+      vn[1] = py;
+      vn[2] = pz;
+    }
+  }
+
+  // Compute crisp Desikan-Killiany parcel boundary groove factor per vertex.
+  const borders = new Float32Array(basePos.length);
+  if (targetMode === "surface_68" && targets.length > 1) {
+    for (let r = 0; r <= rings; r += 1) {
+      for (let s = 0; s <= segs; s += 1) {
+        const idx = r * rowStride + s;
+        const pid = parcelIds[idx];
+        const rUp = Math.max(0, r - 1) * rowStride + s;
+        const rDn = Math.min(rings, r + 1) * rowStride + s;
+        const sLt = r * rowStride + ((s - 1 + segs) % segs);
+        const sRt = r * rowStride + ((s + 1) % segs);
+        if (
+          parcelIds[rUp] !== pid ||
+          parcelIds[rDn] !== pid ||
+          parcelIds[sLt] !== pid ||
+          parcelIds[sRt] !== pid
+        ) {
+          borders[idx] = 1.0;
+        }
+      }
+    }
+  }
+
+  const centerX = sideSign * 0.36;
+  const centerY = 0.04;
+  const centerZ = 0.0;
   const hemiVal = sideSign < 0 ? -1.0 : 1.0;
   const pickSamples = [];
+  const sampleStep = basePos.length > 2200 ? 2 : 1;
   for (let i = 0; i < basePos.length; i += 1) {
     const p = basePos[i];
     const n = normals[i];
-    const nl = Math.hypot(n[0], n[1], n[2]) || 1.0;
-    const nx = n[0] / nl;
-    const ny = n[1] / nl;
-    const nz = n[2] / nl;
+    let nl = Math.hypot(n[0], n[1], n[2]);
+    let nx;
+    let ny;
+    let nz;
+    if (nl < 1e-6) {
+      const rx = p[0] - centerX;
+      const ry = p[1] - centerY;
+      const rz = p[2] - centerZ;
+      const rl = Math.hypot(rx, ry, rz) || 1.0;
+      nx = rx / rl;
+      ny = ry / rl;
+      nz = rz / rl;
+    } else {
+      nx = n[0] / nl;
+      ny = n[1] / nl;
+      nz = n[2] / nl;
+    }
     const col = colors[i];
     const cen = centroids[i];
-    // Vertex layout (14 floats): pos(3), norm(3), color(3), curv(1), parcelIdx(1), hemi(1), centroid(3)? -> 15 floats
-    verts.push(p[0], p[1], p[2], nx, ny, nz, col[0], col[1], col[2], curvs[i], parcelIds[i], hemiVal, cen[0], cen[1], cen[2]);
-    if (i % 5 === 0) {
+    // Vertex layout (16 floats): pos(3), norm(3), color(3), curv(1), parcelIdx(1), hemi(1), centroid(3), border(1)
+    verts.push(
+      p[0],
+      p[1],
+      p[2],
+      nx,
+      ny,
+      nz,
+      col[0],
+      col[1],
+      col[2],
+      curvs[i],
+      parcelIds[i],
+      hemiVal,
+      cen[0],
+      cen[1],
+      cen[2],
+      borders[i]
+    );
+    if (i % sampleStep === 0) {
       pickSamples.push({
         pos: p,
         norm: [nx, ny, nz],
         parcelIdx: parcelIds[i],
         hemi: sideSign < 0 ? "lh" : "rh",
+        isMedial: isMedials[i],
       });
     }
   }
@@ -1396,15 +1587,17 @@ function buildHemisphereGeometry(sideSign, targets, targetMode, rings = 40, segs
     vertices: new Float32Array(verts),
     indices: new Uint16Array(indices),
     pickSamples,
+    center: [centerX, centerY, centerZ],
   };
 }
 
-function buildEllipsoidGeometry(pos, radii, shape, colorHex, parcelIdx, hemiVal, rings = 12, segs = 16) {
+function buildEllipsoidGeometry(pos, radii, shape, colorHex, parcelIdx, hemiVal, rings = 14, segs = 18) {
   const col = hexToRgb01(colorHex);
   const verts = [];
   const indices = [];
   const basePos = [];
-  const normals = [];
+  const analyticNormals = [];
+  const accumNormals = [];
 
   for (let r = 0; r <= rings; r += 1) {
     const phi = (r / rings) * Math.PI;
@@ -1435,32 +1628,71 @@ function buildEllipsoidGeometry(pos, radii, shape, colorHex, parcelIdx, hemiVal,
       const wy = pos[1] + ly * radii[1];
       const wz = pos[2] + lz * radii[2];
       basePos.push([wx, wy, wz]);
-      normals.push([lx / Math.max(0.02, radii[0]), ly / Math.max(0.02, radii[1]), lz / Math.max(0.02, radii[2])]);
+      analyticNormals.push([lx / Math.max(0.02, radii[0]), ly / Math.max(0.02, radii[1]), lz / Math.max(0.02, radii[2])]);
+      accumNormals.push([0, 0, 0]);
     }
   }
 
   const stride = segs + 1;
+  // Outward counter-clockwise (CCW) winding matching outward normals.
   for (let r = 0; r < rings; r += 1) {
     for (let s = 0; s < segs; s += 1) {
       const i0 = r * stride + s;
       const i1 = i0 + 1;
       const i2 = i0 + stride;
       const i3 = i2 + 1;
-      indices.push(i0, i2, i1, i1, i2, i3);
+      indices.push(i0, i1, i2, i1, i3, i2);
     }
+  }
+
+  // Compute smooth outward normals from CCW faces for accurate folia/pons/arch shading.
+  for (let t = 0; t < indices.length; t += 3) {
+    const a = basePos[indices[t]];
+    const b = basePos[indices[t + 1]];
+    const c = basePos[indices[t + 2]];
+    const abx = b[0] - a[0];
+    const aby = b[1] - a[1];
+    const abz = b[2] - a[2];
+    const acx = c[0] - a[0];
+    const acy = c[1] - a[1];
+    const acz = c[2] - a[2];
+    const nx = aby * acz - abz * acy;
+    const ny = abz * acx - abx * acz;
+    const nz = abx * acy - aby * acx;
+    for (let k = 0; k < 3; k += 1) {
+      const vn = accumNormals[indices[t + k]];
+      vn[0] += nx;
+      vn[1] += ny;
+      vn[2] += nz;
+    }
+  }
+
+  for (let r = 0; r <= rings; r += 1) {
+    const aIdx = r * stride;
+    const bIdx = aIdx + segs;
+    const na = accumNormals[aIdx];
+    const nb = accumNormals[bIdx];
+    const sx = na[0] + nb[0];
+    const sy = na[1] + nb[1];
+    const sz = na[2] + nb[2];
+    na[0] = nb[0] = sx;
+    na[1] = nb[1] = sy;
+    na[2] = nb[2] = sz;
   }
 
   for (let i = 0; i < basePos.length; i += 1) {
     const p = basePos[i];
-    const n = normals[i];
-    const nl = Math.hypot(n[0], n[1], n[2]) || 1.0;
+    const fn = accumNormals[i];
+    const fl = Math.hypot(fn[0], fn[1], fn[2]);
+    const useN = fl > 1e-6 ? fn : analyticNormals[i];
+    const nl = Math.hypot(useN[0], useN[1], useN[2]) || 1.0;
     verts.push(
       p[0],
       p[1],
       p[2],
-      n[0] / nl,
-      n[1] / nl,
-      n[2] / nl,
+      useN[0] / nl,
+      useN[1] / nl,
+      useN[2] / nl,
       col[0],
       col[1],
       col[2],
@@ -1469,10 +1701,11 @@ function buildEllipsoidGeometry(pos, radii, shape, colorHex, parcelIdx, hemiVal,
       hemiVal,
       pos[0],
       pos[1],
-      pos[2]
+      pos[2],
+      0.0
     );
   }
-  return { vertices: new Float32Array(verts), indices: new Uint16Array(indices) };
+  return { vertices: new Float32Array(verts), indices: new Uint16Array(indices), center: pos };
 }
 
 function mergeGeometries(list) {
@@ -1492,7 +1725,7 @@ function mergeGeometries(list) {
     for (let k = 0; k < g.indices.length; k += 1) {
       indices[iOff + k] = g.indices[k] + vBase;
     }
-    vBase += g.vertices.length / 15;
+    vBase += g.vertices.length / 16;
     vOff += g.vertices.length;
     iOff += g.indices.length;
   }
@@ -1510,6 +1743,7 @@ layout(location = 3) in float aCurv;
 layout(location = 4) in float aParcelIdx;
 layout(location = 5) in float aHemi;
 layout(location = 6) in vec3 aCentroid;
+layout(location = 7) in float aBorder;
 
 uniform mat4 uMvp;
 uniform mat4 uModelView;
@@ -1522,8 +1756,9 @@ out vec3 vViewPos;
 out vec3 vNormal;
 out vec3 vColor;
 out float vCurv;
-out float vParcelIdx;
+flat out int vParcelIdx;
 out float vHemi;
+out float vBorder;
 
 void main() {
   vec3 pos = aPos;
@@ -1541,15 +1776,16 @@ void main() {
   }
   pos += norm * rippleDisp;
 
-  // Heavy-ordnance shatter & reverse-gravity magnetic reassembly.
+  // Timed kinetic heavy-ordnance impulse: strictly capped displacement keeps vertices behind near plane.
   if (uShatter > 0.001) {
     vec3 outDir = normalize(aCentroid + vec3(0.001, 0.04, 0.0));
-    float spin = uShatter * (1.2 + fract(aParcelIdx * 0.37) * 2.4);
+    float spin = uShatter * (0.65 + fract(aParcelIdx * 0.37) * 1.15);
     float cs = cos(spin);
     float sn = sin(spin);
     vec3 rel = pos - aCentroid;
     vec3 spun = vec3(rel.x * cs - rel.z * sn, rel.y, rel.x * sn + rel.z * cs);
-    pos = aCentroid + spun * (1.0 - 0.12 * uShatter) + outDir * (uShatter * (0.95 + fract(aParcelIdx * 0.19) * 0.75));
+    float push = uShatter * (0.24 + fract(aParcelIdx * 0.19) * 0.22);
+    pos = aCentroid + spun * (1.0 - 0.15 * uShatter) + outDir * push;
   }
 
   vec4 vp = uModelView * vec4(pos, 1.0);
@@ -1558,8 +1794,9 @@ void main() {
   vNormal = normalize(mat3(uModelView) * norm);
   vColor = aColor;
   vCurv = aCurv;
-  vParcelIdx = aParcelIdx;
+  vParcelIdx = int(clamp(floor(aParcelIdx + 0.5), 0.0, 71.0));
   vHemi = aHemi;
+  vBorder = aBorder;
   gl_Position = uMvp * vec4(pos, 1.0);
 }
 `;
@@ -1572,8 +1809,9 @@ in vec3 vViewPos;
 in vec3 vNormal;
 in vec3 vColor;
 in float vCurv;
-in float vParcelIdx;
+flat in int vParcelIdx;
 in float vHemi;
+in float vBorder;
 
 uniform float uTime;
 uniform float uAlpha;
@@ -1614,71 +1852,84 @@ void main() {
   vec3 N = normalize(vNormal);
   vec3 V = normalize(-vViewPos);
   float NdotV = max(dot(N, V), 0.001);
-  float fresnel = pow(1.0 - NdotV, 3.0);
+  float fresnel = pow(1.0 - NdotV, 3.6);
 
-  // Anatomical cortical tissue base + sulcal ambient occlusion + pial micro-vasculature.
-  float curvAO = smoothstep(0.05, 0.92, vCurv);
-  vec3 sulcalTint = vec3(0.42, 0.22, 0.22);
-  vec3 gyralTint = vec3(0.84, 0.68, 0.64);
+  // Ultra-realistic moist pial cortex + deep sulcal valley AO + pial micro-vasculature.
+  float curvAO = smoothstep(0.04, 0.90, vCurv);
+  vec3 sulcalTint = vec3(0.24, 0.11, 0.12);
+  vec3 gyralTint = vec3(0.90, 0.74, 0.70);
   vec3 tissueAlbedo = mix(sulcalTint, gyralTint, curvAO);
 
-  // Procedural branching pial capillaries concentrated inside sulci.
-  float v1 = abs(noiseP(vWorldPos * 15.0) - 0.5);
-  float v2 = abs(noiseP(vWorldPos * 29.0 + vec3(4.2)) - 0.5);
-  float veinMask = smoothstep(0.055, 0.008, v1) * 0.65 + smoothstep(0.045, 0.006, v2) * 0.35;
-  veinMask *= (1.0 - curvAO * 0.72) * (1.0 - uIsNucleus);
-  tissueAlbedo = mix(tissueAlbedo, vec3(0.42, 0.09, 0.13), clamp(veinMask * 0.85, 0.0, 0.75));
+  // Procedural branching pial capillaries tucked inside sulcal troughs.
+  float v1 = abs(noiseP(vWorldPos * 16.0) - 0.5);
+  float v2 = abs(noiseP(vWorldPos * 31.0 + vec3(4.2)) - 0.5);
+  float veinMask = smoothstep(0.052, 0.008, v1) * 0.65 + smoothstep(0.044, 0.006, v2) * 0.35;
+  veinMask *= (1.0 - curvAO * 0.70) * (1.0 - uIsNucleus);
+  tissueAlbedo = mix(tissueAlbedo, vec3(0.38, 0.06, 0.10), clamp(veinMask * 0.88, 0.0, 0.78));
 
+  // Balanced Desikan-Killiany parcel tint attenuated in deep sulcal troughs so sulci stay crisp.
+  float effectiveAtlas = uAtlasTint * (0.48 + 0.52 * curvAO);
   vec3 baseAlbedo = uIsNucleus > 0.5
-    ? mix(vColor * 0.85, vec3(0.95), 0.12)
-    : mix(tissueAlbedo, vColor, uAtlasTint);
+    ? mix(vColor * 0.88, vec3(0.96), 0.12)
+    : mix(tissueAlbedo, vColor, effectiveAtlas);
 
-  // Parcel hover / UNCERTAIN / FAIL state highlight (disabled on translucent glass shell).
-  int pIdx = int(clamp(floor(vParcelIdx + 0.5), 0.0, 71.0));
+  // Distinct anatomical Desikan-Killiany parcel boundary grooves.
+  float borderMask = clamp(vBorder, 0.0, 1.0) * (1.0 - uIsNucleus);
+  if (uAtlasTint > 0.15) {
+    baseAlbedo *= (1.0 - borderMask * 0.22);
+  }
+
+  // Localized per-parcel hover / UNCERTAIN / FAIL highlight (never washes whole brain!).
+  int pIdx = clamp(vParcelIdx, 0, 71);
   float pState = uUseParcelStates > 0.5 ? uParcelStates[pIdx] : 0.0;
   vec3 emissive = vec3(0.0);
 
   if (pState > 0.5 && pState < 1.5) {
-    // Hovered parcel highlight.
-    baseAlbedo = mix(baseAlbedo, mix(vColor, vec3(0.62, 0.93, 1.0), 0.55), 0.58);
-    emissive += vec3(0.16, 0.44, 0.56) * (0.45 + fresnel * 0.9);
+    // Hovered parcel highlight + luminous parcel border.
+    baseAlbedo = mix(baseAlbedo, mix(vColor, vec3(0.72, 0.96, 1.0), 0.45), 0.46);
+    emissive += vec3(0.14, 0.42, 0.58) * (0.28 + fresnel * 0.9 + borderMask * 0.45);
   } else if (pState >= 1.5 && pState < 2.5) {
-    // UNCERTAIN (Amber)
-    float pulse = 0.72 + 0.28 * sin(uTime * 5.0);
-    baseAlbedo = mix(baseAlbedo, vec3(0.96, 0.66, 0.12), 0.68);
-    emissive += vec3(0.75, 0.42, 0.04) * pulse * (0.38 + fresnel * 0.7);
+    // UNCERTAIN (Amber scorch preserving sulcal depth)
+    float pulse = 0.78 + 0.22 * sin(uTime * 4.8);
+    vec3 uncShade = mix(vec3(0.45, 0.24, 0.04), vec3(0.98, 0.68, 0.14), 0.35 + 0.65 * curvAO);
+    baseAlbedo = mix(baseAlbedo, uncShade, 0.72);
+    emissive += vec3(0.62, 0.34, 0.04) * pulse * (0.22 + fresnel * 0.65);
   } else if (pState >= 2.5 && pState < 3.5) {
-    // FAIL (Crimson)
-    float pulse = 0.75 + 0.25 * sin(uTime * 6.5);
-    baseAlbedo = mix(baseAlbedo, vec3(0.94, 0.22, 0.26), 0.72);
-    emissive += vec3(0.82, 0.12, 0.16) * pulse * (0.42 + fresnel * 0.8);
+    // FAIL (Crimson scorch preserving sulcal depth & specular readability)
+    float pulse = 0.78 + 0.22 * sin(uTime * 6.0);
+    vec3 failShade = mix(vec3(0.32, 0.05, 0.07), vec3(0.94, 0.20, 0.24), 0.32 + 0.68 * curvAO);
+    baseAlbedo = mix(baseAlbedo, failShade, 0.74);
+    emissive += vec3(0.68, 0.09, 0.14) * pulse * (0.22 + fresnel * 0.72);
   } else if (pState >= 3.5) {
-    // Explicitly confirmed PASS (Emerald sheen)
-    emissive += vec3(0.06, 0.45, 0.28) * (0.20 + fresnel * 0.5);
+    // Explicitly confirmed PASS (Subtle emerald sheen)
+    emissive += vec3(0.05, 0.38, 0.24) * (0.12 + fresnel * 0.45);
   }
 
-  // Three-point clinical studio lighting + wet pial clearcoat specular + SSS wrap.
-  vec3 L1 = normalize(vec3(0.62, 0.74, 0.68));
-  vec3 L2 = normalize(vec3(-0.78, -0.25, 0.45));
-  vec3 L3 = normalize(vec3(0.10, -0.65, -0.75));
+  // Three-point clinical studio lighting + wet pial clearcoat specular + warm cortical SSS.
+  vec3 L1 = normalize(vec3(0.55, 0.72, 0.78));
+  vec3 L2 = normalize(vec3(-0.78, 0.12, 0.50));
+  vec3 L3 = normalize(vec3(-0.14, 0.52, -0.84));
 
   float diff1 = max(dot(N, L1), 0.0);
   float diff2 = max(dot(N, L2), 0.0);
-  float backRim = pow(max(dot(-N, L3), 0.0), 2.0) * 0.16;
-  float wrapSSS = clamp((dot(N, L1) + 0.48) / 1.48, 0.0, 1.0);
-  vec3 sssTint = uIsNucleus > 0.5 ? vColor * 0.35 : vec3(0.88, 0.32, 0.24) * 0.22;
+  float rimBack = pow(max(dot(N, L3), 0.0), 2.2) * 0.24;
+  float wrapSSS = clamp((dot(N, L1) + 0.45) / 1.45, 0.0, 1.0);
+  vec3 sssTint = uIsNucleus > 0.5 ? vColor * 0.32 : vec3(0.92, 0.34, 0.25) * 0.24;
 
   vec3 H1 = normalize(L1 + V);
   vec3 H2 = normalize(L2 + V);
-  float specBroad = pow(max(dot(N, H1), 0.0), 18.0) * 0.22;
-  float specWet = pow(max(dot(N, H1), 0.0), 96.0) * (uIsNucleus > 0.5 ? 0.55 : 0.48 * (0.45 + curvAO * 0.55));
-  float specRim = pow(max(dot(N, H2), 0.0), 36.0) * 0.18;
+  float specBroad = pow(max(dot(N, H1), 0.0), 22.0) * 0.20;
+  float specWet = pow(max(dot(N, H1), 0.0), 112.0) * (uIsNucleus > 0.5 ? 0.60 : 0.58 * (0.30 + curvAO * 0.70));
+  float specRim = pow(max(dot(N, H2), 0.0), 40.0) * 0.18;
 
-  vec3 lit = baseAlbedo * (0.24 + diff1 * 0.74 + diff2 * 0.26)
-           + sssTint * (wrapSSS * (1.0 - diff1 * 0.5) + backRim)
-           + vec3(1.0, 0.96, 0.94) * (specBroad + specWet)
-           + vec3(0.45, 0.78, 1.0) * specRim
-           + uDomeColor * fresnel * (uAlpha < 0.5 ? 0.92 : 0.42)
+  // Ambient occlusion deepens sulcal troughs cleanly.
+  float aoFactor = uIsNucleus > 0.5 ? 1.0 : (0.58 + 0.42 * curvAO);
+
+  vec3 lit = baseAlbedo * (0.20 + diff1 * 0.78 + diff2 * 0.24) * aoFactor
+           + sssTint * (wrapSSS * (1.0 - diff1 * 0.48)) * (0.55 + 0.45 * curvAO)
+           + vec3(1.0, 0.97, 0.95) * (specBroad + specWet)
+           + vec3(0.55, 0.82, 1.0) * (specRim + rimBack)
+           + uDomeColor * fresnel * (uAlpha < 0.5 ? 0.85 : 0.18)
            + emissive;
 
   // Dynamic muzzle flash illumination.
@@ -1700,10 +1951,10 @@ void main() {
           float core = smoothstep(rad * 0.35, 0.0, d) * 0.45;
           lit = mix(lit, uDecalColors[i] * 1.25, clamp(ring + core, 0.0, 0.92));
         } else {
-          float charCore = smoothstep(rad * 0.75, 0.0, d);
+          float charCore = smoothstep(rad * 0.72, 0.0, d);
           float emberRing = smoothstep(rad * 0.28, 0.0, abs(d - rad * 0.78));
-          lit = mix(lit, vec3(0.08, 0.04, 0.04), charCore * 0.82);
-          lit += uDecalColors[i] * emberRing * 1.15;
+          lit = mix(lit, vec3(0.06, 0.03, 0.03), charCore * 0.86);
+          lit += uDecalColors[i] * emberRing * 1.25;
         }
       }
     }
@@ -1715,8 +1966,11 @@ void main() {
     lit += vec3(0.15, 0.96, 0.62) * band * 1.2;
   }
 
-  // Glass-cortex translucency boost on grazing edges.
-  float outAlpha = uAlpha < 0.99 ? clamp(uAlpha + fresnel * 0.48, 0.04, 0.82) : 1.0;
+  // Clean front-only Fresnel glass shell translucency (zero horizontal self-overlap striping!).
+  float glassRim = pow(1.0 - NdotV, 2.4);
+  float outAlpha = uAlpha < 0.99
+    ? clamp(uAlpha * 0.52 + glassRim * (uAlpha < 0.10 ? 0.24 : 0.48), 0.02, 0.64)
+    : 1.0;
   lit = pow(clamp(lit, 0.0, 1.35), vec3(0.95));
   fragColor = vec4(lit, outAlpha);
 }
@@ -1960,7 +2214,7 @@ function createWebGLBrainRenderer(canvas) {
     gl.bufferData(gl.ARRAY_BUFFER, geom.vertices, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geom.indices, gl.STATIC_DRAW);
-    const stride = 15 * 4;
+    const stride = 16 * 4;
     const attrs = [
       [0, 3, 0],
       [1, 3, 12],
@@ -1969,6 +2223,7 @@ function createWebGLBrainRenderer(canvas) {
       [4, 1, 40],
       [5, 1, 44],
       [6, 3, 48],
+      [7, 1, 60],
     ];
     for (const [idx, size, offset] of attrs) {
       gl.enableVertexAttribArray(idx);
@@ -2024,6 +2279,9 @@ function createWebGLBrainRenderer(canvas) {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.frontFace(gl.CCW);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(prog);
@@ -2062,23 +2320,25 @@ function createWebGLBrainRenderer(canvas) {
         gl.bindVertexArray(nucleiMesh.vao);
         gl.drawElements(gl.TRIANGLES, nucleiMesh.count, gl.UNSIGNED_SHORT, 0);
       }
-      // Pass 2: Translucent glass-cortex shell (auto-dims under Sniper X-Ray Isolation).
+      // Pass 2: Translucent front-only Fresnel glass cortex shell (CULL_FACE eliminates self-overlap striping).
       gl.depthMask(false);
-      const glassAlpha = state.xrayActive ? 0.055 : 0.21;
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
+      const glassAlpha = state.xrayActive ? 0.05 : 0.16;
       gl.uniform1f(loc.uAlpha, glassAlpha);
       gl.uniform1f(loc.uIsNucleus, 0.0);
       gl.uniform1f(loc.uUseParcelStates, 0.0);
-      gl.uniform1f(loc.uAtlasTint, 0.08);
+      gl.uniform1f(loc.uAtlasTint, 0.06);
       if (showLH) drawHemi(lhMesh);
       if (showRH) drawHemi(rhMesh);
       gl.depthMask(true);
     } else if (state.targetMode === "preproc_drones") {
       // Translucent T1w brain bust surrounded by 6 orbiting 3D drones (drawn crisply in HUD pass).
       gl.depthMask(true);
-      gl.uniform1f(loc.uAlpha, 0.72);
+      gl.uniform1f(loc.uAlpha, 0.78);
       gl.uniform1f(loc.uIsNucleus, 0.0);
       gl.uniform1f(loc.uUseParcelStates, 0.0);
-      gl.uniform1f(loc.uAtlasTint, 0.05);
+      gl.uniform1f(loc.uAtlasTint, 0.08);
       if (showLH) drawHemi(lhMesh);
       if (showRH) drawHemi(rhMesh);
     } else {
@@ -2087,7 +2347,7 @@ function createWebGLBrainRenderer(canvas) {
       gl.uniform1f(loc.uAlpha, 1.0);
       gl.uniform1f(loc.uIsNucleus, 0.0);
       gl.uniform1f(loc.uUseParcelStates, state.targetMode === "generic_multi" ? 0.0 : 1.0);
-      gl.uniform1f(loc.uAtlasTint, state.targetMode === "surface_68" ? 0.20 : 0.06);
+      gl.uniform1f(loc.uAtlasTint, state.targetMode === "surface_68" ? 0.44 : 0.08);
       if (showLH) drawHemi(lhMesh);
       if (showRH) drawHemi(rhMesh);
     }
@@ -2363,167 +2623,631 @@ function drawPreprocDronesAndGenericNodes(ctx, state, mats, width, height) {
   return hitList;
 }
 
-function drawFirstPersonWeapon(ctx, state, width, height) {
-  const wId = state.equippedWeaponId;
-  const nv = state.policy === "non_violent";
-  const swayX = state.reducedMotion ? 0 : Math.sin(state.timeSec * 1.8) * 4.5 + (state.cursorX / Math.max(1, width) - 0.5) * -14;
-  const swayY = state.reducedMotion ? 0 : Math.cos(state.timeSec * 3.6) * 2.8 + (state.cursorY / Math.max(1, height) - 0.5) * -10;
-  const recoil = state.recoil;
-  const kickX = recoil * 14;
-  const kickY = recoil * 22;
-  const kickRot = recoil * 0.14;
+function makeLinearGrad(ctx, x0, y0, x1, y1, stops, fallback) {
+  if (typeof ctx.createLinearGradient === "function") {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    if (g && typeof g.addColorStop === "function") {
+      for (const [pos, col] of stops) g.addColorStop(pos, col);
+      return g;
+    }
+  }
+  return fallback;
+}
 
-  const baseX = width * 0.76 + swayX + kickX;
-  const baseY = height * 0.96 + swayY + kickY;
-
-  ctx.save();
-  ctx.translate(baseX, baseY);
-  ctx.rotate(kickRot);
-
-  // Rigged first-person forearm & tactical/clinical glove.
-  const sleeveCol = nv ? "#1e3a5f" : "#1f2937";
-  const gloveCol = nv ? "#0ea5e9" : "#334155";
-  ctx.fillStyle = sleeveCol;
+function drawTacticalGlove(ctx, x, y, scale, nv) {
+  const cuffGrad = makeLinearGrad(
+    ctx,
+    x + 6 * scale,
+    y + 42 * scale,
+    x + 48 * scale,
+    y - 10 * scale,
+    nv
+      ? [[0, "#0f294a"], [0.5, "#1e3a5f"], [1, "#0b1a30"]]
+      : [[0, "#111827"], [0.5, "#1f2937"], [1, "#0b0f19"]],
+    nv ? "#1e3a5f" : "#1f2937"
+  );
+  // Forearm sleeve entering from bottom-right edge.
+  ctx.fillStyle = cuffGrad;
   ctx.beginPath();
-  ctx.moveTo(18, 22);
-  ctx.lineTo(74, 22);
-  ctx.lineTo(44, -56);
-  ctx.lineTo(-4, -48);
+  ctx.moveTo(x - 6 * scale, y + 6 * scale);
+  ctx.lineTo(x + 28 * scale, y - 4 * scale);
+  ctx.lineTo(x + 62 * scale, y + 64 * scale);
+  ctx.lineTo(x + 12 * scale, y + 72 * scale);
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = gloveCol;
-  roundedRectPath(ctx, -18, -68, 48, 30, 8);
+  // Tactile glove cuff band
+  ctx.fillStyle = nv ? "#0284c7" : "#374151";
+  roundedRectPath(ctx, x - 4 * scale, y + 2 * scale, 34 * scale, 10 * scale, 4 * scale);
   ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.18)";
-  ctx.lineWidth = 1.2;
+
+  // Sculpted gloved palm & articulated gripping fingers
+  const gloveGrad = makeLinearGrad(
+    ctx,
+    x - 16 * scale,
+    y - 18 * scale,
+    x + 24 * scale,
+    y + 10 * scale,
+    nv
+      ? [[0, "#38bdf8"], [0.55, "#0284c7"], [1, "#075985"]]
+      : [[0, "#4b5563"], [0.5, "#273142"], [1, "#111827"]],
+    nv ? "#0ea5e9" : "#334155"
+  );
+  ctx.fillStyle = gloveGrad;
+  roundedRectPath(ctx, x - 16 * scale, y - 16 * scale, 40 * scale, 24 * scale, 7 * scale);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.lineWidth = 1.1;
   ctx.stroke();
 
-  let muzzleLocal = [-56, -112];
+  // Articulated knuckles & wrapped grip fingers
+  for (let f = 0; f < 3; f += 1) {
+    const fx = x - 13 * scale + f * 9.5 * scale;
+    ctx.fillStyle = nv ? "rgba(186, 230, 253, 0.45)" : "rgba(148, 163, 184, 0.28)";
+    roundedRectPath(ctx, fx, y - 14 * scale, 7.5 * scale, 11 * scale, 3 * scale);
+    ctx.fill();
+  }
+  // Thumb resting along receiver safety
+  ctx.fillStyle = gloveGrad;
+  roundedRectPath(ctx, x - 18 * scale, y - 22 * scale, 15 * scale, 8 * scale, 4 * scale);
+  ctx.fill();
+}
 
-  if (wId === "pistol") {
-    // Small Pistol / Amber Caution Probe
-    ctx.fillStyle = nv ? "#f59e0b" : "#475569";
-    roundedRectPath(ctx, -58, -112, 74, 26, 5);
-    ctx.fill();
-    ctx.fillStyle = nv ? "#fde68a" : "#94a3b8";
-    ctx.fillRect(-54, -108, 66, 8);
-    ctx.fillStyle = "#f59e0b";
-    ctx.fillRect(-48, -115, 8, 4);
-    ctx.fillRect(6, -115, 6, 4);
-    muzzleLocal = [-64, -100];
-  } else if (wId === "rifle") {
-    const isAK = !nv && state.rifleVariant === "ak47";
-    // Receiver & Barrel
-    ctx.fillStyle = nv ? "#be123c" : "#1e293b";
-    roundedRectPath(ctx, -94, -116, 128, 30, 5);
-    ctx.fill();
-    // Handguard (Wood for AK-47, Quad-Rail for M15, Collimator for Non-Violent)
-    ctx.fillStyle = nv ? "#fb7185" : isAK ? "#9a5828" : "#334155";
-    ctx.fillRect(-84, -112, 54, 18);
-    // Barrel + Muzzle Brake
-    ctx.fillStyle = "#94a3b8";
-    ctx.fillRect(-132, -108, 42, 8);
-    // Curved Magazine (AK) or Straight Mag (M15)
-    ctx.fillStyle = nv ? "#fda4af" : isAK ? "#7c4119" : "#0f172a";
-    ctx.beginPath();
-    ctx.moveTo(-42, -88);
-    ctx.lineTo(-22, -88);
-    ctx.lineTo(isAK ? -36 : -26, -42);
-    ctx.lineTo(isAK ? -54 : -44, -44);
-    ctx.closePath();
-    ctx.fill();
-    // Holographic Red-Dot Sight (M15) or Iron Post (AK)
-    ctx.fillStyle = "#ef4444";
-    ctx.fillRect(-20, -128, 22, 12);
-    muzzleLocal = [-136, -104];
-  } else if (wId === "sniper") {
-    // Optical Sniper Rifle / Micro-Focus Laser Loupe
-    ctx.fillStyle = nv ? "#0284c7" : "#1e293b";
-    ctx.fillRect(-156, -108, 174, 16);
-    ctx.fillStyle = "#38bdf8";
-    ctx.fillRect(-162, -110, 14, 20);
-    // Mounted Variable Optical Scope
-    ctx.fillStyle = "#0f172a";
-    roundedRectPath(ctx, -78, -134, 86, 20, 7);
-    ctx.fill();
-    ctx.strokeStyle = "#38bdf8";
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    ctx.fillStyle = "rgba(56, 189, 248, 0.55)";
-    ctx.beginPath();
-    ctx.arc(-76, -124, 7, 0, Math.PI * 2);
-    ctx.fill();
-    muzzleLocal = [-166, -100];
-  } else if (wId === "bazooka") {
-    // Bazooka / Magnetic Containment Pod
-    ctx.fillStyle = nv ? "#0369a1" : "#3f4f3c";
-    roundedRectPath(ctx, -138, -132, 174, 42, 10);
-    ctx.fill();
-    ctx.strokeStyle = nv ? "#38bdf8" : "#f97316";
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(-136, -128, 24, 34);
-    ctx.fillStyle = nv ? "#7dd3fc" : "#fb923c";
-    ctx.fillRect(-98, -122, 40, 6);
-    muzzleLocal = [-142, -112];
-  } else if (wId === "tank") {
-    // Armored Tank Cannon / Cryo-Freeze Chamber
-    ctx.fillStyle = nv ? "#0e7490" : "#374151";
-    roundedRectPath(ctx, -124, -124, 168, 54, 8);
-    ctx.fill();
-    ctx.fillStyle = nv ? "#67e8f9" : "#6b7280";
-    ctx.fillRect(-164, -116, 62, 22);
-    ctx.fillStyle = nv ? "#cffafe" : "#eab308";
-    ctx.fillRect(-168, -120, 14, 30);
-    muzzleLocal = [-172, -105];
-  } else if (wId === "torpedo") {
-    // Naval Torpedo Launcher / Ultrasonic Wash Wave
-    ctx.fillStyle = "#0f172a";
-    roundedRectPath(ctx, -132, -126, 162, 40, 14);
-    ctx.fill();
-    ctx.strokeStyle = "#06b6d4";
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-    ctx.fillStyle = "#22d3ee";
-    for (let ring = 0; ring < 3; ring += 1) {
-      ctx.fillRect(-120 + ring * 26, -118, 6, 24);
-    }
-    muzzleLocal = [-138, -106];
-  } else {
-    // F-35 Laser Designator / Orbital Clean-Sweep Controller
-    ctx.fillStyle = "#1e293b";
-    roundedRectPath(ctx, -64, -126, 86, 66, 8);
-    ctx.fill();
-    ctx.strokeStyle = "#ec4899";
-    ctx.lineWidth = 2.0;
-    ctx.stroke();
-    ctx.fillStyle = "rgba(236, 72, 153, 0.25)";
-    ctx.fillRect(-54, -116, 66, 36);
-    ctx.strokeStyle = "#f472b6";
-    ctx.beginPath();
-    ctx.moveTo(-21, -110);
-    ctx.lineTo(-21, -86);
-    ctx.moveTo(-36, -98);
-    ctx.lineTo(-6, -98);
-    ctx.stroke();
-    muzzleLocal = [-21, -126];
+function drawFirstPersonWeapon(ctx, state, width, height) {
+  // Completely hide hip-fire weapon while looking through Optical Sniper Scope (ADS)!
+  if (state.scoped) {
+    return [state.cursorX, state.cursorY];
   }
 
-  // Muzzle flash bloom.
+  const wId = state.equippedWeaponId;
+  const nv = state.policy === "non_violent";
+  const nx = clamp(state.cursorX / Math.max(1, width) - 0.5, -0.5, 0.5);
+  const ny = clamp(state.cursorY / Math.max(1, height) - 0.5, -0.5, 0.5);
+  const swayX = state.reducedMotion ? 0 : Math.sin(state.timeSec * 1.9) * 3.8 + nx * -16;
+  const swayY = state.reducedMotion ? 0 : Math.cos(state.timeSec * 3.8) * 2.4 + ny * -11;
+  const recoil = state.recoil;
+
+  // Perspective anchor in bottom-right pointing diagonally up-left toward reticle!
+  const scale = clamp(Math.min(width, height) / 410, 0.78, 1.16);
+  const aimYaw = -0.56 + nx * 0.22 - ny * 0.14;
+  const kickBack = recoil * 24 * scale;
+  const kickPitch = recoil * 0.16;
+
+  const baseX = width * 0.80 + swayX + Math.cos(aimYaw) * kickBack;
+  const baseY = height * 0.99 + swayY + Math.sin(aimYaw) * -kickBack + recoil * 10 * scale;
+
+  ctx.save();
+  ctx.translate(baseX, baseY);
+  // First-person angled perspective transform (pointing diagonally up-left toward crosshair).
+  ctx.rotate(aimYaw + kickPitch);
+  ctx.scale(scale, scale);
+
+  const steelGrad = makeLinearGrad(
+    ctx,
+    -150,
+    -26,
+    -150,
+    18,
+    [[0, "#94a3b8"], [0.22, "#475569"], [0.58, "#1e293b"], [1, "#0b1120"]],
+    "#334155"
+  );
+  const darkMetal = makeLinearGrad(
+    ctx,
+    -120,
+    -22,
+    -120,
+    20,
+    [[0, "#475569"], [0.35, "#1e293b"], [1, "#090e1a"]],
+    "#1e293b"
+  );
+  const barrelGrad = makeLinearGrad(
+    ctx,
+    -170,
+    -10,
+    -170,
+    6,
+    [[0, "#e2e8f0"], [0.35, "#64748b"], [0.75, "#1e293b"], [1, "#0f172a"]],
+    "#64748b"
+  );
+
+  let muzzleLocal = [-135, -12];
+
+  if (wId === "pistol") {
+    // Angled Tactical Pistol / Amber Clinical Caution Probe
+    // Support hand cupping grip
+    drawTacticalGlove(ctx, -18, 16, 0.82, nv);
+    // Perspective tapered slide (wider near camera, narrower toward front sight)
+    ctx.fillStyle = nv
+      ? makeLinearGrad(ctx, -95, -24, -95, 6, [[0, "#fde68a"], [0.35, "#f59e0b"], [1, "#92400e"]], "#f59e0b")
+      : steelGrad;
+    ctx.beginPath();
+    ctx.moveTo(22, -26);
+    ctx.lineTo(-94, -18);
+    ctx.lineTo(-96, -2);
+    ctx.lineTo(24, 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.28)";
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Top brushed bevel highlight & slide serrations
+    ctx.fillStyle = "rgba(248, 250, 252, 0.32)";
+    ctx.beginPath();
+    ctx.moveTo(18, -24);
+    ctx.lineTo(-90, -17);
+    ctx.lineTo(-90, -12);
+    ctx.lineTo(18, -17);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "rgba(15,23,42,0.55)";
+    ctx.lineWidth = 1.5;
+    for (let s = 0; s < 5; s += 1) {
+      ctx.beginPath();
+      ctx.moveTo(10 - s * 6, -20);
+      ctx.lineTo(8 - s * 6, -4);
+      ctx.stroke();
+    }
+
+    // Ejection port + glowing tritium amber iron sights
+    ctx.fillStyle = "#090d16";
+    ctx.fillRect(-38, -17, 20, 6);
+    ctx.fillStyle = "#f59e0b";
+    ctx.fillRect(-92, -22, 6, 4);
+    ctx.fillRect(10, -29, 7, 4);
+    // Polymer lower frame & trigger guard
+    ctx.fillStyle = "#111827";
+    ctx.beginPath();
+    ctx.moveTo(16, 0);
+    ctx.lineTo(-82, -2);
+    ctx.lineTo(-76, 8);
+    ctx.lineTo(14, 14);
+    ctx.closePath();
+    ctx.fill();
+    drawTacticalGlove(ctx, 6, 22, 0.92, nv);
+    muzzleLocal = [-98, -10];
+  } else if (wId === "rifle") {
+    const isAK = !nv && state.rifleVariant === "ak47";
+    // Forward support hand holding handguard
+    drawTacticalGlove(ctx, -64, 16, 0.84, nv);
+
+    if (isAK) {
+      // AK-47: Stamped dark steel receiver + warm walnut wood furniture + curved banana mag + hooded front sight post!
+      const walnutGrad = makeLinearGrad(
+        ctx,
+        -118,
+        -16,
+        -118,
+        14,
+        [[0, "#d97706"], [0.35, "#b45309"], [0.72, "#78350f"], [1, "#451a03"]],
+        "#9a5828"
+      );
+      // Curved steel banana magazine
+      ctx.fillStyle = makeLinearGrad(ctx, -56, 8, -32, 66, [[0, "#475569"], [0.5, "#1e293b"], [1, "#0f172a"]], "#1e293b");
+      ctx.beginPath();
+      ctx.moveTo(-48, 4);
+      ctx.lineTo(-26, 6);
+      ctx.quadraticCurveTo(-36, 42, -58, 66);
+      ctx.lineTo(-76, 58);
+      ctx.quadraticCurveTo(-56, 36, -48, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.14)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Buttstock (walnut) & stamped steel receiver
+      ctx.fillStyle = walnutGrad;
+      ctx.beginPath();
+      ctx.moveTo(20, -18);
+      ctx.lineTo(74, -8);
+      ctx.lineTo(70, 26);
+      ctx.lineTo(14, 12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = darkMetal;
+      ctx.beginPath();
+      ctx.moveTo(24, -22);
+      ctx.lineTo(-64, -18);
+      ctx.lineTo(-64, 8);
+      ctx.lineTo(24, 12);
+      ctx.closePath();
+      ctx.fill();
+      // Receiver dust-cover metallic highlight
+      ctx.fillStyle = "rgba(226, 232, 240, 0.22)";
+      ctx.fillRect(-58, -17, 74, 4);
+
+      // Warm walnut handguard + upper gas tube
+      ctx.fillStyle = walnutGrad;
+      ctx.beginPath();
+      ctx.moveTo(-64, -14);
+      ctx.lineTo(-124, -11);
+      ctx.lineTo(-122, 6);
+      ctx.lineTo(-64, 7);
+      ctx.closePath();
+      ctx.fill();
+      // Woodgrain specular streak
+      ctx.strokeStyle = "rgba(254, 215, 170, 0.34)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-68, -9);
+      ctx.lineTo(-118, -7);
+      ctx.stroke();
+
+      // Upper gas tube + steel barrel + hooded front sight post + slanted muzzle brake
+      ctx.fillStyle = barrelGrad;
+      ctx.fillRect(-144, -15, 22, 5);
+      ctx.fillRect(-176, -8, 54, 8);
+      // Hooded AK front sight post
+      ctx.fillStyle = "#334155";
+      ctx.beginPath();
+      ctx.moveTo(-162, -8);
+      ctx.lineTo(-156, -24);
+      ctx.lineTo(-149, -24);
+      ctx.lineTo(-145, -8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#f97316";
+      ctx.fillRect(-154, -22, 3, 6);
+      // Slant brake
+      ctx.fillStyle = "#94a3b8";
+      ctx.beginPath();
+      ctx.moveTo(-176, -9);
+      ctx.lineTo(-188, -10);
+      ctx.lineTo(-184, 1);
+      ctx.lineTo(-176, 1);
+      ctx.closePath();
+      ctx.fill();
+      muzzleLocal = [-190, -5];
+    } else if (nv) {
+      // Non-Violent Clinical Laser Collimator
+      const labGrad = makeLinearGrad(ctx, -160, -22, -160, 14, [[0, "#fda4af"], [0.4, "#e11d48"], [1, "#881337"]], "#be123c");
+      ctx.fillStyle = labGrad;
+      ctx.beginPath();
+      ctx.moveTo(32, -24);
+      ctx.lineTo(-148, -14);
+      ctx.lineTo(-148, 4);
+      ctx.lineTo(32, 12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#fecdd3";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // Focusing emitter rings
+      ctx.fillStyle = "#38bdf8";
+      for (let r = 0; r < 3; r += 1) {
+        ctx.fillRect(-144 + r * 14, -15, 4, 20);
+      }
+      muzzleLocal = [-156, -5];
+    } else {
+      // M15 Tactical Carbine: Matte carbon quad-rail + glowing cyan/red holographic optic!
+      // Straight polymer mag
+      ctx.fillStyle = "#111827";
+      ctx.beginPath();
+      ctx.moveTo(-42, 6);
+      ctx.lineTo(-22, 6);
+      ctx.lineTo(-28, 52);
+      ctx.lineTo(-48, 50);
+      ctx.closePath();
+      ctx.fill();
+
+      // Matte carbon upper/lower receiver
+      ctx.fillStyle = darkMetal;
+      ctx.beginPath();
+      ctx.moveTo(32, -22);
+      ctx.lineTo(-68, -19);
+      ctx.lineTo(-68, 9);
+      ctx.lineTo(32, 13);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(148,163,184,0.28)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Quad-rail handguard with vented heat slots & Picatinny notches
+      ctx.fillStyle = steelGrad;
+      ctx.beginPath();
+      ctx.moveTo(-68, -18);
+      ctx.lineTo(-140, -14);
+      ctx.lineTo(-140, 6);
+      ctx.lineTo(-68, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#090e1a";
+      for (let v = 0; v < 5; v += 1) {
+        ctx.fillRect(-78 - v * 12, -10, 7, 6);
+        // Top Picatinny rail teeth
+        ctx.fillRect(-78 - v * 12, -20, 5, 3);
+      }
+
+      // Tapered barrel + multi-port muzzle flash hider
+      ctx.fillStyle = barrelGrad;
+      ctx.fillRect(-182, -8, 44, 7);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(-190, -10, 10, 11);
+
+      // Glowing Holographic Optic Housing (cyan/red reticle glass)
+      ctx.fillStyle = "#0f172a";
+      roundedRectPath(ctx, -38, -42, 42, 22, 4);
+      ctx.fill();
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = "rgba(56, 189, 248, 0.28)";
+      ctx.fillRect(-33, -38, 32, 14);
+      // Glowing holographic red-dot center
+      ctx.fillStyle = "#ef4444";
+      ctx.beginPath();
+      ctx.arc(-17, -31, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(239, 68, 68, 0.7)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(-17, -31, 6.5, 0, Math.PI * 2);
+      ctx.stroke();
+      muzzleLocal = [-194, -5];
+    }
+    drawTacticalGlove(ctx, 10, 22, 0.94, nv);
+  } else if (wId === "sniper") {
+    // Optical Sniper Rifle: Long fluted barrel + folded twin bipod + high-mount scope with lens glint!
+    drawTacticalGlove(ctx, -68, 16, 0.84, nv);
+
+    // Folded twin bipod legs tucked below forend
+    ctx.strokeStyle = "#64748b";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-124, 6);
+    ctx.lineTo(-162, 18);
+    ctx.moveTo(-120, 8);
+    ctx.lineTo(-154, 24);
+    ctx.stroke();
+
+    // Precision chassis stock & receiver
+    ctx.fillStyle = nv
+      ? makeLinearGrad(ctx, -90, -20, -90, 12, [[0, "#38bdf8"], [0.5, "#0284c7"], [1, "#0c4a6e"]], "#0284c7")
+      : darkMetal;
+    ctx.beginPath();
+    ctx.moveTo(42, -20);
+    ctx.lineTo(-116, -15);
+    ctx.lineTo(-116, 7);
+    ctx.lineTo(42, 13);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bolt-action handle gleaming on right side
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-4, -8);
+    ctx.lineTo(4, 6);
+    ctx.stroke();
+    ctx.fillStyle = "#cbd5e1";
+    ctx.beginPath();
+    ctx.arc(5, 8, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Long match-grade fluted barrel + side-ported muzzle brake
+    ctx.fillStyle = barrelGrad;
+    ctx.beginPath();
+    ctx.moveTo(-114, -12);
+    ctx.lineTo(-206, -9);
+    ctx.lineTo(-206, -2);
+    ctx.lineTo(-114, 1);
+    ctx.closePath();
+    ctx.fill();
+    // Fluting groove line
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.65)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-118, -6);
+    ctx.lineTo(-200, -5);
+    ctx.stroke();
+    // Oversized rectangular muzzle brake
+    ctx.fillStyle = "#38bdf8";
+    roundedRectPath(ctx, -220, -13, 18, 15, 2);
+    ctx.fill();
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(-216, -10, 4, 9);
+    ctx.fillRect(-209, -10, 4, 9);
+
+    // High-mount variable telescopic scope + rings + shimmering cyan-emerald objective glint
+    ctx.fillStyle = "#334155";
+    ctx.fillRect(-68, -22, 8, 8);
+    ctx.fillRect(-22, -23, 8, 8);
+    const scopeGrad = makeLinearGrad(ctx, -104, -46, -104, -22, [[0, "#64748b"], [0.35, "#1e293b"], [1, "#020617"]], "#0f172a");
+    ctx.fillStyle = scopeGrad;
+    ctx.beginPath();
+    ctx.moveTo(4, -44);
+    ctx.lineTo(-102, -48);
+    ctx.lineTo(-102, -22);
+    ctx.lineTo(4, -24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // Elevation turret + glowing objective lens glint
+    ctx.fillStyle = "#475569";
+    ctx.fillRect(-48, -53, 14, 7);
+    const lensGlow = ctx.createRadialGradient(-102, -35, 2, -102, -35, 13);
+    if (lensGlow && typeof lensGlow.addColorStop === "function") {
+      lensGlow.addColorStop(0, "rgba(224, 242, 254, 0.95)");
+      lensGlow.addColorStop(0.45, "rgba(56, 189, 248, 0.72)");
+      lensGlow.addColorStop(1, "rgba(56, 189, 248, 0)");
+      ctx.fillStyle = lensGlow;
+    } else {
+      ctx.fillStyle = "#38bdf8";
+    }
+    ctx.beginPath();
+    ctx.arc(-102, -35, 12, 0, Math.PI * 2);
+    ctx.fill();
+    drawTacticalGlove(ctx, 12, 22, 0.94, nv);
+    muzzleLocal = [-224, -6];
+  } else if (wId === "bazooka") {
+    // Tapered Shoulder-Fired Rocket Launcher / Magnetic Containment Pod
+    const tubeGrad = makeLinearGrad(
+      ctx,
+      -165,
+      -34,
+      -165,
+      14,
+      nv
+        ? [[0, "#38bdf8"], [0.4, "#0369a1"], [1, "#082f49"]]
+        : [[0, "#6b7d5c"], [0.35, "#3f4f3c"], [0.8, "#263124"], [1, "#141a13"]],
+      nv ? "#0369a1" : "#3f4f3c"
+    );
+    ctx.fillStyle = tubeGrad;
+    ctx.beginPath();
+    ctx.moveTo(48, -36);
+    ctx.lineTo(-162, -26);
+    ctx.lineTo(-162, 8);
+    ctx.lineTo(48, 16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    // Muzzle blast collar + hazard orange band + visible warhead nose
+    ctx.fillStyle = nv ? "#7dd3fc" : "#f97316";
+    ctx.fillRect(-162, -26, 14, 34);
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(-114, -27, 10, 35);
+    ctx.fillStyle = nv ? "#bae6fd" : "#ef4444";
+    ctx.beginPath();
+    ctx.moveTo(-162, -21);
+    ctx.lineTo(-182, -9);
+    ctx.lineTo(-162, 3);
+    ctx.closePath();
+    ctx.fill();
+    // Side iron-ring optical sight
+    ctx.strokeStyle = nv ? "#7dd3fc" : "#fb923c";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(-84, -36, 9, 0, Math.PI * 2);
+    ctx.stroke();
+    drawTacticalGlove(ctx, -32, 20, 0.92, nv);
+    muzzleLocal = [-186, -9];
+  } else if (wId === "tank") {
+    // Armored Tank Turret Cannon / Cryo-Freeze Chamber
+    const armorGrad = makeLinearGrad(
+      ctx,
+      -120,
+      -34,
+      -120,
+      24,
+      nv
+        ? [[0, "#67e8f9"], [0.4, "#0e7490"], [1, "#083344"]]
+        : [[0, "#9ca3af"], [0.35, "#4b5563"], [0.8, "#1f2937"], [1, "#111827"]],
+      nv ? "#0e7490" : "#374151"
+    );
+    // Chamfered reactive armor turret mantlet
+    ctx.fillStyle = armorGrad;
+    ctx.beginPath();
+    ctx.moveTo(56, -38);
+    ctx.lineTo(-82, -32);
+    ctx.lineTo(-96, -16);
+    ctx.lineTo(-96, 16);
+    ctx.lineTo(56, 26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    // Heavy main cannon barrel + cylindrical bore evacuator + muzzle brake
+    ctx.fillStyle = barrelGrad;
+    ctx.beginPath();
+    ctx.moveTo(-90, -18);
+    ctx.lineTo(-206, -13);
+    ctx.lineTo(-206, 5);
+    ctx.lineTo(-90, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = armorGrad;
+    roundedRectPath(ctx, -158, -21, 34, 34, 6);
+    ctx.fill();
+    ctx.fillStyle = nv ? "#cffafe" : "#eab308";
+    ctx.fillRect(-212, -16, 12, 24);
+    drawTacticalGlove(ctx, 10, 26, 0.92, nv);
+    muzzleLocal = [-216, -4];
+  } else if (wId === "torpedo") {
+    // Pressurized Naval Torpedo Pod / Ultrasonic Wash Wave
+    const hydroGrad = makeLinearGrad(ctx, -160, -30, -160, 16, [[0, "#38bdf8"], [0.25, "#0f172a"], [0.8, "#020617"], [1, "#083344"]], "#0f172a");
+    ctx.fillStyle = hydroGrad;
+    ctx.beginPath();
+    ctx.moveTo(44, -32);
+    ctx.lineTo(-162, -24);
+    ctx.lineTo(-162, 10);
+    ctx.lineTo(44, 18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#22d3ee";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // Glowing cyan cavitation coils
+    for (let ring = 0; ring < 4; ring += 1) {
+      ctx.fillStyle = ring % 2 === 0 ? "#22d3ee" : "#0891b2";
+      ctx.fillRect(-146 + ring * 26, -24, 6, 35);
+    }
+    drawTacticalGlove(ctx, -16, 22, 0.92, nv);
+    muzzleLocal = [-172, -7];
+  } else {
+    // F-35 Tactical Target Designator Console / Orbital Clean-Sweep Controller
+    const padGrad = makeLinearGrad(ctx, -78, -54, 24, 20, [[0, "#334155"], [0.5, "#1e293b"], [1, "#090e1a"]], "#1e293b");
+    ctx.fillStyle = padGrad;
+    roundedRectPath(ctx, -84, -52, 106, 72, 9);
+    ctx.fill();
+    ctx.strokeStyle = nv ? "#38bdf8" : "#ec4899";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // Live targeting radar screen
+    ctx.fillStyle = nv ? "rgba(14, 165, 233, 0.22)" : "rgba(236, 72, 153, 0.22)";
+    ctx.fillRect(-74, -42, 86, 44);
+    ctx.strokeStyle = nv ? "#7dd3fc" : "#f472b6";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(-31, -20, 14, 0, Math.PI * 2);
+    ctx.moveTo(-50, -20);
+    ctx.lineTo(-12, -20);
+    ctx.moveTo(-31, -38);
+    ctx.lineTo(-31, -2);
+    ctx.stroke();
+    // Glowing top laser designator emitter diode
+    ctx.fillStyle = nv ? "#38bdf8" : "#f43f5e";
+    ctx.beginPath();
+    ctx.arc(-78, -52, 5, 0, Math.PI * 2);
+    ctx.fill();
+    drawTacticalGlove(ctx, 10, 22, 0.92, nv);
+    muzzleLocal = [-78, -54];
+  }
+
+  // Dynamic multi-layered muzzle flash bloom
   if (state.muzzleFlash > 0.05) {
-    const rad = 28 + state.muzzleFlash * 46;
+    const rad = 26 + state.muzzleFlash * 50;
     const fg = ctx.createRadialGradient(muzzleLocal[0], muzzleLocal[1], 2, muzzleLocal[0], muzzleLocal[1], rad);
-    fg.addColorStop(0, "#ffffff");
-    fg.addColorStop(0.35, nv ? "rgba(56, 189, 248, 0.9)" : "rgba(253, 224, 71, 0.92)");
-    fg.addColorStop(1, "rgba(249, 115, 22, 0)");
-    ctx.fillStyle = fg;
+    if (fg && typeof fg.addColorStop === "function") {
+      fg.addColorStop(0, "#ffffff");
+      fg.addColorStop(0.32, nv ? "rgba(56, 189, 248, 0.92)" : "rgba(254, 240, 138, 0.95)");
+      fg.addColorStop(0.68, nv ? "rgba(14, 165, 233, 0.45)" : "rgba(249, 115, 22, 0.55)");
+      fg.addColorStop(1, "rgba(249, 115, 22, 0)");
+      ctx.fillStyle = fg;
+    } else {
+      ctx.fillStyle = nv ? "#38bdf8" : "#fde047";
+    }
     ctx.beginPath();
     ctx.arc(muzzleLocal[0], muzzleLocal[1], rad, 0, Math.PI * 2);
     ctx.fill();
   }
 
   ctx.restore();
-  return [baseX + muzzleLocal[0], baseY + muzzleLocal[1]];
+
+  // Transform muzzleLocal back to viewport screen coordinates so tracers start cleanly at barrel tip!
+  const ang = aimYaw + kickPitch;
+  const c = Math.cos(ang);
+  const s = Math.sin(ang);
+  const mx = baseX + (muzzleLocal[0] * c - muzzleLocal[1] * s) * scale;
+  const my = baseY + (muzzleLocal[0] * s + muzzleLocal[1] * c) * scale;
+  return [mx, my];
 }
 
 function drawWalkieTalkieProp(ctx, state, width, height) {
@@ -2664,23 +3388,58 @@ function drawSniperOpticalScope(ctx, sourceCanvas, state, width, height) {
   ctx.fill();
   ctx.restore();
 
-  // Lens bevel ring + telemetry readout.
+  // Lens bevel ring + high-contrast dark translucent telemetry pills.
   ctx.strokeStyle = "#38bdf8";
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.arc(cx, cy, scopeR, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.fillStyle = "#7dd3fc";
-  ctx.font = "700 10px monospace";
-  ctx.textAlign = "center";
+  // Top optic pill (dark translucent backing so text stays 100% readable over bright X-Ray lens)
   const tag = state.xrayActive ? "OPTIC 3.5x · X-RAY ISOLATION" : "OPTIC 3.5x · PINPOINT LOCK";
-  ctx.fillText(tag, cx, cy - scopeR + 18);
+  ctx.font = "700 9.5px monospace";
+  const tagW = Math.min(width - 16, ctx.measureText(tag).width + 18);
+  const tagX = clamp(cx - tagW / 2, 8, width - tagW - 8);
+  const tagY = clamp(cy - scopeR - 22, 6, height - 30);
+  ctx.fillStyle = "rgba(4, 10, 22, 0.88)";
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+  ctx.lineWidth = 1.2;
+  roundedRectPath(ctx, tagX, tagY, tagW, 18, 9);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = "#bae6fd";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(tag, tagX + tagW / 2, tagY + 9);
+
+  // Bottom full target parcel readout pill (auto-fits width/font so ZERO text clipping!)
   if (state.hoveredTarget) {
-    const lockLine = `${state.hoveredTarget.target_id} · ${state.hoveredTarget.label}`;
-    ctx.fillStyle = "#e0f2fe";
-    ctx.font = "700 9.5px monospace";
-    ctx.fillText(lockLine.slice(0, 34), cx, cy + scopeR - 12);
+    const t = state.hoveredTarget;
+    const rating = state.ratingsMap[t.target_id];
+    const statusSuffix = rating ? ` [${rating}]` : "";
+    const lockLine = `${t.target_id} · ${t.label}${statusSuffix}`;
+    let fontSize = 9.5;
+    ctx.font = `700 ${fontSize}px monospace`;
+    let textW = ctx.measureText(lockLine).width;
+    const maxPillW = Math.max(120, width - 20);
+    while (textW + 18 > maxPillW && fontSize > 7.5) {
+      fontSize -= 0.5;
+      ctx.font = `700 ${fontSize}px monospace`;
+      textW = ctx.measureText(lockLine).width;
+    }
+    const pillW = Math.min(maxPillW, textW + 18);
+    const pillX = clamp(cx - pillW / 2, 8, width - pillW - 8);
+    const pillY = clamp(cy + scopeR + 6, 26, height - 24);
+    ctx.fillStyle = "rgba(4, 10, 22, 0.92)";
+    ctx.strokeStyle = rating === "FAIL" ? "#ef4444" : rating === "UNCERTAIN" ? "#f59e0b" : "#38bdf8";
+    ctx.lineWidth = 1.3;
+    roundedRectPath(ctx, pillX, pillY, pillW, 19, 9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = rating === "FAIL" ? "#fecaca" : rating === "UNCERTAIN" ? "#fde68a" : "#e0f2fe";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(lockLine, pillX + pillW / 2, pillY + 9.5);
   }
   ctx.restore();
 }
@@ -2713,105 +3472,273 @@ function drawHeavySpecialVfx(ctx, state, width, height) {
   if (!fx || fx.age >= fx.duration) return;
   const p = clamp(fx.age / fx.duration, 0, 1);
   const nv = state.policy === "non_violent";
+  const mz = state.lastMuzzlePos || [width * 0.72, height * 0.84];
 
   ctx.save();
   if (fx.weaponId === "f35") {
-    // Walkie-Talkie laser target designator lock + supersonic F-35 flyover + triple missile salvo.
-    if (p < 0.65) {
-      ctx.strokeStyle = nv ? "rgba(56, 189, 248, 0.85)" : "rgba(239, 68, 68, 0.9)";
-      ctx.lineWidth = 1.6;
-      const lr = 24 * (1 - p * 0.4);
+    // Ground-lock laser designator beam from Walkie-Talkie / designator + rotating target lock reticle!
+    if (p < 0.72) {
+      const beamAlpha = 1.0 - p * 0.8;
+      ctx.strokeStyle = nv ? `rgba(56, 189, 248, ${beamAlpha})` : `rgba(244, 63, 94, ${beamAlpha})`;
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([6, 4]);
       ctx.beginPath();
-      ctx.arc(fx.tx, fx.ty, lr, 0, Math.PI * 2);
-      ctx.moveTo(fx.tx - lr - 10, fx.ty);
-      ctx.lineTo(fx.tx + lr + 10, fx.ty);
-      ctx.moveTo(fx.tx, fx.ty - lr - 10);
-      ctx.lineTo(fx.tx, fx.ty + lr + 10);
+      ctx.moveTo(48, height - 118);
+      ctx.lineTo(fx.tx, fx.ty);
+      ctx.moveTo(mz[0], mz[1]);
+      ctx.lineTo(fx.tx, fx.ty);
       ctx.stroke();
+      ctx.setLineDash([]);
+
+      const lr = 28 * (1 - p * 0.35);
+      ctx.save();
+      ctx.translate(fx.tx, fx.ty);
+      ctx.rotate(p * 3.2);
+      ctx.strokeStyle = nv ? "#38bdf8" : "#f43f5e";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, lr, 0, Math.PI * 2);
+      ctx.moveTo(-lr - 12, 0);
+      ctx.lineTo(lr + 12, 0);
+      ctx.moveTo(0, -lr - 12);
+      ctx.lineTo(0, lr + 12);
+      ctx.stroke();
+      ctx.restore();
     }
 
-    const jetX = lerp(-80, width + 110, p);
-    const jetY = lerp(height * 0.24, height * 0.08, p);
-    ctx.strokeStyle = nv ? "rgba(56, 189, 248, 0.72)" : "rgba(244, 114, 182, 0.72)";
-    ctx.lineWidth = 3;
+    // Supersonic swept delta-wing F-35 flyover with twin afterburners & wingtip vortex contrails!
+    const jetX = lerp(-90, width + 120, p);
+    const jetY = lerp(height * 0.25, height * 0.08, p);
+    const jetAng = Math.atan2(height * -0.17, width + 210);
+
+    // Twin wingtip vortex contrails
+    ctx.strokeStyle = "rgba(226, 232, 240, 0.42)";
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(jetX - 180, jetY + 24);
-    ctx.lineTo(jetX - 16, jetY);
+    ctx.moveTo(jetX - 210, jetY + 12);
+    ctx.lineTo(jetX - 18, jetY - 14);
+    ctx.moveTo(jetX - 210, jetY + 40);
+    ctx.lineTo(jetX - 18, jetY + 16);
     ctx.stroke();
 
-    // Triple salvo streaks diving toward brain center.
+    // Triple guided missile salvo diving with glowing smoke trails + impact shockwave
     for (let s = 0; s < 3; s += 1) {
-      const sp = clamp((p - 0.14 - s * 0.08) / 0.42, 0, 1);
+      const sp = clamp((p - 0.12 - s * 0.08) / 0.40, 0, 1);
       if (sp > 0 && sp < 1) {
-        const mx = lerp(jetX - 24, fx.tx + (s - 1) * 26, sp);
-        const my = lerp(jetY + 8, fx.ty + (s - 1) * 14, sp);
-        ctx.strokeStyle = nv ? "#7dd3fc" : "#fde047";
-        ctx.lineWidth = 2.4;
+        const mx = lerp(jetX - 20, fx.tx + (s - 1) * 28, sp);
+        const my = lerp(jetY + 10, fx.ty + (s - 1) * 14, sp);
+        ctx.strokeStyle = nv ? "rgba(125, 211, 252, 0.78)" : "rgba(253, 224, 71, 0.9)";
+        ctx.lineWidth = 3.0;
         ctx.beginPath();
-        ctx.moveTo(mx - 14, my - 12);
+        ctx.moveTo(mx - 22, my - 18);
         ctx.lineTo(mx, my);
         ctx.stroke();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(mx, my, 3.2, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
+    // Impact shockwave ring after missiles land
+    if (p > 0.42) {
+      const bp = clamp((p - 0.42) / 0.58, 0, 1);
+      const rad = bp * Math.min(width, height) * 0.54;
+      ctx.strokeStyle = nv ? `rgba(56, 189, 248, ${1 - bp})` : `rgba(249, 115, 22, ${1 - bp})`;
+      ctx.lineWidth = 4 * (1 - bp) + 1;
+      ctx.beginPath();
+      ctx.arc(fx.tx, fx.ty, rad, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Detailed swept delta-wing F-35 Lightning II silhouette + glowing twin afterburner plumes
+    ctx.save();
     ctx.translate(jetX, jetY);
-    ctx.fillStyle = nv ? "#38bdf8" : "#e2e8f0";
+    ctx.rotate(jetAng);
+    // Twin glowing afterburner plumes
+    const flameLen = 28 + Math.sin(p * 60) * 7;
+    ctx.fillStyle = nv ? "rgba(56, 189, 248, 0.88)" : "rgba(249, 115, 22, 0.92)";
     ctx.beginPath();
-    ctx.moveTo(28, 0);
-    ctx.lineTo(-14, -15);
-    ctx.lineTo(-8, 0);
-    ctx.lineTo(-14, 15);
+    ctx.moveTo(-24, -5);
+    ctx.lineTo(-24 - flameLen, -3);
+    ctx.lineTo(-24, -1);
+    ctx.moveTo(-24, 1);
+    ctx.lineTo(-24 - flameLen, 3);
+    ctx.lineTo(-24, 5);
     ctx.closePath();
     ctx.fill();
+    ctx.fillStyle = "#e0f2fe";
+    ctx.fillRect(-32, -3.5, 9, 7);
+
+    // Swept stealth fuselage & delta wings + twin tail stabilizers
+    ctx.fillStyle = nv ? "#38bdf8" : "#cbd5e1";
+    ctx.beginPath();
+    ctx.moveTo(36, 0);
+    ctx.lineTo(12, -5);
+    ctx.lineTo(-10, -24);
+    ctx.lineTo(-18, -22);
+    ctx.lineTo(-14, -7);
+    ctx.lineTo(-26, -12);
+    ctx.lineTo(-28, -5);
+    ctx.lineTo(-24, 0);
+    ctx.lineTo(-28, 5);
+    ctx.lineTo(-26, 12);
+    ctx.lineTo(-14, 7);
+    ctx.lineTo(-18, 22);
+    ctx.lineTo(-10, 24);
+    ctx.lineTo(12, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#475569";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    // Golden-tinted stealth cockpit canopy glint
+    ctx.fillStyle = "#fbbf24";
+    ctx.beginPath();
+    ctx.ellipse(14, 0, 7, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   } else if (fx.weaponId === "torpedo") {
-    // Glowing hydro-wake streak + expanding naval sonar ping rings.
-    const streakT = clamp(p / 0.45, 0, 1);
-    const sx = lerp(width * 0.72, fx.tx, streakT);
-    const sy = lerp(height * 0.86, fx.ty, streakT);
+    // Hydro-cavitation torpedo wake with bubble rings + expanding naval sonar shockwaves!
+    const streakT = clamp(p / 0.44, 0, 1);
+    const sx = lerp(mz[0], fx.tx, streakT);
+    const sy = lerp(mz[1], fx.ty, streakT);
     if (streakT < 1) {
-      ctx.strokeStyle = "rgba(34, 211, 238, 0.82)";
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(width * 0.72, height * 0.86);
-      ctx.lineTo(sx, sy);
-      ctx.stroke();
-    }
-    const r = p * Math.max(width, height) * 0.64;
-    ctx.strokeStyle = `rgba(6, 182, 212, ${1 - p})`;
-    ctx.lineWidth = 4 * (1 - p) + 1;
-    ctx.beginPath();
-    ctx.arc(fx.tx, fx.ty, r, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(fx.tx, fx.ty, r * 0.62, 0, Math.PI * 2);
-    ctx.stroke();
-  } else {
-    // Bazooka smoke-trailed rocket / Tank shell + concussive detonation (or Cryo/Magnetic containment).
-    if (fx.weaponId === "bazooka" && p < 0.35) {
-      const rt = p / 0.35;
-      const rx = lerp(width * 0.68, fx.tx, rt);
-      const ry = lerp(height * 0.82, fx.ty, rt);
-      ctx.strokeStyle = nv ? "rgba(125, 211, 252, 0.8)" : "rgba(226, 232, 240, 0.65)";
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.85)";
       ctx.lineWidth = 5;
       ctx.beginPath();
-      ctx.moveTo(width * 0.68, height * 0.82);
-      ctx.lineTo(rx, ry);
+      ctx.moveTo(mz[0], mz[1]);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
+      // Cavitation bubble wake rings along trajectory
+      for (let b = 1; b <= 6; b += 1) {
+        const bt = streakT * (b / 7);
+        const bx = lerp(mz[0], fx.tx, bt);
+        const by = lerp(mz[1], fx.ty, bt);
+        ctx.strokeStyle = `rgba(165, 243, 252, ${0.7 - bt * 0.4})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(bx, by, 3 + (1 - bt) * 8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Sleek torpedo warhead nose
+      ctx.fillStyle = "#e0f2fe";
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const r = p * Math.max(width, height) * 0.62;
+    for (const scaleR of [1.0, 0.68, 0.38]) {
+      ctx.strokeStyle = `rgba(6, 182, 212, ${(1 - p) * scaleR})`;
+      ctx.lineWidth = 4 * (1 - p) + 1;
+      ctx.beginPath();
+      ctx.arc(fx.tx, fx.ty, r * scaleR, 0, Math.PI * 2);
       ctx.stroke();
     }
-    const r = p * Math.min(width, height) * 0.58;
-    const g = ctx.createRadialGradient(fx.tx, fx.ty, r * 0.1, fx.tx, fx.ty, Math.max(8, r));
-    if (nv) {
-      g.addColorStop(0, `rgba(125, 211, 252, ${0.78 * (1 - p)})`);
-      g.addColorStop(1, "rgba(14, 165, 233, 0)");
-    } else {
-      g.addColorStop(0, `rgba(254, 240, 138, ${0.88 * (1 - p)})`);
-      g.addColorStop(0.55, `rgba(249, 115, 22, ${0.65 * (1 - p)})`);
-      g.addColorStop(1, "rgba(239, 68, 68, 0)");
+  } else if (fx.weaponId === "bazooka") {
+    // Bazooka: glowing muzzle backblast + smoke-trailed rocket warhead + fiery detonation!
+    if (p < 0.25) {
+      const bf = 1 - p / 0.25;
+      ctx.fillStyle = nv ? `rgba(125, 211, 252, ${bf * 0.65})` : `rgba(251, 146, 60, ${bf * 0.72})`;
+      ctx.beginPath();
+      ctx.arc(width * 0.88, height * 0.96, 46 * bf, 0, Math.PI * 2);
+      ctx.fill();
     }
-    ctx.fillStyle = g;
+    if (p < 0.38) {
+      const rt = p / 0.38;
+      const rx = lerp(mz[0], fx.tx, rt);
+      const ry = lerp(mz[1], fx.ty, rt);
+      // Billowing smoke plume puffs
+      for (let s = 0; s < 7; s += 1) {
+        const st = rt * (s / 7);
+        const sx = lerp(mz[0], fx.tx, st);
+        const sy = lerp(mz[1], fx.ty, st);
+        ctx.fillStyle = nv ? "rgba(186, 230, 253, 0.35)" : "rgba(226, 232, 240, 0.38)";
+        ctx.beginPath();
+        ctx.arc(sx, sy, 4 + (1 - st) * 10, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = nv ? "#7dd3fc" : "#fde047";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(mz[0], mz[1]);
+      ctx.lineTo(rx, ry);
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(rx, ry, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const r = p * Math.min(width, height) * 0.56;
+    const g = ctx.createRadialGradient(fx.tx, fx.ty, r * 0.08, fx.tx, fx.ty, Math.max(8, r));
+    if (g && typeof g.addColorStop === "function") {
+      if (nv) {
+        g.addColorStop(0, `rgba(224, 242, 254, ${0.85 * (1 - p)})`);
+        g.addColorStop(0.5, `rgba(56, 189, 248, ${0.65 * (1 - p)})`);
+        g.addColorStop(1, "rgba(14, 165, 233, 0)");
+      } else {
+        g.addColorStop(0, `rgba(255, 251, 235, ${0.92 * (1 - p)})`);
+        g.addColorStop(0.45, `rgba(249, 115, 22, ${0.72 * (1 - p)})`);
+        g.addColorStop(1, "rgba(239, 68, 68, 0)");
+      }
+      ctx.fillStyle = g;
+    } else {
+      ctx.fillStyle = nv ? "#38bdf8" : "#f97316";
+    }
     ctx.beginPath();
     ctx.arc(fx.tx, fx.ty, Math.max(8, r), 0, Math.PI * 2);
     ctx.fill();
+  } else {
+    // Tank: armored barrel lateral brake blast jets + blinding kinetic sabot streak + concussive rings!
+    if (p < 0.24) {
+      const mb = 1 - p / 0.24;
+      ctx.fillStyle = nv ? `rgba(103, 232, 249, ${mb * 0.8})` : `rgba(254, 240, 138, ${mb * 0.88})`;
+      ctx.beginPath();
+      ctx.ellipse(mz[0] - 8, mz[1] - 6, 34 * mb, 14 * mb, -0.55, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 4.5 * mb;
+      ctx.beginPath();
+      ctx.moveTo(mz[0], mz[1]);
+      ctx.lineTo(fx.tx, fx.ty);
+      ctx.stroke();
+    }
+    const r = p * Math.min(width, height) * 0.60;
+    ctx.strokeStyle = nv ? `rgba(103, 232, 249, ${1 - p})` : `rgba(250, 204, 21, ${1 - p})`;
+    ctx.lineWidth = 5 * (1 - p) + 1;
+    ctx.beginPath();
+    ctx.arc(fx.tx, fx.ty, Math.max(6, r), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = nv ? `rgba(56, 189, 248, ${(1 - p) * 0.7})` : `rgba(249, 115, 22, ${(1 - p) * 0.7})`;
+    ctx.lineWidth = 2.5 * (1 - p) + 0.5;
+    ctx.beginPath();
+    ctx.arc(fx.tx, fx.ty, Math.max(4, r * 0.58), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawFloatingTexts(ctx, state) {
+  if (!state.floatingTexts.length) return;
+  ctx.save();
+  ctx.font = "700 10.5px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const ft of state.floatingTexts) {
+    const a = clamp(1 - ft.age / ft.life, 0, 1);
+    const rise = ft.age * 36;
+    const tw = ctx.measureText(ft.text).width + 14;
+    const fx = ft.x;
+    const fy = ft.y - 16 - rise;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = "rgba(6, 12, 24, 0.88)";
+    ctx.strokeStyle = ft.color;
+    ctx.lineWidth = 1.2;
+    roundedRectPath(ctx, fx - tw / 2, fy - 10, tw, 20, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = ft.color;
+    ctx.fillText(ft.text, fx, fy);
   }
   ctx.restore();
 }
@@ -2867,8 +3794,11 @@ function drawReticleAndTooltip(ctx, state, width, height) {
     ctx.restore();
   }
 
-  // Floating anatomical parcel / nucleus / drone tooltip.
-  if (state.hoveredTarget) {
+  // Floating hit-confirm text near impact point
+  drawFloatingTexts(ctx, state);
+
+  // Floating anatomical parcel / nucleus / drone tooltip (suppressed while Scoped so center mil-dot stays 100% clear!).
+  if (state.hoveredTarget && !state.scoped) {
     const t = state.hoveredTarget;
     const rating = state.ratingsMap[t.target_id];
     const line1 = `${t.target_id} — ${t.label}`;
@@ -2919,14 +3849,18 @@ function createController(parentElement, setTriggerValue) {
   const calibPill = q("calib-pill");
   const streakPill = q("streak-pill");
   const muteBtn = q("mute-btn");
+  const camGroup = q("cam-group");
   const hemiGroup = q("hemi-group");
   const lobeGroup = q("lobe-group");
+  const lobeSelect = q("lobe-select");
+  const modeTag = q("mode-tag");
   const xrayBtn = q("xray-btn");
   const rifleBtn = q("rifle-btn");
   const scopeBtn = q("scope-btn");
   const engineBadge = q("engine-badge");
   const sentinelBanner = q("sentinel-banner");
   const micToast = q("mic-toast");
+  const stageHint = q("stage-hint");
   const weaponRow = q("weapon-row");
   const heavyRow = q("heavy-row");
   const chipsEl = q("chips");
@@ -2994,15 +3928,18 @@ function createController(parentElement, setTriggerValue) {
     decals: [],
     tracers: [],
     particles: [],
+    floatingTexts: [],
+    lastMuzzlePos: [280, 290],
     recoil: 0,
     shake: 0,
     muzzleFlash: 0,
     shatter: 0,
-    targetShatter: 0,
+    shatterImpulse: { active: false, age: 0, peakSec: 0.45, totalSec: 1.12 },
     scanWaveY: -2.5,
     scanWaveActive: false,
     heavyFx: null,
     hitMarker: { age: 9, x: 0, y: 0, color: "#ef4444" },
+    hasInteracted: false,
     isRecording: false,
     recElapsedSec: 0,
     walkieLift: 0,
@@ -3043,11 +3980,21 @@ function createController(parentElement, setTriggerValue) {
     },
     onError: (err) => {
       state.isRecording = false;
-      showMicToast(err && err.message ? err.message : "Walkie-Talkie unavailable.");
+      const detail = err && err.message ? String(err.message) : "";
+      const isPermOrBlocked =
+        !detail ||
+        /permission|denied|notallowed|notfound|secure|unsupported|unavailable|microphone/i.test(detail);
+      showMicToast(isPermOrBlocked ? "🎙️ Mic blocked — use Voice Note box" : detail);
       syncControlsDom();
       wakeRender();
     },
   });
+
+  function markInteracted() {
+    if (state.hasInteracted) return;
+    state.hasInteracted = true;
+    if (stageHint) stageHint.classList.add("is-faded");
+  }
 
   function showMicToast(msg) {
     if (!micToast) return;
@@ -3144,6 +4091,32 @@ function createController(parentElement, setTriggerValue) {
     }
   }
 
+  function shortWeaponLabel(weaponId) {
+    const nv = state.policy === "non_violent";
+    if (nv) {
+      const mapNv = {
+        pistol: "Probe",
+        rifle: "Laser",
+        sniper: "Loupe",
+        bazooka: "Mag Pod",
+        tank: "Cryo",
+        torpedo: "Sonic",
+        f35: "Orbital",
+      };
+      return mapNv[weaponId] || weaponId;
+    }
+    const mapStd = {
+      pistol: "Pistol",
+      rifle: "M15/AK",
+      sniper: "Sniper",
+      bazooka: "Bazooka",
+      tank: "Tank",
+      torpedo: "Torpedo",
+      f35: "F-35",
+    };
+    return mapStd[weaponId] || weaponId;
+  }
+
   function syncControlsDom() {
     const flagged = flaggedEntries();
     const hasFail = flagged.some((e) => e.rating === "FAIL");
@@ -3153,22 +4126,33 @@ function createController(parentElement, setTriggerValue) {
       statusPill.classList.remove("is-clear", "is-uncertain", "is-fail", "is-confirmed");
       if (hasFail) {
         statusPill.classList.add("is-fail");
-        statusText.textContent = `DEFECTS FLAGGED (${flagged.length})`;
+        statusText.textContent = `FAIL (${flagged.length})`;
+        statusPill.title = `DEFECTS FLAGGED (${flagged.length})`;
       } else if (hasUnc) {
         statusPill.classList.add("is-uncertain");
-        statusText.textContent = `UNCERTAIN FLAGGED (${flagged.length})`;
+        statusText.textContent = `UNCERTAIN (${flagged.length})`;
+        statusPill.title = `UNCERTAIN FLAGGED (${flagged.length})`;
       } else if (state.pageConfirmed) {
         statusPill.classList.add("is-confirmed");
-        statusText.textContent = "CONFIRMED ALL CLEAR (PASS)";
+        statusText.textContent = "CONFIRMED";
+        statusPill.title = "CONFIRMED ALL CLEAR (PASS)";
       } else {
         statusPill.classList.add("is-clear");
-        statusText.textContent = "ALL CLEAR (PASS) — Pending Confirm";
+        statusText.textContent = "ALL CLEAR";
+        statusPill.title = "ALL CLEAR (PASS) — Pending Confirm";
       }
     }
 
+    const isDroneMode = state.targetMode === "preproc_drones";
     if (muteBtn) muteBtn.textContent = state.muted ? "🔇" : "🔊";
+    if (camGroup) camGroup.hidden = isDroneMode;
     if (hemiGroup) hemiGroup.hidden = !(state.targetMode === "surface_68" || state.targetMode === "volume_21");
     if (lobeGroup) lobeGroup.hidden = state.targetMode !== "surface_68";
+    if (lobeSelect && lobeSelect.value !== state.lobeFocus) lobeSelect.value = state.lobeFocus;
+    if (modeTag) {
+      modeTag.hidden = !isDroneMode;
+      modeTag.textContent = `${state.targets.length} Artifact Drones · Orbit`;
+    }
     if (xrayBtn) {
       xrayBtn.hidden = state.targetMode !== "volume_21";
       xrayBtn.classList.toggle("is-active", state.xrayActive);
@@ -3190,18 +4174,16 @@ function createController(parentElement, setTriggerValue) {
     for (const btn of parentElement.querySelectorAll("[data-hemi]")) {
       btn.classList.toggle("is-active", btn.getAttribute("data-hemi") === state.hemiMode);
     }
-    for (const btn of parentElement.querySelectorAll("[data-lobe]")) {
-      btn.classList.toggle("is-active", btn.getAttribute("data-lobe") === state.lobeFocus);
-    }
 
-    // Weapon hotbar (Slots 1, 2, 3, 4) + Heavy selector row.
+    // Compact weapon hotbar (Slots 1, 2, 3, 4) + Heavy selector pills (zero '...' truncation at 35% width!).
     if (weaponRow) {
       const heavySpec = getWeaponById(state.heavyWeaponId);
+      const rifleRole = state.policy === "standard" ? `FAIL · ${state.rifleVariant === "ak47" ? "AK" : "M15"}` : "FAIL · High";
       const slots = [
-        { slot: "1", weapon: getWeaponById("pistol"), role: state.pistolMapsTo },
-        { slot: "2", weapon: getWeaponById("rifle"), role: "FAIL · High" },
-        { slot: "3", weapon: getWeaponById("sniper"), role: "Pinpoint + Scope" },
-        { slot: "4", weapon: heavySpec, role: "All-Fail Bulk" },
+        { slot: "1", weapon: getWeaponById("pistol"), label: shortWeaponLabel("pistol"), role: state.pistolMapsTo },
+        { slot: "2", weapon: getWeaponById("rifle"), label: shortWeaponLabel("rifle"), role: rifleRole },
+        { slot: "3", weapon: getWeaponById("sniper"), label: shortWeaponLabel("sniper"), role: "Pinpoint" },
+        { slot: "4", weapon: heavySpec, label: state.policy === "non_violent" ? "Sweep" : "Heavy", role: "All-Fail" },
       ];
       weaponRow.innerHTML = "";
       for (const item of slots) {
@@ -3215,8 +4197,9 @@ function createController(parentElement, setTriggerValue) {
         btn.className = `cr-weapon-btn${equipped ? " is-equipped" : ""}`;
         btn.style.setProperty("--accent", w.accent || "#38bdf8");
         btn.setAttribute("data-equip", item.slot === "4" ? state.heavyWeaponId : w.weapon_id);
-        btn.innerHTML = `<span class="cr-weapon-slot">[${item.slot}]</span><span class="cr-weapon-name"></span><span class="cr-weapon-role">${item.role}</span>`;
-        btn.querySelector(".cr-weapon-name").textContent = w.display_name;
+        btn.title = `${w.display_name} (${item.role})`;
+        btn.innerHTML = `<span class="cr-weapon-top"><span class="cr-weapon-slot">[${item.slot}]</span><span class="cr-weapon-name"></span></span><span class="cr-weapon-role">${item.role}</span>`;
+        btn.querySelector(".cr-weapon-name").textContent = item.label;
         weaponRow.appendChild(btn);
       }
     }
@@ -3230,7 +4213,8 @@ function createController(parentElement, setTriggerValue) {
         const active = state.heavyWeaponId === hId && HEAVY_IDS.includes(state.equippedWeaponId);
         btn.className = `cr-heavy-pill${active ? " is-active" : ""}`;
         btn.setAttribute("data-heavy", hId);
-        btn.textContent = hw.display_name;
+        btn.title = hw.display_name;
+        btn.textContent = shortWeaponLabel(hId);
         heavyRow.appendChild(btn);
       }
     }
@@ -3314,7 +4298,8 @@ function createController(parentElement, setTriggerValue) {
     }
   }
 
-  function equipWeapon(weaponId) {
+  function equipWeapon(weaponId, syncPref = true) {
+    const prevWeapon = state.equippedWeaponId;
     if (HEAVY_IDS.includes(weaponId)) {
       state.heavyWeaponId = weaponId;
     }
@@ -3322,6 +4307,9 @@ function createController(parentElement, setTriggerValue) {
     if (weaponId !== "sniper" && state.scoped) {
       state.scoped = false;
       updateXrayState();
+    }
+    if (syncPref && weaponId !== prevWeapon) {
+      emitPluginAction({ action_type: "update_plugin_pref", key: "equipped_weapon_id", value: weaponId });
     }
     syncControlsDom();
     wakeRender();
@@ -3335,7 +4323,10 @@ function createController(parentElement, setTriggerValue) {
     const val = Boolean(nextScoped);
     if (val === state.scoped) return;
     state.scoped = val;
-    if (val) state.equippedWeaponId = "sniper";
+    if (val && state.equippedWeaponId !== "sniper") {
+      state.equippedWeaponId = "sniper";
+      emitPluginAction({ action_type: "update_plugin_pref", key: "equipped_weapon_id", value: "sniper" });
+    }
     updateXrayState();
     foley.play("scope", state.policy === "non_violent");
     syncControlsDom();
@@ -3419,12 +4410,22 @@ function createController(parentElement, setTriggerValue) {
       for (const samples of pools) {
         for (let i = 0; i < samples.length; i += 1) {
           const s = samples[i];
+          // In dual-hemisphere mode, inner medial walls are occluded by the contralateral hemisphere.
+          if (state.hemiMode === "dual" && s.isMedial) continue;
           const rn = rotateNormal3D(s.norm, mats.rotMat);
-          if (rn[2] < -0.12) continue;
+          // Strictly front-facing normal check (outward normal must point toward camera!).
+          if (rn[2] <= 0.02) continue;
           const pr = projectPoint3D(s.pos, mats, width, height);
+          const vp = pr.viewPos;
+          const vLen = Math.hypot(vp[0], vp[1], vp[2]) || 1.0;
+          const ndotv = (rn[0] * -vp[0] + rn[1] * -vp[1] + rn[2] * -vp[2]) / vLen;
+          if (ndotv <= 0.08) continue;
           const d = Math.hypot(px - pr.sx, py - pr.sy);
-          if (d <= pickRad && (!best || d * 0.35 + pr.depth * 18 < best.score)) {
-            best = { idx: s.parcelIdx, target: state.targets[s.parcelIdx], hitPos3: s.pos, score: d * 0.35 + pr.depth * 18 };
+          if (d <= pickRad) {
+            const score = pr.depth * 26 + d * 0.45;
+            if (!best || score < best.score) {
+              best = { idx: s.parcelIdx, target: state.targets[s.parcelIdx], hitPos3: s.pos, score, depth: pr.depth };
+            }
           }
         }
       }
@@ -3473,20 +4474,29 @@ function createController(parentElement, setTriggerValue) {
       const rect = stage.getBoundingClientRect();
       state.particles.push({
         x: rect.width * 0.78,
-        y: rect.height * 0.78,
-        vx: 85 + Math.random() * 55,
-        vy: -135 - Math.random() * 45,
+        y: rect.height * 0.80,
+        vx: 72 + Math.random() * 58,
+        vy: -145 - Math.random() * 50,
         age: 0,
-        life: 0.55,
-        color: state.policy === "non_violent" ? "#7dd3fc" : "#facc15",
-        w: 6,
-        h: 2.5,
+        life: 0.62,
+        color: state.policy === "non_violent" ? "#7dd3fc" : "#eab308",
+        w: 7.5,
+        h: 3.0,
+        isCasing: true,
+        rot: Math.random() * Math.PI,
+        vrot: 14 + Math.random() * 14,
       });
     }
   }
 
+  function spawnFloatingText(sx, sy, text, color) {
+    state.floatingTexts.push({ x: sx, y: sy, text, color, age: 0, life: 0.95 });
+    if (state.floatingTexts.length > 6) state.floatingTexts.shift();
+  }
+
   function fireEquippedWeapon(px, py) {
     if (!stage) return;
+    markInteracted();
     const rect = stage.getBoundingClientRect();
     const width = Math.max(1, rect.width);
     const height = Math.max(1, rect.height);
@@ -3499,9 +4509,10 @@ function createController(parentElement, setTriggerValue) {
             panY: (state.cam.panY || 0) + (Math.random() * 2 - 1) * shakeMag,
           }
         : state.cam;
-    const mats = buildCameraMatrices(renderCam, width, height);
+    const mats = buildCameraMatrices(renderCam, width, height, state.targetMode);
     const weapon = getWeaponById(state.equippedWeaponId);
     const isHeavy = weapon.weapon_class === "heavy_bulk";
+    const mz = state.scoped ? [width * 0.5, height * 0.92] : state.lastMuzzlePos || [width * 0.70, height * 0.82];
 
     const picked = pickTargetAt(px, py, mats, width, height);
     if (!isHeavy && !picked.target) {
@@ -3509,7 +4520,7 @@ function createController(parentElement, setTriggerValue) {
       state.recoil = 0.55;
       state.muzzleFlash = 0.7;
       foley.play(weapon.weapon_id, state.policy === "non_violent");
-      state.tracers.push({ x0: width * 0.68, y0: height * 0.80, x1: px, y1: py, age: 0, life: 0.14, color: weapon.accent });
+      state.tracers.push({ x0: mz[0], y0: mz[1], x1: px, y1: py, age: 0, life: 0.14, color: weapon.accent });
       wakeRender();
       return;
     }
@@ -3520,12 +4531,12 @@ function createController(parentElement, setTriggerValue) {
         ? "FAIL"
         : state.scale[state.scale.length - 1] || "FAIL";
 
-    state.recoil = isHeavy ? 1.0 : weapon.weapon_id === "sniper" ? 0.88 : 0.65;
-    state.shake = state.reducedMotion ? 0 : isHeavy ? 1.0 : weapon.weapon_id === "sniper" ? 0.45 : 0.18;
+    state.recoil = isHeavy ? 1.0 : weapon.weapon_id === "sniper" ? 0.92 : weapon.weapon_id === "rifle" ? 0.68 : 0.48;
+    state.shake = state.reducedMotion ? 0 : isHeavy ? 1.0 : weapon.weapon_id === "sniper" ? 0.50 : weapon.weapon_id === "rifle" ? 0.24 : 0.14;
     state.muzzleFlash = 1.0;
     state.hitMarker = { age: 0, x: px, y: py, color: weapon.accent || "#ef4444" };
-    state.tracers.push({ x0: width * 0.68, y0: height * 0.80, x1: px, y1: py, age: 0, life: isHeavy ? 0.28 : 0.16, color: weapon.accent || "#ef4444" });
-    spawnParticles(px, py, weapon.accent || "#ef4444", isHeavy ? 26 : 12, !isHeavy);
+    state.tracers.push({ x0: mz[0], y0: mz[1], x1: px, y1: py, age: 0, life: isHeavy ? 0.30 : 0.18, color: weapon.accent || "#ef4444" });
+    spawnParticles(px, py, weapon.accent || "#ef4444", isHeavy ? 28 : 14, !isHeavy);
     foley.play(weapon.weapon_id, state.policy === "non_violent");
 
     if (isHeavy) {
@@ -3535,9 +4546,22 @@ function createController(parentElement, setTriggerValue) {
       }
       state.localUndoStack.push({ type: "bulk", prevMap });
       state.pageConfirmed = true;
-      state.targetShatter = 1.0;
-      state.heavyFx = { weaponId: weapon.weapon_id, age: 0, duration: weapon.weapon_id === "f35" ? 0.95 : 0.68, tx: width * 0.5, ty: height * 0.48 };
+      // Timed kinetic shatter impulse: blasts out over 0.45s then magnetically reassembles to 0.0 by 1.12s!
+      state.shatterImpulse = {
+        active: true,
+        age: 0,
+        peakSec: state.reducedMotion ? 0.22 : 0.45,
+        totalSec: state.reducedMotion ? 0.55 : 1.12,
+      };
+      state.heavyFx = {
+        weaponId: weapon.weapon_id,
+        age: 0,
+        duration: weapon.weapon_id === "f35" ? 1.05 : 0.74,
+        tx: width * 0.5,
+        ty: height * 0.48,
+      };
       addDecalAndRipple([0, 0, 0.5], verdict);
+      spawnFloatingText(width * 0.5, height * 0.44, `ALL REGIONS · ${verdict}`, verdict === "FAIL" ? "#fca5a5" : "#fde68a");
 
       if (state.targetMode === "single_core") {
         emitPluginAction({
@@ -3568,6 +4592,8 @@ function createController(parentElement, setTriggerValue) {
       state.localUndoStack.push({ type: "single", targetId: target.target_id, prevVal });
       state.pageConfirmed = true;
       addDecalAndRipple(picked.hitPos3, verdict);
+      const hitTag = state.targetMode === "single_core" ? verdict : `${target.target_id} · ${verdict}`;
+      spawnFloatingText(px, py, hitTag, verdict === "UNCERTAIN" ? "#fcd34d" : "#fca5a5");
 
       if (state.targetMode === "single_core") {
         emitPluginAction({
@@ -3601,7 +4627,8 @@ function createController(parentElement, setTriggerValue) {
 
   function clearSingleTarget(targetId) {
     delete state.ratingsMap[targetId];
-    state.targetShatter = 0.0;
+    state.shatterImpulse.active = false;
+    state.shatter = 0.0;
     if (state.decals.length > 0) state.decals.pop();
     foley.play("undo", state.policy === "non_violent");
     emitPluginAction({
@@ -3620,7 +4647,8 @@ function createController(parentElement, setTriggerValue) {
   }
 
   function undoLastShot() {
-    state.targetShatter = 0.0;
+    state.shatterImpulse.active = false;
+    state.shatter = 0.0;
     if (state.decals.length > 0) state.decals.pop();
     foley.play("undo", state.policy === "non_violent");
 
@@ -3700,12 +4728,19 @@ function createController(parentElement, setTriggerValue) {
       return;
     }
     foley.play("walkieStart", state.policy === "non_violent");
-    const started = await recorder.start(state.slotToken);
+    let started = false;
+    try {
+      started = await recorder.start(state.slotToken);
+    } catch (_err) {
+      started = false;
+    }
     if (started) {
       state.isRecording = true;
       state.recElapsedSec = 0;
       syncControlsDom();
       wakeRender();
+    } else if (micToast && micToast.hidden) {
+      showMicToast("🎙️ Mic blocked — use Voice Note box");
     }
   }
 
@@ -3716,7 +4751,7 @@ function createController(parentElement, setTriggerValue) {
       Math.abs(state.cam.zoom - state.targetCam.zoom) > 0.002 ||
       Math.abs(state.cam.panX - state.targetCam.panX) > 0.002 ||
       Math.abs(state.cam.panY - state.targetCam.panY) > 0.002;
-    const shatterMoving = Math.abs(state.shatter - state.targetShatter) > 0.003;
+    const shatterMoving = state.shatterImpulse.active || state.shatter > 0.002;
     const fxActive =
       state.recoil > 0.005 ||
       state.shake > 0.01 ||
@@ -3724,6 +4759,7 @@ function createController(parentElement, setTriggerValue) {
       state.ripples.length > 0 ||
       state.tracers.length > 0 ||
       state.particles.length > 0 ||
+      state.floatingTexts.length > 0 ||
       state.scanWaveActive ||
       Boolean(state.heavyFx) ||
       state.hitMarker.age < 0.25 ||
@@ -3740,20 +4776,36 @@ function createController(parentElement, setTriggerValue) {
     lastFrameMs = nowMs;
     if (!state.motionPaused) state.timeSec += dt;
 
-    // Smoothly damp camera, recoil, muzzle flash, shatter, walkie-talkie lift.
+    // Smoothly damp camera, recoil, muzzle flash, timed kinetic shatter impulse, walkie-talkie lift.
     const camK = clamp(dt * 11, 0, 1);
     state.cam.yaw = lerp(state.cam.yaw, state.targetCam.yaw, camK);
     state.cam.pitch = lerp(state.cam.pitch, state.targetCam.pitch, camK);
     state.cam.zoom = lerp(state.cam.zoom, state.targetCam.zoom, camK);
     state.cam.panX = lerp(state.cam.panX, state.targetCam.panX, camK);
     state.cam.panY = lerp(state.cam.panY, state.targetCam.panY, camK);
-    state.shatter = lerp(state.shatter, state.targetShatter, clamp(dt * 6.5, 0, 1));
+    if (state.shatterImpulse.active) {
+      state.shatterImpulse.age += dt;
+      const imp = state.shatterImpulse;
+      if (imp.age >= imp.totalSec) {
+        state.shatter = 0;
+        imp.active = false;
+      } else {
+        state.shatter = computeShatterEnvelope(imp.age, imp.peakSec, imp.totalSec, state.reducedMotion);
+      }
+    } else if (state.shatter > 0.001) {
+      state.shatter = lerp(state.shatter, 0, clamp(dt * 8, 0, 1));
+      if (state.shatter < 0.002) state.shatter = 0;
+    }
     state.recoil = Math.max(0, state.recoil - dt * 5.2);
     state.shake = Math.max(0, state.shake - dt * 4.5);
     state.muzzleFlash = Math.max(0, state.muzzleFlash - dt * 11.0);
-    const f35Painting = Boolean(state.heavyFx && state.heavyFx.weaponId === "f35" && state.heavyFx.age < 0.6);
+    const f35Painting = Boolean(state.heavyFx && state.heavyFx.weaponId === "f35" && state.heavyFx.age < 0.65);
     state.walkieLift = lerp(state.walkieLift, state.isRecording || f35Painting ? 1 : 0, clamp(dt * 10, 0, 1));
     state.hitMarker.age += dt;
+    state.floatingTexts = state.floatingTexts.filter((ft) => {
+      ft.age += dt;
+      return ft.age < ft.life;
+    });
 
     if (state.scanWaveActive) {
       state.scanWaveY += dt * 3.8;
@@ -3809,7 +4861,7 @@ function createController(parentElement, setTriggerValue) {
             panY: (state.cam.panY || 0) + (Math.random() * 2 - 1) * shakeMag,
           }
         : state.cam;
-    const mats = buildCameraMatrices(renderCam, width, height);
+    const mats = buildCameraMatrices(renderCam, width, height, state.targetMode);
 
     syncParcelUniforms();
 
@@ -3841,15 +4893,23 @@ function createController(parentElement, setTriggerValue) {
     drawAnatomicalCompass(hudCtx, mats, width, height);
     state.droneHits = drawPreprocDronesAndGenericNodes(hudCtx, state, mats, width, height);
 
-    // Ballistic tracers
+    // Dual-layer glowing ballistic tracers with fade tail
     state.tracers = state.tracers.filter((tr) => {
       tr.age += dt;
       if (tr.age >= tr.life) return false;
       const a = 1 - tr.age / tr.life;
       hudCtx.save();
+      hudCtx.lineCap = "round";
       hudCtx.strokeStyle = tr.color;
+      hudCtx.globalAlpha = a * 0.48;
+      hudCtx.lineWidth = 6.5 * a;
+      hudCtx.beginPath();
+      hudCtx.moveTo(tr.x0, tr.y0);
+      hudCtx.lineTo(tr.x1, tr.y1);
+      hudCtx.stroke();
+      hudCtx.strokeStyle = "#ffffff";
       hudCtx.globalAlpha = a;
-      hudCtx.lineWidth = 2.6;
+      hudCtx.lineWidth = 1.9;
       hudCtx.beginPath();
       hudCtx.moveTo(tr.x0, tr.y0);
       hudCtx.lineTo(tr.x1, tr.y1);
@@ -3858,24 +4918,34 @@ function createController(parentElement, setTriggerValue) {
       return true;
     });
 
-    // Particles / casings
+    // Impact sparks & spinning metallic brass shell casings
     state.particles = state.particles.filter((pt) => {
       pt.age += dt;
       if (pt.age >= pt.life) return false;
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
-      pt.vy += 260 * dt;
+      pt.vy += (pt.isCasing ? 380 : 260) * dt;
       hudCtx.save();
       hudCtx.globalAlpha = 1 - pt.age / pt.life;
-      hudCtx.fillStyle = pt.color;
-      hudCtx.fillRect(pt.x, pt.y, pt.w || 3, pt.h || 3);
+      if (pt.isCasing) {
+        pt.rot = (pt.rot || 0) + (pt.vrot || 14) * dt;
+        hudCtx.translate(pt.x, pt.y);
+        hudCtx.rotate(pt.rot);
+        hudCtx.fillStyle = pt.color;
+        hudCtx.fillRect(-(pt.w || 7) / 2, -(pt.h || 3) / 2, pt.w || 7, pt.h || 3);
+        hudCtx.fillStyle = "rgba(255,255,255,0.65)";
+        hudCtx.fillRect(-(pt.w || 7) / 2 + 1, -(pt.h || 3) / 2, (pt.w || 7) - 2, 1);
+      } else {
+        hudCtx.fillStyle = pt.color;
+        hudCtx.fillRect(pt.x, pt.y, pt.w || 3, pt.h || 3);
+      }
       hudCtx.restore();
       return true;
     });
 
     drawHeavySpecialVfx(hudCtx, state, width, height);
     drawWalkieTalkieProp(hudCtx, state, width, height);
-    drawFirstPersonWeapon(hudCtx, state, width, height);
+    state.lastMuzzlePos = drawFirstPersonWeapon(hudCtx, state, width, height);
     drawSniperOpticalScope(hudCtx, useFallback2D ? fbCanvas : glCanvas, state, width, height);
     drawReticleAndTooltip(hudCtx, state, width, height);
     hudCtx.restore();
@@ -3935,6 +5005,7 @@ function createController(parentElement, setTriggerValue) {
       const dy = py - dragInfo.lastY;
       if (Math.hypot(px - dragInfo.startX, py - dragInfo.startY) > 5) {
         dragInfo.moved = true;
+        markInteracted();
         stage.classList.add("is-orbiting");
       }
       if (dragInfo.moved) {
@@ -3947,7 +5018,7 @@ function createController(parentElement, setTriggerValue) {
       }
     }
 
-    const mats = buildCameraMatrices(state.cam, Math.max(1, rect.width), Math.max(1, rect.height));
+    const mats = buildCameraMatrices(state.cam, Math.max(1, rect.width), Math.max(1, rect.height), state.targetMode);
     const picked = pickTargetAt(px, py, mats, Math.max(1, rect.width), Math.max(1, rect.height));
     state.hoveredIdx = picked.idx;
     state.hoveredTarget = picked.target;
@@ -4086,7 +5157,7 @@ function createController(parentElement, setTriggerValue) {
       if (act === "fps_aim_down") state.cursorY = clamp(state.cursorY + step, 8, rect.height - 8);
       if (act === "fps_aim_left") state.cursorX = clamp(state.cursorX - step, 8, rect.width - 8);
       if (act === "fps_aim_right") state.cursorX = clamp(state.cursorX + step, 8, rect.width - 8);
-      const mats = buildCameraMatrices(state.cam, Math.max(1, rect.width), Math.max(1, rect.height));
+      const mats = buildCameraMatrices(state.cam, Math.max(1, rect.width), Math.max(1, rect.height), state.targetMode);
       const picked = pickTargetAt(state.cursorX, state.cursorY, mats, Math.max(1, rect.width), Math.max(1, rect.height));
       state.hoveredIdx = picked.idx;
       state.hoveredTarget = picked.target;
@@ -4138,6 +5209,12 @@ function createController(parentElement, setTriggerValue) {
     }
   }
 
+  function onLobeChange(e) {
+    if (e && e.target && e.target.value) {
+      setLobeFocus(e.target.value);
+    }
+  }
+
   function attachListeners() {
     if (stage) {
       stage.addEventListener("pointerdown", onPointerDown);
@@ -4147,6 +5224,7 @@ function createController(parentElement, setTriggerValue) {
       stage.addEventListener("contextmenu", onContextMenu);
       stage.addEventListener("wheel", onWheel, { passive: false });
     }
+    if (lobeSelect) lobeSelect.addEventListener("change", onLobeChange);
     parentElement.addEventListener("click", onShellClick);
     window.addEventListener("qcstudio:input", onQcStudioInput);
     window.addEventListener("keydown", onShiftKey);
@@ -4166,6 +5244,7 @@ function createController(parentElement, setTriggerValue) {
       stage.removeEventListener("contextmenu", onContextMenu);
       stage.removeEventListener("wheel", onWheel);
     }
+    if (lobeSelect) lobeSelect.removeEventListener("change", onLobeChange);
     parentElement.removeEventListener("click", onShellClick);
     window.removeEventListener("qcstudio:input", onQcStudioInput);
     window.removeEventListener("keydown", onShiftKey);
@@ -4218,9 +5297,10 @@ function createController(parentElement, setTriggerValue) {
       state.pageEnteredAtMs = Date.now() - elapsedMs;
       state.decals = [];
       state.ripples = [];
+      state.floatingTexts = [];
       state.localUndoStack = [];
       state.shatter = 0;
-      state.targetShatter = 0;
+      state.shatterImpulse.active = false;
       state.hoveredIdx = -1;
       state.hoveredTarget = null;
       state.scoped = false;
@@ -4245,18 +5325,25 @@ function createController(parentElement, setTriggerValue) {
         state.lhSamples = samples.lhSamples;
         state.rhSamples = samples.rhSamples;
       } else {
-        state.lhSamples = buildHemisphereGeometry(-1, state.targets, state.targetMode, 16, 20).pickSamples;
-        state.rhSamples = buildHemisphereGeometry(1, state.targets, state.targetMode, 16, 20).pickSamples;
+        state.lhSamples = buildHemisphereGeometry(-1, state.targets, state.targetMode, 28, 36).pickSamples;
+        state.rhSamples = buildHemisphereGeometry(1, state.targets, state.targetMode, 28, 36).pickSamples;
       }
     }
 
     // Sync HUD counters from profile/host stats.
     const stats = payload.hud_stats || {};
-    if (coinsPill) coinsPill.textContent = `🪙 ${Number(stats.coins || 0).toLocaleString()}`;
-    if (streakPill) streakPill.textContent = `🔥 ${Number(stats.streak || 0)}`;
+    if (coinsPill) coinsPill.textContent = `🪙${Number(stats.coins || 0).toLocaleString()}`;
+    if (streakPill) streakPill.textContent = `🔥${Number(stats.streak || 0)}`;
     if (calibPill) {
       const fsm = String(stats.fsm_state || "CALIBRATED");
-      calibPill.textContent = fsm.replace("_", " ");
+      const shortMap = {
+        CALIBRATED: "CALIB",
+        WATCH: "WATCH",
+        REMEDIATION: "REMED",
+        ESCALATED_ALERT: "ALERT",
+      };
+      calibPill.textContent = shortMap[fsm] || fsm.slice(0, 6);
+      calibPill.title = `Calibration Standing: ${fsm.replace("_", " ")}`;
       calibPill.classList.remove("is-watch", "is-remediation", "is-escalated");
       if (fsm === "WATCH") calibPill.classList.add("is-watch");
       else if (fsm === "REMEDIATION") calibPill.classList.add("is-remediation");
@@ -4313,6 +5400,15 @@ function createController(parentElement, setTriggerValue) {
   attachListeners();
   return { updateData, attachListeners, scheduleCleanup };
 }
+
+export {
+  buildCameraMatrices,
+  buildEllipsoidGeometry,
+  buildHemisphereGeometry,
+  computeShatterEnvelope,
+  projectPoint3D,
+  rotateNormal3D,
+};
 
 export default function (component) {
   const { data, parentElement, setTriggerValue } = component;
