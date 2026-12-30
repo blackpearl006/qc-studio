@@ -1112,6 +1112,11 @@ def _build_render_context(
     )
 
 
+def _has_populated_ratings(ratings_map: Any) -> bool:
+    """Return ``True`` when ``ratings_map`` is a dict containing at least one non-``None`` value."""
+    return isinstance(ratings_map, dict) and any(v is not None for v in ratings_map.values())
+
+
 def _collect_flagged_regions_for_tasks(
     participant_id: str | None,
     session_id: str | None,
@@ -1128,7 +1133,7 @@ def _collect_flagged_regions_for_tasks(
     for tname in qc_tasks:
         cfg = cfg_by_task.get(tname)
         rating, ratings_map = qv._collect_task_rating_payload(tname, rver, cfg)
-        if isinstance(ratings_map, dict) and ratings_map:
+        if _has_populated_ratings(ratings_map):
             for facet, val in ratings_map.items():
                 if isinstance(val, str) and val.upper() in {"FAIL", "UNCERTAIN"}:
                     flagged.append((tname, facet, val.upper()))
@@ -1137,7 +1142,7 @@ def _collect_flagged_regions_for_tasks(
         elif probe is not None:
             draft_entry = probe_draft.get(tname, {}) if isinstance(probe_draft, dict) else {}
             draft_ratings = draft_entry.get("ratings")
-            if isinstance(draft_ratings, dict) and draft_ratings:
+            if _has_populated_ratings(draft_ratings):
                 for facet, val in draft_ratings.items():
                     if isinstance(val, str) and val.upper() in {"FAIL", "UNCERTAIN"}:
                         flagged.append((tname, facet, val.upper()))
@@ -1149,7 +1154,7 @@ def _collect_flagged_regions_for_tasks(
             existing = SessionManager.get_qc_record_for_participant(participant_id or "", session_id or "", tname)
             if existing is not None:
                 ex_ratings = existing.ratings if hasattr(existing, "ratings") else existing.get("ratings")
-                if isinstance(ex_ratings, dict) and ex_ratings:
+                if _has_populated_ratings(ex_ratings):
                     for facet, val in ex_ratings.items():
                         if isinstance(val, str) and val.upper() in {"FAIL", "UNCERTAIN"}:
                             flagged.append((tname, facet, val.upper()))
@@ -1182,16 +1187,16 @@ def _render_primary_gamification_hud(
     cur_single, cur_multi = qv._collect_task_rating_payload(primary_task, rver, primary_rating_cfg)
     if primary_rating_cfg["type"] == "multi":
         current_ratings_arg: Any = cur_multi
-        if not current_ratings_arg:
+        if not _has_populated_ratings(current_ratings_arg):
             if active_probe is not None:
                 probe_draft_entry = ((SessionManager.get_sentinel_state() or {}).get("draft") or {}).get(primary_task, {})
-                if isinstance(probe_draft_entry, dict) and isinstance(probe_draft_entry.get("ratings"), dict):
+                if isinstance(probe_draft_entry, dict) and _has_populated_ratings(probe_draft_entry.get("ratings")):
                     current_ratings_arg = dict(probe_draft_entry["ratings"])
             else:
                 existing_primary = SessionManager.get_qc_record_for_participant(participant_id or "", session_id or "", primary_task)
                 if existing_primary is not None:
                     ex_ratings = existing_primary.ratings if hasattr(existing_primary, "ratings") else existing_primary.get("ratings")
-                    if isinstance(ex_ratings, dict) and ex_ratings:
+                    if _has_populated_ratings(ex_ratings):
                         current_ratings_arg = dict(ex_ratings)
     else:
         current_ratings_arg = cur_single
@@ -1727,6 +1732,20 @@ def _apply_shot_or_flag(
             _record_sentinel_probe_draft_for_task(qc_task, rver, nver, cfg, emit_event=False, clear_rating=True)
         else:
             qv._remove_qc_record_for_task(participant_id, session_id, qc_pipeline, qc_task)
+        if emit_event:
+            _emit_gamification_event(
+                RegionFlaggedEvent(
+                    session_id=qc_session_id,
+                    item_token=item_token,
+                    qc_task=str(qc_task),
+                    target_id=str(target_id or qc_task),
+                    rating=None,
+                    weapon_class=weapon_class,
+                    confidence=confidence,
+                    precision=precision,
+                    source=source,
+                )
+            )
         return True
 
     if rating not in cfg["scale"]:
@@ -1916,6 +1935,16 @@ def _revert_fallback_undo_entry(
                     _record_sentinel_probe_draft_for_task(qc_task, rver, nver, cfg, emit_event=False, clear_rating=True)
                 else:
                     qv._remove_qc_record_for_task(participant_id, session_id, qc_pipeline, qc_task)
+                _emit_gamification_event(
+                    RegionFlaggedEvent(
+                        session_id=SessionManager.get_qc_session_id() or "qc_session",
+                        item_token=SessionManager.get_active_slot_token(),
+                        qc_task=str(qc_task),
+                        target_id=str(qc_task),
+                        rating=None,
+                        source="undo_fallback",
+                    )
+                )
             else:
                 for facet in cfg["facets"]:
                     ui.session_state[qv._facet_rating_widget_key(qc_task, facet, rver)] = pass_val
@@ -1942,6 +1971,16 @@ def _revert_fallback_undo_entry(
                 _record_sentinel_probe_draft_for_task(qc_task, rver, nver, cfg, emit_event=False, clear_rating=True)
             else:
                 qv._remove_qc_record_for_task(participant_id, session_id, qc_pipeline, qc_task)
+            _emit_gamification_event(
+                RegionFlaggedEvent(
+                    session_id=SessionManager.get_qc_session_id() or "qc_session",
+                    item_token=SessionManager.get_active_slot_token(),
+                    qc_task=str(qc_task),
+                    target_id=str(target_id),
+                    rating=None,
+                    source="undo_fallback",
+                )
+            )
         else:
             if not remaining_flagged:
                 all_vals = [ui.session_state.get(qv._facet_rating_widget_key(qc_task, f, rver)) for f in cfg["facets"]]
@@ -1962,6 +2001,16 @@ def _revert_fallback_undo_entry(
             _record_sentinel_probe_draft_for_task(qc_task, rver, nver, cfg, emit_event=False, clear_rating=True)
         else:
             qv._remove_qc_record_for_task(participant_id, session_id, qc_pipeline, qc_task)
+        _emit_gamification_event(
+            RegionFlaggedEvent(
+                session_id=SessionManager.get_qc_session_id() or "qc_session",
+                item_token=SessionManager.get_active_slot_token(),
+                qc_task=str(qc_task),
+                target_id=str(target_id or qc_task),
+                rating=None,
+                source="undo_fallback",
+            )
+        )
     else:
         ui.session_state[skey] = pass_val
         if probe is not None:

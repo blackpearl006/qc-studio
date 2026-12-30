@@ -907,7 +907,7 @@ function drawSniperOpticalScope(ctx, sourceCanvas, state, width, height) {
     const t = state.hoveredTarget;
     const rating = state.ratingsMap[t.target_id];
     const statusSuffix = rating ? ` [${rating}]` : "";
-    const lockLine = `${t.target_id} · ${t.label}${statusSuffix}`;
+    const lockLine = `${formatTargetCalloutTitle(t, " · ")}${statusSuffix}`;
     let fontSize = 9.5;
     ctx.font = `700 ${fontSize}px monospace`;
     let textW = ctx.measureText(lockLine).width;
@@ -1220,6 +1220,14 @@ function drawFloatingTexts(ctx, state) {
   ctx.restore();
 }
 
+function formatTargetCalloutTitle(target, sep = " — ") {
+  const shortLabel = String((target && (target.short_label ?? target.target_id)) || "").trim();
+  const fullName = String((target && (target.full_name ?? target.label)) || "").trim();
+  if (!shortLabel) return fullName;
+  if (!fullName || shortLabel.toLowerCase() === fullName.toLowerCase()) return shortLabel;
+  return `${shortLabel}${sep}${fullName}`;
+}
+
 function drawReticleAndTooltip(ctx, state, width, height) {
   const cx = state.cursorX;
   const cy = state.cursorY;
@@ -1275,7 +1283,7 @@ function drawReticleAndTooltip(ctx, state, width, height) {
   if (state.hoveredTarget && !state.scoped) {
     const t = state.hoveredTarget;
     const rating = state.ratingsMap[t.target_id];
-    const line1 = `${t.target_id} — ${t.label}`;
+    const line1 = formatTargetCalloutTitle(t, " — ");
     const metaParts = [];
     if (t.lobe) metaParts.push(t.lobe.toUpperCase());
     if (t.cluster) metaParts.push(t.cluster.toUpperCase());

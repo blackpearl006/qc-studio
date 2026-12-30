@@ -1714,3 +1714,157 @@ cleanup();
 console.log("UNDO_Z_BRIDGE_OK");
 """
     assert "UNDO_Z_BRIDGE_OK" in _run_node_esm(script)
+
+
+# ---------- 11. Loop 4 Final Polish: Undo Counter Rollback & Tooltip Refinements ----------
+
+
+def test_shoot_then_z_undo_restores_scans_rated_to_zero_while_committed_scans_persist():
+    plugin = CortexRangePlugin()
+    plugin.handle_event(SessionStartedEvent(session_id="s1", rater_id="r1", pipeline="fsqc", qc_tasks=("FS_surface_workflow",)))
+
+    # Two shots on uncommitted itm_1 -> scans_rated == 1; undoing only one keeps scans_rated == 1.
+    for tid in ("L temp pole", "R pars tria"):
+        plugin.handle_event(
+            RegionFlaggedEvent(session_id="s1", item_token="itm_1", qc_task="FS_surface_workflow", target_id=tid, rating="FAIL", weapon_class="rifle")
+        )
+        plugin.handle_event(
+            RatingSubmittedEvent(
+                session_id="s1",
+                item_token="itm_1",
+                qc_task="FS_surface_workflow",
+                final_qc="Mixed",
+                weapon_class="rifle",
+                target_scope="region_or_facet",
+            )
+        )
+    assert plugin.state.scans_rated == 1
+
+    plugin.handle_event(RegionFlaggedEvent(session_id="s1", item_token="itm_1", qc_task="FS_surface_workflow", target_id="R pars tria", rating=None))
+    assert plugin.state.scans_rated == 1
+
+    # Keyboard Z undo pops final shot on uncommitted itm_1 -> restores scans_rated == 0.
+    undo_last = plugin.build_undo_last_shot_action(plugin.state, qc_task="FS_surface_workflow", page_token="itm_1")
+    assert isinstance(undo_last, FlagRegionAction) and undo_last.target_id == "L temp pole"
+    assert plugin.state.scans_rated == 0
+    assert plugin.state.rated_item_tokens == []
+
+    # Single-core Pistol -> Rifle -> single Keyboard Z undo also restores scans_rated == 0.
+    plugin.handle_event(
+        RatingSubmittedEvent(
+            session_id="s1", item_token="itm_sc", qc_task="sdc_wf_qc", final_qc="UNCERTAIN", weapon_class="pistol", target_scope="single_task"
+        )
+    )
+    plugin.handle_event(
+        RatingSubmittedEvent(
+            session_id="s1", item_token="itm_sc", qc_task="sdc_wf_qc", final_qc="FAIL", weapon_class="rifle", target_scope="single_task"
+        )
+    )
+    assert plugin.state.scans_rated == 1
+    plugin.build_undo_last_shot_action(plugin.state, qc_task="sdc_wf_qc", page_token="itm_sc")
+    assert plugin.state.scans_rated == 0
+    assert plugin.state.shot_history == []
+
+    # Once committed via NavigationEvent(committed=True), scans_rated persists permanently.
+    plugin.handle_event(NavigationEvent(session_id="s1", from_item_token="itm_2", to_item_token="itm_3", direction="next", committed=True))
+    plugin.handle_event(RegionFlaggedEvent(session_id="s1", item_token="itm_2", qc_task="FS_surface_workflow", target_id="L temp pole", rating=None))
+    assert plugin.state.scans_rated == 1
+    assert "itm_2" in plugin.state.committed_item_tokens
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_hover_tooltip_clears_on_camera_preset_and_pointerleave_in_node(fsqc_schema):
+    surf_payload = build_renderer_payload(
+        page_token="itm_hover_clr",
+        slot_token="slot_hover_clr",
+        qc_task="FS_surface_workflow",
+        pipeline="fsqc",
+        targets=build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"]),
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+
+let queuedRaf = null;
+const {{ els, parentElement }} = setupDomEnv();
+globalThis.requestAnimationFrame = (cb) => {{ queuedRaf = cb; return 1; }};
+globalThis.cancelAnimationFrame = () => {{ queuedRaf = null; }};
+
+const cleanup = mod.default({{ data: {json.dumps(surf_payload)}, parentElement, setTriggerValue: () => {{}} }});
+const stage = els.get("stage");
+const hudCtx = els.get("hud-canvas").getContext("2d");
+
+stage.dispatch("pointermove", {{ clientX: 210, clientY: 190 }});
+hudCtx.drawnTexts.length = 0;
+queuedRaf(performance.now() + 16);
+assert.ok(hudCtx.drawnTexts.some((t) => t.includes(" — ")), "Expected anatomical hover tooltip before preset switch");
+
+// Clicking Inf camera preset clears lingering hover callout.
+parentElement.dispatch("click", {{
+  target: {{ closest: (sel) => (sel === "[data-cam]" ? {{ getAttribute: () => "inferior" }} : null) }},
+}});
+hudCtx.drawnTexts.length = 0;
+queuedRaf(performance.now() + 32);
+assert.equal(hudCtx.drawnTexts.some((t) => t.includes(" — ")), false, "Camera preset must clear hover tooltip");
+
+// Re-hover then leave stage -> pointerleave clears hover callout.
+stage.dispatch("pointermove", {{ clientX: 210, clientY: 190 }});
+hudCtx.drawnTexts.length = 0;
+queuedRaf(performance.now() + 48);
+assert.ok(hudCtx.drawnTexts.some((t) => t.includes(" — ")), "Expected hover tooltip after re-hover");
+
+stage.dispatch("pointerleave", {{}});
+hudCtx.drawnTexts.length = 0;
+queuedRaf(performance.now() + 64);
+assert.equal(hudCtx.drawnTexts.some((t) => t.includes(" — ")), false, "pointerleave must clear hover tooltip");
+
+parentElement.isConnected = false;
+cleanup();
+console.log("HOVER_CLEAR_OK");
+"""
+    assert "HOVER_CLEAR_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_single_core_callout_title_deduplicates_identical_labels_in_node():
+    single_payload = build_renderer_payload(
+        page_token="itm_sc_tip",
+        slot_token="slot_sc_tip",
+        qc_task="sdc_wf_qc",
+        pipeline="fmriprep",
+        targets=build_targets_for_task("sdc_wf_qc", None),
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+
+assert.equal(mod.formatTargetCalloutTitle({{ target_id: "sdc_wf_qc", label: "sdc_wf_qc" }}), "sdc_wf_qc");
+assert.equal(mod.formatTargetCalloutTitle({{ target_id: "SDC_WF_QC ", label: " sdc_wf_qc" }}), "SDC_WF_QC");
+assert.equal(mod.formatTargetCalloutTitle({{ target_id: "L temp pole", label: "Left Temporal Pole" }}), "L temp pole — Left Temporal Pole");
+
+let queuedRaf = null;
+const {{ els, parentElement }} = setupDomEnv();
+globalThis.requestAnimationFrame = (cb) => {{ queuedRaf = cb; return 1; }};
+globalThis.cancelAnimationFrame = () => {{ queuedRaf = null; }};
+
+const cleanup = mod.default({{ data: {json.dumps(single_payload)}, parentElement, setTriggerValue: () => {{}} }});
+const stage = els.get("stage");
+const hudCtx = els.get("hud-canvas").getContext("2d");
+
+stage.dispatch("pointermove", {{ clientX: 210, clientY: 190 }});
+hudCtx.drawnTexts.length = 0;
+queuedRaf(performance.now() + 16);
+assert.ok(hudCtx.drawnTexts.includes("sdc_wf_qc"), `Expected single clean title, got: ${{JSON.stringify(hudCtx.drawnTexts)}}`);
+assert.equal(hudCtx.drawnTexts.some((t) => t.includes("sdc_wf_qc — sdc_wf_qc")), false);
+
+parentElement.isConnected = false;
+cleanup();
+console.log("SINGLE_CORE_TITLE_OK");
+"""
+    assert "SINGLE_CORE_TITLE_OK" in _run_node_esm(script)

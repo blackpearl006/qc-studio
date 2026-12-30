@@ -160,6 +160,7 @@ class CortexRangeState(BaseModel):
 
     scans_rated: int = 0
     rated_item_tokens: list[str] = Field(default_factory=list)
+    committed_item_tokens: list[str] = Field(default_factory=list)
     sentinels_seen: int = 0
     sentinels_passed: int = 0
     sniper_pinpoint_bonuses: int = 0
@@ -542,6 +543,7 @@ class CortexRangePlugin(BaseGamificationPlugin):
             self._state.policy = event.policy
             self._state.scans_rated = 0
             self._state.rated_item_tokens = []
+            self._state.committed_item_tokens = []
             self._state.sentinels_seen = 0
             self._state.sentinels_passed = 0
             self._state.sniper_pinpoint_bonuses = 0
@@ -580,7 +582,8 @@ class CortexRangePlugin(BaseGamificationPlugin):
         if isinstance(event, RegionFlaggedEvent):
             if event.rating is None:
                 self._last_region_flag_sig = None
-                self._pop_shot_for_target(event.target_id)
+                self._clear_shots_for_target(event.target_id, item_token=event.item_token, qc_task=event.qc_task)
+                self._rollback_uncommitted_item_token(event.item_token)
                 return PluginEffect(sound_cue="undo")
 
             w_cls = str(event.weapon_class or "rifle")
@@ -602,7 +605,22 @@ class CortexRangePlugin(BaseGamificationPlugin):
             return PluginEffect(sound_cue=w_cls)
 
         if isinstance(event, RatingSubmittedEvent):
-            self._record_rated_item_token(event.item_token or f"__anon_{event.qc_task}")
+            has_final = event.final_qc is not None and str(event.final_qc).strip() != ""
+            has_facet_vals = any(v is not None and str(v).strip() != "" for v in (event.ratings or {}).values())
+            if not has_final and not has_facet_vals:
+                self._last_region_flag_sig = None
+                self._state.shot_history = [
+                    s
+                    for s in self._state.shot_history
+                    if not ((not event.item_token or s.item_token == event.item_token) and (not event.qc_task or s.qc_task == event.qc_task))
+                ]
+                self._rollback_uncommitted_item_token(event.item_token)
+                return PluginEffect()
+
+            self._record_rated_item_token(
+                event.item_token or f"__anon_{event.qc_task}",
+                committed=event.confidence == "explicit_pass",
+            )
             if event.weapon_class:
                 w_cls = str(event.weapon_class)
                 sig = (str(event.item_token or ""), str(event.qc_task or ""), w_cls)
@@ -714,7 +732,7 @@ class CortexRangePlugin(BaseGamificationPlugin):
             self._last_region_flag_sig = None
             self._state.shot_history = []
             if event.committed and event.from_item_token:
-                self._record_rated_item_token(event.from_item_token)
+                self._record_rated_item_token(event.from_item_token, committed=True)
             return PluginEffect()
 
         if isinstance(event, SessionCompletedEvent):
@@ -759,14 +777,33 @@ class CortexRangePlugin(BaseGamificationPlugin):
 
     # ---------- Internal State & Dedup Helpers ----------
 
-    def _record_rated_item_token(self, item_token: str) -> None:
+    def _record_rated_item_token(self, item_token: str, *, committed: bool = False) -> None:
         """Track unique committed/rated item tokens so repeated shots never inflate ``scans_rated``."""
         tok = str(item_token or "").strip()
         if not tok:
             return
+        if committed and tok not in self._state.committed_item_tokens:
+            self._state.committed_item_tokens.append(tok)
         if tok not in self._state.rated_item_tokens:
             self._state.rated_item_tokens.append(tok)
         self._state.scans_rated = max(self._state.scans_rated, len(self._state.rated_item_tokens))
+
+    def _rollback_uncommitted_item_token(
+        self,
+        item_token: str,
+        *,
+        state: Optional[CortexRangeState] = None,
+    ) -> None:
+        """Roll back an uncommitted item token once all active flags/shots on it are undone."""
+        target_state = state if isinstance(state, CortexRangeState) else self._state
+        tok = str(item_token or "").strip()
+        if not tok or tok in target_state.committed_item_tokens:
+            return
+        if any(s.item_token == tok for s in target_state.shot_history):
+            return
+        if tok in target_state.rated_item_tokens:
+            target_state.rated_item_tokens.remove(tok)
+            target_state.scans_rated = len(target_state.rated_item_tokens)
 
     def _weapon_id_for_class(self, weapon_class: str) -> str:
         if weapon_class == "heavy_bulk":
@@ -775,11 +812,19 @@ class CortexRangePlugin(BaseGamificationPlugin):
             return weapon_class
         return self._state.equipped_weapon_id
 
-    def _pop_shot_for_target(self, target_id: str) -> Optional[ShotHistoryEntry]:
-        for idx in range(len(self._state.shot_history) - 1, -1, -1):
-            if self._state.shot_history[idx].target_id == target_id:
-                return self._state.shot_history.pop(idx)
-        return None
+    def _clear_shots_for_target(
+        self,
+        target_id: str,
+        *,
+        item_token: Optional[str] = None,
+        qc_task: Optional[str] = None,
+    ) -> None:
+        """Remove shot history entries for a target that has been reverted to unflagged."""
+        self._state.shot_history = [
+            s
+            for s in self._state.shot_history
+            if not (s.target_id == target_id and (not item_token or s.item_token == item_token) and (not qc_task or s.qc_task == qc_task))
+        ]
 
     def _mark_action_seen(self, action_id: str) -> bool:
         """Return ``True`` if ``action_id`` is new, else ``False`` (duplicate)."""
@@ -958,6 +1003,14 @@ class CortexRangePlugin(BaseGamificationPlugin):
                     target_state.shot_history.pop(idx)
                     continue
                 last_shot = target_state.shot_history.pop(idx)
+                reverts_to_unrated = (not last_shot.is_bulk or last_shot.target_mode == "single_core") and last_shot.previous_rating is None
+                if reverts_to_unrated:
+                    target_state.shot_history = [
+                        s
+                        for s in target_state.shot_history
+                        if not (s.item_token == last_shot.item_token and s.qc_task == last_shot.qc_task and s.target_id == last_shot.target_id)
+                    ]
+                    self._rollback_uncommitted_item_token(last_shot.item_token or str(resolved_token or ""), state=target_state)
                 return build_undo_action(last_shot, page_token=page_token, scale=scale)
 
         if isinstance(current_ratings, Mapping):
@@ -967,6 +1020,8 @@ class CortexRangePlugin(BaseGamificationPlugin):
                 if str(tid).strip() and val is not None and str(val).strip() and str(val).strip() != pass_val
             ]
             if flagged_targets:
+                if len(flagged_targets) == 1:
+                    self._rollback_uncommitted_item_token(str(resolved_token or ""), state=target_state)
                 last_tid, _ = flagged_targets[-1]
                 is_single = (target_state.active_target_mode == "single_core") or (
                     len(current_ratings) == 1 and bool(resolved_task) and last_tid == resolved_task

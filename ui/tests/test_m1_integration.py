@@ -1397,6 +1397,63 @@ class TestM1SplitLayoutAndTwoStageCommit:
             assert rec_single is not None
             assert rec_single.final_qc == "UNCERTAIN"
 
+    def test_evicted_all_none_multifacet_widgets_rehydrate_hud_and_flagged_regions(self):
+        from components import qc_viewer
+        from models import QCRecord
+
+        spy = _SpyGamificationPlugin()
+        host = GamificationHost(spy)
+        cfg = {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": ["L temp pole", "R pars tria"]}
+
+        with _session_state_ctx() as state:
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            SessionManager.set_current_page(1)
+            state["_qc_rating_cfg_by_task"] = {"FS_surface_workflow": cfg}
+            SessionManager.set_qc_records(
+                [
+                    QCRecord(
+                        participant_id="sub-01",
+                        session_id="ses-01",
+                        pipeline="fsqc",
+                        qc_task="FS_surface_workflow",
+                        rater_id="rater1",
+                        final_qc="Mixed",
+                        ratings={"L temp pole": "PASS", "R pars tria": "FAIL"},
+                    )
+                ]
+            )
+
+            # Evicted multi-facet widget keys yield a non-empty dict of all-None values.
+            _, evicted_map = qc_viewer._collect_task_rating_payload("FS_surface_workflow", SessionManager.get_rating_version(), cfg)
+            assert evicted_map == {"L temp pole": None, "R pars tria": None}
+
+            assert qc_viewer._collect_flagged_regions_for_tasks("sub-01", "ses-01", ["FS_surface_workflow"]) == [
+                ("FS_surface_workflow", "R pars tria", "FAIL")
+            ]
+
+            with patch.object(qc_viewer, "parse_qc_config", return_value={"rating": cfg}):
+                targets = qc_viewer._render_primary_gamification_hud(
+                    host=host,
+                    qc_config_path="dummy.json",
+                    substitution_values={},
+                    participant_id="sub-01",
+                    session_id="ses-01",
+                    qc_pipeline="fsqc",
+                    primary_task="FS_surface_workflow",
+                    tasks=["FS_surface_workflow"],
+                    total_participants=1,
+                    active_probe=None,
+                )
+
+            by_id = {t.target_id: t.current_rating for t in targets}
+            assert by_id == {"L temp pole": "PASS", "R pars tria": "FAIL"}
+            hud_slots = [ctx for ctx in spy.rendered_slots if ctx.slot == SlotId.HUD_TOP]
+            assert len(hud_slots) == 1
+            assert {t.target_id: t.current_rating for t in hud_slots[0].targets} == by_id
+
 
 class TestM1PluginLifecycleArcadeModeAndZeroImpact:
     """Verify Arcade routing (suppressing QC sidebar & autoplay), fallback view, and recap telemetry."""

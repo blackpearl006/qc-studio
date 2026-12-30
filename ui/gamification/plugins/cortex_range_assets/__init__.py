@@ -591,6 +591,8 @@ function createController(parentElement, setTriggerValue) {
     if (!CAM_ANGLES[preset]) return;
     state.camPreset = preset;
     state.lobeFocus = "all";
+    state.hoveredIdx = -1;
+    state.hoveredTarget = null;
     let targetYaw = CAM_ANGLES[preset].yaw;
     if (preset === "medial") {
       if (state.hemiMode === "dual" && state.targetMode === "surface_68") {
@@ -612,6 +614,8 @@ function createController(parentElement, setTriggerValue) {
   function setLobeFocus(lobe) {
     const cfg = LOBE_CAMERA[lobe] || LOBE_CAMERA.all;
     state.lobeFocus = lobe;
+    state.hoveredIdx = -1;
+    state.hoveredTarget = null;
     state.targetCam = { ...cfg };
     syncControlsDom();
     wakeRender();
@@ -1355,6 +1359,14 @@ function createController(parentElement, setTriggerValue) {
     }
   }
 
+  function onPointerLeave() {
+    if (state.hoveredIdx !== -1 || state.hoveredTarget !== null) {
+      state.hoveredIdx = -1;
+      state.hoveredTarget = null;
+      wakeRender();
+    }
+  }
+
   function onContextMenu(e) {
     e.preventDefault();
   }
@@ -1541,6 +1553,7 @@ function createController(parentElement, setTriggerValue) {
       stage.addEventListener("pointermove", onPointerMove);
       stage.addEventListener("pointerup", onPointerUp);
       stage.addEventListener("pointercancel", onPointerUp);
+      stage.addEventListener("pointerleave", onPointerLeave);
       stage.addEventListener("contextmenu", onContextMenu);
       stage.addEventListener("wheel", onWheel, { passive: false });
     }
@@ -1561,6 +1574,7 @@ function createController(parentElement, setTriggerValue) {
       stage.removeEventListener("pointermove", onPointerMove);
       stage.removeEventListener("pointerup", onPointerUp);
       stage.removeEventListener("pointercancel", onPointerUp);
+      stage.removeEventListener("pointerleave", onPointerLeave);
       stage.removeEventListener("contextmenu", onContextMenu);
       stage.removeEventListener("wheel", onWheel);
     }
@@ -1747,6 +1761,7 @@ export {
   deformCorticalPoint,
   drawFirstPersonWeapon,
   evaluateCorticalVoronoi,
+  formatTargetCalloutTitle,
   projectPoint3D,
   rotateNormal3D,
   transformWeaponLocalPoint,
