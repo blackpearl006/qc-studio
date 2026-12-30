@@ -4,6 +4,7 @@ This module loads MRI files, montages, scanner metadata, IQM metrics, and
 reference IQM tables from dataset and pipeline outputs.
 """
 
+import functools
 import json
 import re
 import pandas as pd
@@ -100,9 +101,28 @@ def _read_nifti_bytes_for_niivue(path: Path) -> Tuple[Optional[bytes], bool, Opt
         return None, False, "oversize"
 
 
+@functools.lru_cache(maxsize=16)
+def _read_nifti_bytes_cached(resolved_path_str: str, mtime_ns: int) -> Tuple[Optional[bytes], bool, Optional[str], int]:
+    """Return immutable NIfTI byte payload cached by ``(resolved_path_str, mtime_ns)``.
+
+    Args:
+        resolved_path_str: Canonical resolved string path to the NIfTI file.
+        mtime_ns: File modification timestamp in nanoseconds for cache invalidation.
+
+    Returns:
+        Tuple of ``(nifti_bytes_or_none, preview_reduced, error_code, file_size_bytes)``.
+    """
+    path = Path(resolved_path_str)
+    size_bytes = path.stat().st_size
+    nbytes, reduced, err = _read_nifti_bytes_for_niivue(path)
+    return nbytes, reduced, err, size_bytes
+
+
 def _attach_nifti_bytes(file_bytes_dict: dict, path: Path, prefix: str) -> None:
     """Read NIfTI bytes for Niivue (first BOLD volume when 4D or file is large)."""
-    nbytes, reduced, err = _read_nifti_bytes_for_niivue(path)
+    resolved_path_str = str(path.resolve())
+    mtime_ns = path.stat().st_mtime_ns
+    nbytes, reduced, err, size_bytes = _read_nifti_bytes_cached(resolved_path_str, mtime_ns)
     file_bytes_dict[f"{prefix}_mri_image_path"] = path
     if nbytes is not None:
         file_bytes_dict[f"{prefix}_mri_image_bytes"] = nbytes
@@ -111,7 +131,7 @@ def _attach_nifti_bytes(file_bytes_dict: dict, path: Path, prefix: str) -> None:
         return
     if err == "oversize":
         file_bytes_dict[f"{prefix}_mri_oversize"] = True
-        file_bytes_dict[f"{prefix}_mri_size_bytes"] = path.stat().st_size
+        file_bytes_dict[f"{prefix}_mri_size_bytes"] = size_bytes
 
 
 def load_mri_data(
@@ -193,7 +213,13 @@ def _normalize_montage_paths(montage_paths_value):
     return None
 
 
-def load_montage_data(dataset_dir, path_dict: dict, max_montage_rows=None, max_montage_cols=None) -> Optional[dict]:
+def load_montage_data(
+    dataset_dir,
+    path_dict: dict,
+    max_montage_rows=None,
+    max_montage_cols=None,
+    auto_crop: bool = False,
+) -> Optional[dict]:
     """Normalize montage paths from a QC config and return display data.
 
     Delegates file reads and montage creation to ``_build_montage_display_data``.
@@ -207,6 +233,9 @@ def load_montage_data(dataset_dir, path_dict: dict, max_montage_rows=None, max_m
                     - List of Path/str objects
             max_montage_rows: Maximum rows for grid montage.
             max_montage_cols: Maximum columns for grid montage.
+            auto_crop: If True, auto-crop empty borders from rasters and SVG
+                    viewBoxes in memory and preserve aspect ratio with auto
+                    background color in the combined grid montage (default: False).
 
     Returns:
             Display data from ``_build_montage_display_data``, or None if no
@@ -231,6 +260,7 @@ def load_montage_data(dataset_dir, path_dict: dict, max_montage_rows=None, max_m
         tuple(str(path) for path in resolved_paths),
         max_montage_rows,
         max_montage_cols,
+        auto_crop=auto_crop,
     )
 
 
@@ -260,10 +290,16 @@ def _create_unique_id_from_path(file_path: Path) -> str:
         return file_path.stem
 
 
-def _load_montage_entry(full_path: Path, unique_id: str):
+def _load_montage_entry(full_path: Path, unique_id: str, auto_crop: bool = False):
     try:
         with open(full_path, encoding="utf-8") as f:
-            montage_content = f.read()
+            raw_svg_content = f.read()
+
+        montage_content = raw_svg_content
+        if auto_crop:
+            from .image_processing import auto_crop_svg_viewbox
+
+            montage_content = auto_crop_svg_viewbox(raw_svg_content)
 
         filename = f"{unique_id}_svg"
         data_content = {
@@ -273,7 +309,17 @@ def _load_montage_entry(full_path: Path, unique_id: str):
 
         # Convert SVG to image for montage (optional - if conversion fails, SVG is still available as string)
         try:
-            pil_img = _load_image_from_file(full_path)
+            if auto_crop and montage_content != raw_svg_content:
+                from io import BytesIO
+                import cairosvg
+                from PIL import Image
+
+                png_data = cairosvg.svg2png(bytestring=montage_content.encode("utf-8"), dpi=96)
+                pil_img = Image.open(BytesIO(png_data))
+                if pil_img.mode != "RGB":
+                    pil_img = pil_img.convert("RGB")
+            else:
+                pil_img = _load_image_from_file(full_path)
         except Exception:
             # SVG conversion not critical; skip but keep the SVG string version for rendering
             pil_img = None
@@ -285,9 +331,13 @@ def _load_montage_entry(full_path: Path, unique_id: str):
         return None
 
 
-def _load_raster_entry(full_path: Path, unique_id: str, raster_type: str):
+def _load_raster_entry(full_path: Path, unique_id: str, raster_type: str, auto_crop: bool = False):
     try:
         pil_img = _load_image_from_file(full_path)
+        if auto_crop:
+            from .image_processing import auto_crop_pil_image
+
+            pil_img = auto_crop_pil_image(pil_img)
 
         filename = f"{unique_id}_{raster_type}"
         data_content = {"type": raster_type, "content": pil_img}
@@ -302,6 +352,7 @@ def _add_montage_if_available(
     images_for_montage: list,
     max_montage_rows=None,
     max_montage_cols=None,
+    auto_crop: bool = False,
 ) -> dict:
     if len(images_for_montage) <= 1:
         # Keep individual images for single-image montages, without injecting a
@@ -311,11 +362,20 @@ def _add_montage_if_available(
     try:
         from .image_processing import create_grid_montage
 
-        montage_img = create_grid_montage(
-            images_for_montage,
-            max_rows=max_montage_rows,
-            max_cols=max_montage_cols,
-        )
+        if auto_crop:
+            montage_img = create_grid_montage(
+                images_for_montage,
+                max_rows=max_montage_rows,
+                max_cols=max_montage_cols,
+                preserve_aspect_ratio=True,
+                auto_bg_color=True,
+            )
+        else:
+            montage_img = create_grid_montage(
+                images_for_montage,
+                max_rows=max_montage_rows,
+                max_cols=max_montage_cols,
+            )
         result_dict = {"montage": {"type": "png", "content": montage_img}}
         result_dict.update(image_data_dict)
         return result_dict
@@ -323,13 +383,20 @@ def _add_montage_if_available(
         return image_data_dict
 
 
-def _build_montage_display_data(montage_paths: tuple, max_montage_rows=None, max_montage_cols=None) -> Optional[dict]:
+def _build_montage_display_data(
+    montage_paths: tuple,
+    max_montage_rows=None,
+    max_montage_cols=None,
+    auto_crop: bool = False,
+) -> Optional[dict]:
     """Load montage image files and build display data. Uncached; see ``load_montage_data``.
 
     Args:
             montage_paths: Tuple of SVG/PNG/JPEG paths to load.
             max_montage_rows: Maximum rows for grid montage.
             max_montage_cols: Maximum columns for grid montage.
+            auto_crop: If True, auto-crop rasters/SVGs before composing an
+                    aspect-ratio-preserving montage grid (default: False).
 
     Returns:
             Dict with image keys mapped to ``{"type": ..., "content": ...}``.
@@ -358,7 +425,7 @@ def _build_montage_display_data(montage_paths: tuple, max_montage_rows=None, max
 
         if file_ext == ".svg":
             # Return SVG as string content (use open() so tests can mock builtins.open)
-            loaded_entry = _load_montage_entry(full_path, unique_id)
+            loaded_entry = _load_montage_entry(full_path, unique_id, auto_crop=auto_crop)
             if loaded_entry is None:
                 continue
             filename, data_content, pil_img = loaded_entry
@@ -369,7 +436,7 @@ def _build_montage_display_data(montage_paths: tuple, max_montage_rows=None, max
         elif file_ext in [".png", ".jpg", ".jpeg"]:
             # Return PNG/JPEG as PIL Image
             raster_type = "jpeg" if file_ext in (".jpg", ".jpeg") else file_ext.lstrip(".")
-            loaded_entry = _load_raster_entry(full_path, unique_id, raster_type)
+            loaded_entry = _load_raster_entry(full_path, unique_id, raster_type, auto_crop=auto_crop)
             if loaded_entry is None:
                 continue
             filename, data_content, pil_img = loaded_entry
@@ -384,6 +451,7 @@ def _build_montage_display_data(montage_paths: tuple, max_montage_rows=None, max
         images_for_montage,
         max_montage_rows=max_montage_rows,
         max_montage_cols=max_montage_cols,
+        auto_crop=auto_crop,
     )
 
 
