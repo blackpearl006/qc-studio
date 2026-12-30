@@ -1202,3 +1202,216 @@ def test_congratulations_page_omits_sentinel_debrief_when_no_sentinels_seen(tmp_
 
     subheaders = [call.args[0] for call in mock_st.subheader.call_args_list if call.args]
     assert not any("Last Calibration Check Debrief" in h for h in subheaders)
+
+
+# ---------------------------------------------------------------------------
+# 12. Loop 3 Regressions: Keyboard Z Undo on Sentinel Probes & Final-Scan Modal
+# ---------------------------------------------------------------------------
+
+
+def test_keyboard_z_undoes_last_cortex_range_shot_on_active_sentinel_probe(tmp_path):
+    from components import qc_viewer
+    from gamification.actions import FlagRegionAction
+    from gamification.plugins.cortex_range import CortexRangePlugin
+    from input.dispatcher import HotkeyDispatcher
+    from input.keymap import InputMode
+
+    plugin = CortexRangePlugin()
+    host = GamificationHost(plugin)
+    facets = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
+
+    with _session_state_ctx() as state:
+        SessionManager.set_gamification_runtime(host)
+        SessionManager.set_gamification_plugin_id("cortex_range")
+        _, probe, _ = _mount_active_probe(tmp_path, host=host)
+        state["_qc_rating_cfg_by_task"] = {
+            "FS_preproc_workflow": {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets},
+        }
+        common_kw = dict(
+            participant_id=probe.presentation_alias,
+            session_id="ses-01",
+            qc_pipeline="fsqc",
+            qc_tasks=["FS_preproc_workflow"],
+            current_page=2,
+            total_participants=3,
+            qc_cohort=_make_cohort(),
+            out_dir=str(tmp_path),
+        )
+
+        for idx, target in enumerate(("Motion", "Ringing"), start=1):
+            shot = FlagRegionAction(
+                action_id=f"probe_shot_{idx}",
+                page_token=probe.slot_token,
+                qc_task="FS_preproc_workflow",
+                target_id=target,
+                rating="FAIL",
+                weapon_class="rifle",
+            )
+            assert qc_viewer.apply_plugin_action(shot, **common_kw) is True
+
+        dispatcher = HotkeyDispatcher(handlers=qc_viewer.build_hotkey_action_handlers(**common_kw), gamification_keys_enabled=True)
+
+        def _z_ev(seq: int) -> dict:
+            return {
+                "seq": seq,
+                "page_token": probe.slot_token,
+                "action": "undo_last_action",
+                "combo": "Z",
+                "input_mode": InputMode.GAMIFICATION_MODE,
+                "client_ts_ms": 1000 + seq * 100,
+                "page_dwell_ms": 1500,
+            }
+
+        # First Z reverts Ringing inside probe draft while preserving Motion and zero qc_records pollution
+        assert dispatcher.dispatch(_z_ev(1), expected_page_token=probe.slot_token, active_game_id="cortex_range").handled is True
+        draft = state["_sentinel_state"]["draft"]["FS_preproc_workflow"]
+        assert draft["ratings"]["Ringing"] == "PASS" and draft["ratings"]["Motion"] == "FAIL"
+        assert draft["final_qc"] == "FAIL" and SessionManager.get_qc_records() == []
+        assert len(plugin.state.shot_history) == 1
+
+        # Second Z reverts Motion -> clears probe draft rating cleanly & restores unconfirmed state
+        assert dispatcher.dispatch(_z_ev(2), expected_page_token=probe.slot_token, active_game_id="cortex_range").handled is True
+        draft_after = state["_sentinel_state"]["draft"]["FS_preproc_workflow"]
+        assert draft_after["final_qc"] is None and draft_after["ratings"] == {}
+        assert SessionManager.is_page_confirmed() is False and SessionManager.get_qc_records() == []
+
+
+def test_keyboard_z_fallback_undo_reverts_active_sentinel_probe_without_plugin_undo_method(tmp_path):
+    from components import qc_viewer
+    from gamification.actions import FlagRegionAction
+    from input.dispatcher import HotkeyDispatcher
+    from input.keymap import InputMode
+
+    host = GamificationHost(_SpySentinelPlugin())
+    facets = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
+
+    with _session_state_ctx() as state:
+        SessionManager.set_gamification_runtime(host)
+        SessionManager.set_gamification_plugin_id("neuro_runner")
+        _, probe, _ = _mount_active_probe(tmp_path, host=host)
+        state["_qc_rating_cfg_by_task"] = {
+            "FS_preproc_workflow": {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets},
+        }
+
+        qc_viewer.apply_plugin_action(
+            FlagRegionAction(
+                action_id="probe_fb_shot_1",
+                page_token=probe.slot_token,
+                qc_task="FS_preproc_workflow",
+                target_id="Motion",
+                rating="FAIL",
+            ),
+            participant_id=probe.presentation_alias,
+            session_id="ses-01",
+            qc_pipeline="fsqc",
+            qc_tasks=["FS_preproc_workflow"],
+            current_page=2,
+            total_participants=3,
+            qc_cohort=_make_cohort(),
+        )
+        assert state["_sentinel_state"]["draft"]["FS_preproc_workflow"]["final_qc"] == "FAIL"
+
+        dispatcher = HotkeyDispatcher(
+            handlers=qc_viewer.build_hotkey_action_handlers(
+                participant_id=probe.presentation_alias,
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                qc_tasks=["FS_preproc_workflow"],
+                current_page=2,
+                total_participants=3,
+                qc_cohort=_make_cohort(),
+                out_dir=str(tmp_path),
+            ),
+            gamification_keys_enabled=True,
+        )
+        res = dispatcher.dispatch(
+            {
+                "seq": 1,
+                "page_token": probe.slot_token,
+                "action": "undo_last_action",
+                "combo": "Z",
+                "input_mode": InputMode.GAMIFICATION_MODE,
+                "client_ts_ms": 1000,
+                "page_dwell_ms": 1500,
+            },
+            expected_page_token=probe.slot_token,
+            active_game_id="neuro_runner",
+        )
+        assert res.handled is True
+        draft = state["_sentinel_state"]["draft"]["FS_preproc_workflow"]
+        assert draft["final_qc"] is None
+        assert draft["ratings"] == {}
+        assert SessionManager.is_page_confirmed() is False
+        assert SessionManager.get_qc_records() == []
+
+
+def test_congratulations_page_debrief_button_opens_full_teaching_dialog_and_clears_auto_popup(tmp_path):
+    from views import congratulations_page
+
+    manifest = _make_manifest(tmp_path)
+    sentinel_item = manifest.sentinels[0]
+    attempt = SentinelAttemptRecord(
+        attempt_id="att_final_modal",
+        slot_token="tok_final_modal",
+        sentinel_id=sentinel_item.sentinel_id,
+        rater_id="alice",
+        qc_session_id="sess01",
+        pipeline="fsqc",
+        qc_task="FS_preproc_workflow",
+        difficulty="obvious",
+        expected_final_qc="FAIL",
+        submitted_final_qc="PASS",
+        points_delta=-85,
+        coins_delta=-70,
+        score_after=-85,
+        outcome="MISS",
+        fsm_state_after="WATCH",
+    )
+
+    mock_st = MagicMock()
+    mock_st.session_state = {}
+    mock_st.columns.side_effect = _columns_side_effect
+    mock_st.button.return_value = False
+
+    with (
+        patch.object(congratulations_page, "st", mock_st),
+        patch("managers.session_manager.st", mock_st),
+        patch.object(congratulations_page, "render_teaching_dialog") as mock_dialog,
+    ):
+        SessionManager.init_session_state()
+        SessionManager.set_rater_id("alice")
+        profile = RaterProfile(rater_id="alice")
+        profile.calibration.total_sentinels_seen = 1
+        SessionManager.set_gamification_profile(profile)
+        SessionManager.set_sentinel_state({"manifest": manifest, "asset_root": str(tmp_path)})
+        SessionManager.set_sentinel_pending_teaching({"attempt": attempt, "sentinel": sentinel_item})
+
+        # First render: preserves teaching data in _sentinel_last_feedback, clears auto-popup key, does not auto-open
+        congratulations_page.show_congratulations_page(
+            qc_task="FS_preproc_workflow",
+            out_dir=str(tmp_path),
+            total_participants=1,
+            drop_duplicates=True,
+            cohort_complete=True,
+            qc_tasks=["FS_preproc_workflow"],
+            qc_pipeline="fsqc",
+        )
+        assert SessionManager.get_sentinel_pending_teaching() is None
+        assert mock_st.session_state["_sentinel_last_feedback"]["attempt"] is attempt
+        assert mock_st.session_state["_sentinel_last_feedback"]["sentinel"] is sentinel_item
+        mock_dialog.assert_not_called()
+
+        # Second render: clicking the debrief button invokes render_teaching_dialog with preserved payload
+        mock_st.button.side_effect = lambda label, *a, **kw: "View Full Calibration Debrief" in str(label)
+        congratulations_page.show_congratulations_page(
+            qc_task="FS_preproc_workflow",
+            out_dir=str(tmp_path),
+            total_participants=1,
+            drop_duplicates=True,
+            cohort_complete=True,
+            qc_tasks=["FS_preproc_workflow"],
+            qc_pipeline="fsqc",
+        )
+        mock_dialog.assert_called_once()
+        assert mock_dialog.call_args.args == (attempt, sentinel_item, manifest)
+        assert mock_dialog.call_args.kwargs["asset_root"] == str(tmp_path)

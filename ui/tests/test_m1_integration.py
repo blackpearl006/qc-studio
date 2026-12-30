@@ -490,6 +490,50 @@ class TestM1SvgAutoCropAndFocusTrapFixes:
 
         mock_iv.assert_called_once()
         assert mock_iv.call_args.kwargs["allow_lock_roi"] is True
+        assert "height" not in mock_iv.call_args.kwargs
+
+    def test_compute_adaptive_viewer_height_adapts_wide_montage_and_svg_viewbox(self):
+        from PIL import Image
+        from components.interactive_image_viewer import compute_adaptive_viewer_height
+
+        # Wide 1x4 surface montage clamps compactly to min_height (260) instead of 520+ dark bars
+        wide_1x4 = Image.new("RGB", (3200, 600), (0, 0, 0))
+        assert compute_adaptive_viewer_height(wide_1x4) == 260
+
+        # Medium landscape montage computes round(760 / (1600/600)) + 48 = 333
+        med_1x2 = Image.new("RGB", (1600, 600), (0, 0, 0))
+        assert compute_adaptive_viewer_height(med_1x2) == 333
+
+        # Square image clamps at max_height (520)
+        square = Image.new("RGB", (800, 800), (0, 0, 0))
+        assert compute_adaptive_viewer_height(square) == 520
+
+        # SVG viewBox parsing: round(760 / (1000/400)) + 48 = 352
+        svg_wide = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400"><rect width="1000" height="400"/></svg>'
+        assert compute_adaptive_viewer_height({"type": "svg", "content": svg_wide}) == 352
+
+        # Missing dimensions fall back cleanly to max_height
+        assert compute_adaptive_viewer_height("<svg></svg>") == 520
+
+    def test_render_interactive_image_defaults_to_adaptive_height_and_respects_explicit_override(self, monkeypatch):
+        from PIL import Image
+        from types import SimpleNamespace
+        from components import interactive_image_viewer
+
+        mock_renderer = MagicMock(return_value={"ok": True})
+        mock_v2 = SimpleNamespace(component=MagicMock(return_value=mock_renderer))
+        mock_st = SimpleNamespace(components=SimpleNamespace(v2=mock_v2), caption=MagicMock(), image=MagicMock())
+        monkeypatch.setattr(interactive_image_viewer, "st", mock_st)
+        monkeypatch.setattr(interactive_image_viewer, "_COMPONENT_CACHE", (None, None))
+
+        wide_img = Image.new("RGB", (3200, 600), (10, 20, 30))
+        interactive_image_viewer.render_interactive_image(wide_img, key="iv_adaptive")
+        assert mock_renderer.call_args.kwargs["height"] == 260
+        assert mock_renderer.call_args.kwargs["data"]["height"] == 260
+
+        interactive_image_viewer.render_interactive_image(wide_img, key="iv_explicit", height=480)
+        assert mock_renderer.call_args.kwargs["height"] == 480
+        assert mock_renderer.call_args.kwargs["data"]["height"] == 480
 
     def test_display_montage_panel_forwards_auto_crop_flag(self):
         from components import qc_viewer
@@ -652,6 +696,144 @@ class TestM1HotkeysAndSidebarWiring:
             assert res_next.handled is True
             assert SessionManager.get_current_page() == 2
             assert SessionManager.is_hotkey_nav_triggered() is True
+
+    def test_keyboard_z_undoes_last_cortex_range_shot_on_real_scan_and_preserves_earlier_shots(self):
+        from components import qc_viewer
+        from gamification.plugins.cortex_range import CortexRangePlugin
+        from input.dispatcher import HotkeyDispatcher
+        from input.keymap import InputMode
+
+        plugin = CortexRangePlugin()
+        host = GamificationHost(plugin)
+        facets = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
+        cohort = [{"participant_id": "sub-01", "session_id": "ses-01"}]
+        common_kw = dict(
+            participant_id="sub-01",
+            session_id="ses-01",
+            qc_pipeline="fsqc",
+            qc_tasks=["FS_preproc_workflow"],
+            current_page=1,
+            total_participants=1,
+            qc_cohort=cohort,
+        )
+
+        with _session_state_ctx() as state:
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("cortex_range")
+            state["_qc_rating_cfg_by_task"] = {
+                "FS_preproc_workflow": {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets},
+            }
+            tok = SessionManager.get_active_slot_token(1)
+
+            for idx, target in enumerate(("Motion", "Ringing"), start=1):
+                shot = FlagRegionAction(
+                    action_id=f"shot_{idx}", page_token=tok, qc_task="FS_preproc_workflow", target_id=target, rating="FAIL", weapon_class="rifle"
+                )
+                assert qc_viewer.apply_plugin_action(shot, **common_kw) is True
+            assert len(plugin.state.shot_history) == 2
+
+            dispatcher = HotkeyDispatcher(handlers=qc_viewer.build_hotkey_action_handlers(**common_kw), gamification_keys_enabled=True)
+
+            def _z_ev(seq: int) -> dict:
+                return {
+                    "seq": seq,
+                    "page_token": tok,
+                    "action": "undo_last_action",
+                    "combo": "Z",
+                    "input_mode": InputMode.GAMIFICATION_MODE,
+                    "client_ts_ms": 1000 + seq * 100,
+                    "page_dwell_ms": 1200,
+                }
+
+            # First Z reverts Ringing while preserving Motion and remaining shot_history
+            assert dispatcher.dispatch(_z_ev(1), expected_page_token=tok, active_game_id="cortex_range").handled is True
+            rec = SessionManager.get_qc_record_for_participant("sub-01", "ses-01", "FS_preproc_workflow")
+            assert rec is not None and rec.ratings["Ringing"] == "PASS" and rec.ratings["Motion"] == "FAIL"
+            assert rec.final_qc == "Mixed" and len(plugin.state.shot_history) == 1
+
+            # Second Z reverts Motion -> no remaining flags -> unconfirmed scan & record removed
+            assert dispatcher.dispatch(_z_ev(2), expected_page_token=tok, active_game_id="cortex_range").handled is True
+            assert SessionManager.is_page_confirmed() is False
+            assert SessionManager.get_qc_record_for_participant("sub-01", "ses-01", "FS_preproc_workflow") is None
+            assert plugin.state.shot_history == []
+
+    def test_keyboard_z_fallback_undo_stack_reverts_and_clears_on_participant_reset(self):
+        from components import qc_viewer
+        from input.dispatcher import HotkeyDispatcher
+        from input.keymap import InputMode
+
+        host = GamificationHost(_SpyGamificationPlugin())
+        facets = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
+        cohort = [
+            {"participant_id": "sub-01", "session_id": "ses-01"},
+            {"participant_id": "sub-02", "session_id": "ses-01"},
+        ]
+
+        with _session_state_ctx() as state:
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("neuro_runner")
+            state["_qc_rating_cfg_by_task"] = {
+                "FS_preproc_workflow": {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets},
+            }
+            page_token = SessionManager.get_active_slot_token(1)
+
+            for idx, target in enumerate(("Motion", "Ringing"), start=1):
+                qc_viewer.apply_plugin_action(
+                    FlagRegionAction(
+                        action_id=f"fb_shot_{idx}",
+                        page_token=page_token,
+                        qc_task="FS_preproc_workflow",
+                        target_id=target,
+                        rating="FAIL",
+                    ),
+                    participant_id="sub-01",
+                    session_id="ses-01",
+                    qc_pipeline="fsqc",
+                    qc_tasks=["FS_preproc_workflow"],
+                    current_page=1,
+                    total_participants=2,
+                    qc_cohort=cohort,
+                )
+
+            dispatcher = HotkeyDispatcher(
+                handlers=qc_viewer.build_hotkey_action_handlers(
+                    participant_id="sub-01",
+                    session_id="ses-01",
+                    qc_pipeline="fsqc",
+                    qc_tasks=["FS_preproc_workflow"],
+                    current_page=1,
+                    total_participants=2,
+                    qc_cohort=cohort,
+                ),
+                gamification_keys_enabled=True,
+            )
+            res = dispatcher.dispatch(
+                {
+                    "seq": 1,
+                    "page_token": page_token,
+                    "action": "undo_last_action",
+                    "combo": "Z",
+                    "input_mode": InputMode.GAMIFICATION_MODE,
+                    "client_ts_ms": 1000,
+                    "page_dwell_ms": 1200,
+                },
+                expected_page_token=page_token,
+                active_game_id="neuro_runner",
+            )
+            assert res.handled is True
+            rec = SessionManager.get_qc_record_for_participant("sub-01", "ses-01", "FS_preproc_workflow")
+            assert rec is not None
+            assert rec.ratings["Ringing"] == "PASS"
+            assert rec.ratings["Motion"] == "FAIL"
+            assert len(qc_viewer._get_page_undo_stack()) == 1
+
+            # Resetting for a new participant automatically invalidates/clears the per-page undo stack
+            SessionManager.reset_for_new_participant()
+            assert qc_viewer._get_page_undo_stack() == []
 
 
 class TestM1SplitLayoutAndTwoStageCommit:
@@ -1219,9 +1401,8 @@ class TestM1SplitLayoutAndTwoStageCommit:
 class TestM1PluginLifecycleArcadeModeAndZeroImpact:
     """Verify Arcade routing (suppressing QC sidebar & autoplay), fallback view, and recap telemetry."""
 
-    def test_app_routes_arcade_fallback_and_dynamic_module(self, monkeypatch, tmp_path):
+    def test_app_shows_arcade_fallback_when_module_missing(self, tmp_path):
         import app as app_module
-        import views.arcade_page as real_arcade_page
 
         mock_st = MagicMock()
         mock_st.session_state = {}
@@ -1244,7 +1425,6 @@ class TestM1PluginLifecycleArcadeModeAndZeroImpact:
             SessionManager.set_gamification_policy("non_violent")
             SessionManager.set_gamification_view_mode("arcade")
 
-            # Simulated missing views.arcade_page -> fallback info banner + Return to QC button
             with patch.object(app_module.importlib, "import_module", side_effect=_missing_arcade_import):
                 app_module.app(
                     dataset_dir="",
@@ -1262,7 +1442,31 @@ class TestM1PluginLifecycleArcadeModeAndZeroImpact:
             assert SessionManager.get_gamification_view_mode() == "qc"
             mock_st.rerun.assert_called_once()
 
-            # With views/arcade_page.py dynamically stubbed -> invokes show_arcade_page with full kwargs
+    def test_app_routes_to_real_arcade_page_with_expected_kwargs(self, monkeypatch, tmp_path):
+        import app as app_module
+        import views.arcade_page as real_arcade_page
+
+        mock_st = MagicMock()
+        mock_st.session_state = {}
+        expected_kwargs = {
+            "rater_id": "alice",
+            "policy": "non_violent",
+            "arcade_only": False,
+            "out_dir": str(tmp_path),
+            "qc_pipeline": "fsqc",
+            "qc_task": "FS_surface_workflow",
+        }
+
+        with (
+            patch.object(app_module, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+        ):
+            SessionManager.init_session_state()
+            SessionManager.set_rater_id("alice")
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            SessionManager.set_gamification_policy("non_violent")
+
+            # Dynamically stubbed arcade module receives full kwargs
             called = {}
             fake_arcade = types.ModuleType("views.arcade_page")
             fake_arcade.show_arcade_page = lambda **kwargs: called.update(kwargs)
@@ -1281,16 +1485,9 @@ class TestM1PluginLifecycleArcadeModeAndZeroImpact:
                 drop_duplicates=True,
                 participant_list="",
             )
-            assert called == {
-                "rater_id": "alice",
-                "policy": "non_violent",
-                "arcade_only": False,
-                "out_dir": str(tmp_path),
-                "qc_pipeline": "fsqc",
-                "qc_task": "FS_surface_workflow",
-            }
+            assert called == expected_kwargs
 
-            # With real views.arcade_page restored -> routes cleanly to real show_arcade_page
+            # Real views.arcade_page module routes cleanly with identical kwargs
             monkeypatch.setitem(sys.modules, "views.arcade_page", real_arcade_page)
             SessionManager.set_gamification_view_mode("arcade")
             with patch.object(real_arcade_page, "show_arcade_page") as mock_real_arcade:
@@ -1306,14 +1503,7 @@ class TestM1PluginLifecycleArcadeModeAndZeroImpact:
                     drop_duplicates=True,
                     participant_list="",
                 )
-                mock_real_arcade.assert_called_once_with(
-                    rater_id="alice",
-                    policy="non_violent",
-                    arcade_only=False,
-                    out_dir=str(tmp_path),
-                    qc_pipeline="fsqc",
-                    qc_task="FS_surface_workflow",
-                )
+                mock_real_arcade.assert_called_once_with(**expected_kwargs)
 
     def test_main_suppresses_sidebar_and_autoplay_in_arcade_mode_and_hydrates_profile(self, tmp_path, monkeypatch):
         import main

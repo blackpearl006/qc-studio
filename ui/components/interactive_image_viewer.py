@@ -8,6 +8,7 @@ iframe focus traps.
 
 import base64
 from io import BytesIO
+import re
 from typing import Any, Optional, Union
 from urllib.parse import unquote
 
@@ -617,12 +618,129 @@ def _get_interactive_image_component():
     return component
 
 
+_SVG_TAG_RE = re.compile(r"<svg\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_SVG_VIEWBOX_RE = re.compile(r"""viewBox\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+_SVG_WIDTH_RE = re.compile(r"""\bwidth\s*=\s*["']\s*([0-9]+(?:\.[0-9]+)?)\s*(?:px)?\s*["']""", re.IGNORECASE)
+_SVG_HEIGHT_RE = re.compile(r"""\bheight\s*=\s*["']\s*([0-9]+(?:\.[0-9]+)?)\s*(?:px)?\s*["']""", re.IGNORECASE)
+
+
+def _parse_svg_dimensions(svg_text: str) -> Optional[tuple[float, float]]:
+    """Extract positive ``(width, height)`` from an SVG ``viewBox`` or root attributes."""
+    tag_match = _SVG_TAG_RE.search(svg_text)
+    if not tag_match:
+        return None
+    svg_tag = tag_match.group(0)
+
+    vb_match = _SVG_VIEWBOX_RE.search(svg_tag)
+    if vb_match:
+        parts = [tok for tok in re.split(r"[\s,]+", vb_match.group(1).strip()) if tok]
+        if len(parts) == 4:
+            try:
+                vw = float(parts[2])
+                vh = float(parts[3])
+                if vw > 0 and vh > 0:
+                    return (vw, vh)
+            except ValueError:
+                pass
+
+    w_match = _SVG_WIDTH_RE.search(svg_tag)
+    h_match = _SVG_HEIGHT_RE.search(svg_tag)
+    if w_match and h_match:
+        try:
+            w = float(w_match.group(1))
+            h = float(h_match.group(1))
+            if w > 0 and h > 0:
+                return (w, h)
+        except ValueError:
+            pass
+    return None
+
+
+def _extract_image_dimensions(image_or_svg: Union[Image.Image, str, bytes, bytearray, dict]) -> Optional[tuple[float, float]]:
+    """Return intrinsic ``(width, height)`` for a PIL image, raster bytes, SVG, or data URI."""
+    if isinstance(image_or_svg, dict) and "content" in image_or_svg:
+        image_or_svg = image_or_svg["content"]
+
+    if isinstance(image_or_svg, Image.Image):
+        w, h = float(image_or_svg.width), float(image_or_svg.height)
+        return (w, h) if w > 0 and h > 0 else None
+
+    if isinstance(image_or_svg, (bytes, bytearray)):
+        raw = bytes(image_or_svg)
+        if not raw:
+            return None
+        try:
+            with Image.open(BytesIO(raw)) as img:
+                w, h = float(img.width), float(img.height)
+                if w > 0 and h > 0:
+                    return (w, h)
+        except Exception:
+            pass
+        try:
+            return _parse_svg_dimensions(raw.decode("utf-8"))
+        except UnicodeDecodeError:
+            return None
+
+    if isinstance(image_or_svg, str):
+        text = image_or_svg.strip()
+        if not text:
+            return None
+        lower = text.lower()
+        if lower.startswith("data:image/svg+xml;base64,"):
+            try:
+                decoded = base64.b64decode(text.split(",", 1)[1]).decode("utf-8")
+                return _parse_svg_dimensions(decoded)
+            except Exception:
+                return None
+        if lower.startswith("data:image/svg+xml") and "," in text:
+            return _parse_svg_dimensions(unquote(text.split(",", 1)[1]))
+        if lower.startswith(("data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,")):
+            try:
+                raw = base64.b64decode(text.split(",", 1)[1])
+                with Image.open(BytesIO(raw)) as img:
+                    w, h = float(img.width), float(img.height)
+                    if w > 0 and h > 0:
+                        return (w, h)
+            except Exception:
+                return None
+        return _parse_svg_dimensions(text)
+
+    return None
+
+
+def compute_adaptive_viewer_height(
+    image_or_svg: Union[Image.Image, str, bytes, bytearray, dict],
+    *,
+    viewport_width: int = 760,
+    min_height: int = 260,
+    max_height: int = 520,
+    chrome_padding: int = 48,
+) -> int:
+    """Compute an aspect-ratio-adaptive viewport height so wide montages render without empty bars.
+
+    Reads intrinsic ``(w, h)`` from PIL images, raster bytes, or SVG ``viewBox``/attributes
+    and computes ``clamp(round(viewport_width / aspect) + chrome_padding, min_height, max_height)``.
+    Falls back to ``max_height`` when dimensions cannot be determined.
+    """
+    lo = min(int(min_height), int(max_height))
+    hi = max(int(min_height), int(max_height))
+    dims = _extract_image_dimensions(image_or_svg)
+    if dims is None:
+        return hi
+    w, h = dims
+    if w <= 0 or h <= 0 or viewport_width <= 0:
+        return hi
+    aspect = w / h
+    target = round(float(viewport_width) / aspect) + int(chrome_padding)
+    return max(lo, min(hi, int(target)))
+
+
 def render_interactive_image(
     image_or_svg: Union[Image.Image, str, bytes, bytearray, dict],
     *,
     key: str,
     caption: Optional[str] = None,
-    height: int = 520,
+    height: Optional[int] = None,
     allow_lock_roi: bool = True,
 ):
     """Render an interactive pan/zoom/box-zoom/ROI-lock image viewer in Streamlit.
@@ -633,7 +751,8 @@ def render_interactive_image(
         key: Unique Streamlit component key.
         caption: Optional caption displayed beneath the viewer and attached as
             image alt text.
-        height: Viewer viewport height in pixels (default: 520).
+        height: Optional explicit viewer viewport height in pixels. When omitted
+            (``None``), adapts automatically via :func:`compute_adaptive_viewer_height`.
         allow_lock_roi: Whether to show the "Lock ROI across subjects" toggle
             backed by ``window.__qcStudioLockedRoi`` (default: True).
 
@@ -642,6 +761,7 @@ def render_interactive_image(
         when falling back to ``st.image``.
     """
     data_uri = prepare_image_data_uri(image_or_svg)
+    resolved_height = int(height) if height is not None else compute_adaptive_viewer_height(image_or_svg)
     component = _get_interactive_image_component()
     if component is not None:
         result = component(
@@ -649,10 +769,10 @@ def render_interactive_image(
             data={
                 "data_uri": data_uri,
                 "caption": caption or "",
-                "height": int(height),
+                "height": resolved_height,
                 "allow_lock_roi": bool(allow_lock_roi),
             },
-            height=int(height),
+            height=resolved_height,
             width="stretch",
         )
         if caption:

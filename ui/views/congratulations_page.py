@@ -8,6 +8,8 @@ from constants import MESSAGES, SESSION_KEYS, SUCCESS_MESSAGES, INFO_MESSAGES
 from gamification.events import SessionCompletedEvent
 from gamification.protocol import RenderContext, SlotId
 from managers.session_manager import SessionManager
+from models.sentinel_models import SentinelManifest
+from sentinel.reference_viewer import render_teaching_dialog
 from utils.path_helpers import sanitize_qc_task_slug
 from utils.export import save_qc_results_to_csv
 
@@ -101,19 +103,43 @@ def _render_last_sentinel_debrief_card() -> bool:
     attempt = None
     sentinel_item = None
     toast_msg = None
+    teaching_payload = None
 
     if isinstance(last_feedback, dict):
         attempt = last_feedback.get("attempt")
         sentinel_item = last_feedback.get("sentinel")
         toast_msg = last_feedback.get("toast_message")
-    if attempt is None and isinstance(pending_teaching, dict):
-        attempt = pending_teaching.get("attempt")
-        sentinel_item = pending_teaching.get("sentinel")
+        teaching_payload = last_feedback.get("teaching_payload")
+    if isinstance(pending_teaching, dict):
+        if attempt is None:
+            attempt = pending_teaching.get("attempt")
+        if sentinel_item is None:
+            sentinel_item = pending_teaching.get("sentinel")
+        if teaching_payload is None:
+            teaching_payload = dict(pending_teaching)
     if not toast_msg and isinstance(pending_toast, str) and pending_toast.strip():
         toast_msg = pending_toast.strip()
 
     if attempt is None and not toast_msg:
         return False
+
+    # Preserve full teaching debrief data in _sentinel_last_feedback BEFORE clearing
+    # one-shot auto-popup triggers, so the rater can open the rich debrief modal on
+    # demand while unrelated future pages never get a stale auto-popup.
+    preserved_feedback = dict(last_feedback) if isinstance(last_feedback, dict) else {}
+    if attempt is not None and preserved_feedback.get("attempt") is None:
+        preserved_feedback["attempt"] = attempt
+    if sentinel_item is not None and preserved_feedback.get("sentinel") is None:
+        preserved_feedback["sentinel"] = sentinel_item
+    if toast_msg and not preserved_feedback.get("toast_message"):
+        preserved_feedback["toast_message"] = toast_msg
+    if isinstance(teaching_payload, dict) and preserved_feedback.get("teaching_payload") is None:
+        preserved_feedback["teaching_payload"] = dict(teaching_payload)
+    if preserved_feedback:
+        st.session_state["_sentinel_last_feedback"] = preserved_feedback
+
+    SessionManager.set_sentinel_pending_teaching(None)
+    SessionManager.set_sentinel_pending_toast(None)
 
     st.subheader("🎯 Last Calibration Check Debrief")
     if attempt is not None:
@@ -153,12 +179,28 @@ def _render_last_sentinel_debrief_card() -> bool:
             st.caption(f'Walkie-Talkie note: "{voice_txt}"')
         elif written_txt:
             st.caption(f'Note: "{written_txt}"')
+
+        if sentinel_item is not None and not isinstance(attempt, dict) and not isinstance(sentinel_item, dict):
+            manifest = SessionManager.get_sentinel_manifest()
+            if manifest is None and isinstance(teaching_payload, dict):
+                manifest = teaching_payload.get("manifest")
+            if manifest is None:
+                manifest = SentinelManifest(pipeline=str(getattr(attempt, "pipeline", "") or "qc"))
+            if st.button(
+                "📖 View Full Calibration Debrief & Evidence",
+                key="congrats_view_full_sentinel_debrief",
+                width="stretch",
+            ):
+                render_teaching_dialog(
+                    attempt,
+                    sentinel_item,
+                    manifest,
+                    asset_root=SessionManager.get_sentinel_asset_root(),
+                    dismiss_state_key="_congrats_sentinel_teaching_open",
+                )
     elif toast_msg:
         st.success(f"**Calibration Check Passed:** {toast_msg}")
 
-    # Clear pending one-shot triggers once rendered in final debrief.
-    SessionManager.set_sentinel_pending_teaching(None)
-    SessionManager.set_sentinel_pending_toast(None)
     return True
 
 
