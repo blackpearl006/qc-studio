@@ -23,8 +23,10 @@ from managers.session_manager import SessionManager
 from models import QCRecord
 from models.gamification_models import sanitize_rater_id
 from managers.panel_layout_manager import PanelLayoutManager
+from gamification.host import GamificationHost
 from gamification.profile_store import RaterProfileStore
 from gamification.protocol import RenderContext, SlotId
+from gamification.registry import PluginRegistry
 from sentinel.engine import SentinelEngine
 from sentinel.telemetry import HydratedSentinelState, hydrate_state_from_log, reconcile_profile_with_log
 from utils.config import list_qc_tasks_from_json, parse_qc_config
@@ -122,6 +124,60 @@ def _qc_task_display_labels(qc_config_path: str, task_keys: list[str]) -> list[s
         cfg = parse_qc_config(qc_config_path, key_s, dummy)
         labels.append(cfg.get("display_name") or key_s)
     return labels
+
+
+_GAMIFICATION_PLUGIN_LABELS: dict[str, str] = {
+    "none": "None (Core QC Studio)",
+    "cortex_range": "Cortex Range FPS (Flagship 3D)",
+    "neuro_runner": "NeuroRunner: Lobe Highway (Placeholder)",
+    "synapse_deck": "Synapse Deck (Placeholder)",
+    "cortex_recon": "Cortex Recon (Placeholder)",
+}
+
+
+def _landing_gamification_plugin_options(current_plugin_id: str | None = None) -> list[str]:
+    """Return ordered opt-in gamification plugin IDs for the landing-page picker."""
+    options = PluginRegistry().list_picker_options()
+    cleaned_current = str(current_plugin_id or "").strip()
+    if cleaned_current and cleaned_current not in options:
+        options.append(cleaned_current)
+    return options
+
+
+def _render_gamification_plugin_picker() -> GamificationHost | None:
+    """Render the sidebar opt-in gamification plugin picker and return the active host."""
+    current_host = SessionManager.get_gamification_runtime()
+    current_plugin_id = current_host.plugin.metadata.plugin_id if current_host is not None else SessionManager.get_gamification_plugin_id()
+    options = _landing_gamification_plugin_options(current_plugin_id)
+    current_idx = options.index(current_plugin_id) if current_plugin_id in options else 0
+
+    st.sidebar.subheader("Gamification (opt-in)")
+    selected_raw = st.sidebar.selectbox(
+        label="Gamification plugin",
+        options=options,
+        index=current_idx,
+        format_func=lambda pid: _GAMIFICATION_PLUGIN_LABELS.get(pid, pid),
+        key="landing_page_gamification_plugin_select",
+        help="Optional opt-in gamification mode. 'None' keeps 100% classic Core QC Studio.",
+    )
+    selected_plugin = selected_raw if isinstance(selected_raw, str) and selected_raw in options else current_plugin_id
+
+    if selected_plugin != current_plugin_id:
+        new_host = GamificationHost.from_spec(
+            selected_plugin,
+            config=SessionManager.get_gamification_config(),
+        )
+        SessionManager.set_gamification_runtime(new_host)
+        SessionManager.set_gamification_plugin_id(new_host.plugin.metadata.plugin_id)
+        if new_host.is_active:
+            SessionManager.set_montage_auto_crop(True)
+            SessionManager.set_gamification_panel_ratio(new_host.plugin.metadata.default_panel_ratio)
+            SessionManager.set_autoplay_enabled(False)
+            SessionManager.set_autoplay_start_time(0.0)
+            SessionManager.set_voice_notes_enabled(True)
+        current_host = new_host
+
+    return current_host
 
 
 def _landing_qc_task_options(qc_config_path: str, fallback_qc_task: str | None = None) -> list[str]:
@@ -566,7 +622,7 @@ def show_landing_page(
             out_dir,
         )
 
-    host = SessionManager.get_gamification_runtime()
+    host = _render_gamification_plugin_picker()
     if host is not None and getattr(host, "is_active", False):
         if SlotId.LANDING_CONFIG in host.plugin.metadata.supported_slots:
             st.markdown("---")

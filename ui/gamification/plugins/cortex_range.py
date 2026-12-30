@@ -430,10 +430,11 @@ def _import_streamlit(st_module: Any | None = None) -> Any | None:
 def _route_voice_note_blob_best_effort(payload: dict[str, Any], ctx: RenderContext) -> tuple[bool, Optional[str]]:
     """Route a Walkie-Talkie ``voice_note_blob`` payload through any registered handler.
 
-    Checks ``ctx.extra.get("on_voice_note_blob")`` first, then lazily probes
-    ``components.qc_viewer.handle_voice_note_blob`` when available. Never raises.
+    Checks ``ctx.extra.get("on_voice_note_blob")`` and ``ctx.extra.get("voice_note_handler")``
+    first, then lazily probes ``components.qc_viewer.handle_voice_note_blob`` when available.
+    Never raises.
     """
-    extra_cb = ctx.extra.get("on_voice_note_blob")
+    extra_cb = ctx.extra.get("on_voice_note_blob") or ctx.extra.get("voice_note_handler")
     if callable(extra_cb):
         try:
             extra_cb(payload)
@@ -789,6 +790,21 @@ class CortexRangePlugin(BaseGamificationPlugin):
             self._state.muted = bool(ctx.profile.preferences.muted)
             self._state.reduced_motion = bool(ctx.profile.preferences.reduced_motion)
 
+        sentinel_summary = ctx.extra.get("sentinel_state")
+        if isinstance(sentinel_summary, dict):
+            fsm = sentinel_summary.get("fsm_state")
+            if fsm in ("CALIBRATED", "WATCH", "REMEDIATION", "ESCALATED_ALERT"):
+                self._state.fsm_state = fsm
+            cal_score = sentinel_summary.get("calibration_score")
+            if isinstance(cal_score, (int, float)) and not isinstance(cal_score, bool):
+                self._state.score = int(cal_score)
+            demotion = sentinel_summary.get("demotion_steps")
+            if isinstance(demotion, (int, float)) and not isinstance(demotion, bool):
+                self._state.demotion_steps = max(0, int(demotion))
+
+        if isinstance(ctx.extra.get("muted"), bool):
+            self._state.muted = ctx.extra["muted"]
+
     def _apply_local_pref_update(self, action: UpdatePluginPrefAction) -> None:
         """Mirror preference updates into local plugin state immediately."""
         key = str(action.key or "").strip()
@@ -923,8 +939,10 @@ class CortexRangePlugin(BaseGamificationPlugin):
                 blob = triggers.voice_note_blob
                 voice_key = f"{blob.get('slot_token', '')}:{blob.get('recorded_at_ms', '')}:{blob.get('size_bytes', '')}"
                 if self._mark_voice_seen(voice_key):
+                    prev_voice_count = self._state.voice_notes_recorded
                     routed, err = _route_voice_note_blob_best_effort(blob, ctx)
-                    self._state.voice_notes_recorded += 1
+                    if self._state.voice_notes_recorded == prev_voice_count:
+                        self._state.voice_notes_recorded += 1
                     if err:
                         toast_msg = f"⚠️ Walkie-Talkie note warning: {err}"
                     elif routed:

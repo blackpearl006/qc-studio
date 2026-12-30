@@ -1070,6 +1070,19 @@ def _autoplay_fragment_advance_only() -> None:
     )
 
 
+def _build_privacy_safe_sentinel_summary() -> dict[str, Any] | None:
+    """Return non-sensitive calibration standing metrics (never exposes active probe status)."""
+    engine = SessionManager.get_sentinel_engine()
+    if engine is None:
+        return None
+    return {
+        "fsm_state": engine.fsm_state,
+        "calibration_score": int(engine.calibration_score),
+        "remediation_debt": float(engine.remediation_debt),
+        "demotion_steps": int(engine.demotion_steps),
+    }
+
+
 def _build_render_context(
     slot: SlotId,
     *,
@@ -1083,6 +1096,21 @@ def _build_render_context(
     """Build a privacy-safe ``RenderContext`` (never containing participant_id, disk paths, or sentinel flags)."""
     current_page = SessionManager.get_current_page()
     item_token = SessionManager.get_active_slot_token(current_page)
+    profile = SessionManager.get_gamification_profile()
+    if profile is None:
+        profile = _get_or_load_rater_profile()
+
+    merged_extra: dict[str, Any] = {
+        "slot_token": item_token,
+        "gamification_keys_enabled": SessionManager.is_gamification_keys_enabled(),
+        "muted": SessionManager.is_gamification_muted(),
+    }
+    sentinel_summary = _build_privacy_safe_sentinel_summary()
+    if sentinel_summary is not None:
+        merged_extra["sentinel_state"] = sentinel_summary
+    if extra:
+        merged_extra.update(extra)
+
     return RenderContext(
         slot=slot,
         session_id=SessionManager.get_qc_session_id() or "qc_session",
@@ -1096,9 +1124,9 @@ def _build_render_context(
         policy=SessionManager.get_gamification_policy(),
         panel_ratio=SessionManager.get_gamification_panel_ratio(),
         mode="standalone_arcade" if SessionManager.get_gamification_view_mode() == "arcade" else "qc",
-        profile=SessionManager.get_gamification_profile(),
+        profile=profile,
         plugin_config=SessionManager.get_gamification_config(),
-        extra=dict(extra or {}),
+        extra=merged_extra,
     )
 
 
@@ -1570,7 +1598,30 @@ def display_qc_viewers(
         primary_rating_cfg = _task_rating_config(primary_cfg_raw.get("rating"))
         rver = SessionManager.get_rating_version()
         cur_single, cur_multi = _collect_task_rating_payload(primary_task, rver, primary_rating_cfg)
-        current_ratings_arg = cur_multi if primary_rating_cfg["type"] == "multi" else cur_single
+        if primary_rating_cfg["type"] == "multi":
+            current_ratings_arg: Any = cur_multi
+            if not current_ratings_arg:
+                if active_probe is not None:
+                    probe_draft_entry = ((SessionManager.get_sentinel_state() or {}).get("draft") or {}).get(primary_task, {})
+                    if isinstance(probe_draft_entry, dict) and isinstance(probe_draft_entry.get("ratings"), dict):
+                        current_ratings_arg = dict(probe_draft_entry["ratings"])
+                else:
+                    existing_primary = SessionManager.get_qc_record_for_participant(participant_id or "", session_id or "", primary_task)
+                    if existing_primary is not None:
+                        ex_ratings = existing_primary.ratings if hasattr(existing_primary, "ratings") else existing_primary.get("ratings")
+                        if isinstance(ex_ratings, dict) and ex_ratings:
+                            current_ratings_arg = dict(ex_ratings)
+        else:
+            current_ratings_arg = cur_single
+            if current_ratings_arg is None:
+                if active_probe is not None:
+                    probe_draft_entry = ((SessionManager.get_sentinel_state() or {}).get("draft") or {}).get(primary_task, {})
+                    if isinstance(probe_draft_entry, dict):
+                        current_ratings_arg = probe_draft_entry.get("final_qc")
+                else:
+                    existing_primary = SessionManager.get_qc_record_for_participant(participant_id or "", session_id or "", primary_task)
+                    if existing_primary is not None:
+                        current_ratings_arg = existing_primary.final_qc if hasattr(existing_primary, "final_qc") else existing_primary.get("final_qc")
         primary_targets = build_targets_for_task(primary_task, primary_rating_cfg, current_ratings_arg)
 
         current_page = SessionManager.get_current_page()
@@ -1635,6 +1686,17 @@ def display_qc_viewers(
                 side_panel_active=True,
             )
         with side_col:
+
+            def _on_side_panel_voice_note_blob(blob: dict[str, Any]) -> VoiceNoteRouteResult | None:
+                return handle_voice_note_blob(
+                    blob,
+                    participant_id=None if active_probe is not None else participant_id,
+                    session_id=None if active_probe is not None else session_id,
+                    qc_pipeline=qc_pipeline,
+                    qc_task=primary_task,
+                )
+
+            active_slot_token = SessionManager.get_active_slot_token(SessionManager.get_current_page())
             side_ctx = _build_render_context(
                 SlotId.SIDE_PANEL_RIGHT,
                 qc_pipeline=qc_pipeline,
@@ -1642,7 +1704,16 @@ def display_qc_viewers(
                 qc_tasks=tasks,
                 total_participants=total_participants,
                 targets=primary_targets,
-                extra={"page_confirmed": SessionManager.is_page_confirmed()},
+                extra={
+                    "slot_token": active_slot_token,
+                    "page_confirmed": SessionManager.is_page_confirmed(),
+                    "gamification_keys_enabled": SessionManager.is_gamification_keys_enabled(),
+                    "voice_enabled": bool(
+                        SessionManager.is_voice_notes_enabled() or SessionManager.get_voice_note_router() is not None or gamification_active
+                    ),
+                    "on_voice_note_blob": _on_side_panel_voice_note_blob,
+                    "voice_note_handler": _on_side_panel_voice_note_blob,
+                },
             )
             if _is_real_streamlit_widget(getattr(st, "fragment", None)):
                 _render_gamification_side_panel_fragment(
@@ -3635,17 +3706,30 @@ def apply_plugin_action(
 
     if isinstance(action, UpdatePluginPrefAction):
         key = str(action.key or "").strip()
+        profile = SessionManager.get_gamification_profile()
+        pref_updates: dict[str, Any] = {}
         if key == "panel_ratio" and isinstance(action.value, (int, float)):
             SessionManager.set_gamification_panel_ratio(float(action.value))
+            pref_updates["panel_ratio"] = SessionManager.get_gamification_panel_ratio()
         elif key == "muted":
             SessionManager.set_gamification_muted(bool(action.value))
+            pref_updates["muted"] = bool(action.value)
         elif key == "auto_crop":
             SessionManager.set_montage_auto_crop(bool(action.value))
+            pref_updates["auto_crop"] = bool(action.value)
+        elif key == "reduced_motion":
+            gstate = SessionManager.get_gamification_state()
+            gstate["reduced_motion"] = bool(action.value)
+            pref_updates["reduced_motion"] = bool(action.value)
         elif key == "policy" and isinstance(action.value, str):
             SessionManager.set_gamification_policy(action.value)
         else:
             gstate = SessionManager.get_gamification_state()
             gstate[key] = action.value
+        if pref_updates and profile is not None and hasattr(profile, "preferences") and hasattr(profile, "model_copy"):
+            updated_prefs = profile.preferences.model_copy(update=pref_updates)
+            updated_profile = profile.model_copy(update={"preferences": updated_prefs})
+            _persist_rater_profile(updated_profile, out_dir)
         return True
 
     return False

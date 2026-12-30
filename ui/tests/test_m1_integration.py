@@ -839,40 +839,50 @@ class TestM1SplitLayoutAndTwoStageCommit:
 class TestM1PluginLifecycleArcadeModeAndZeroImpact:
     """Verify Arcade routing (suppressing QC sidebar & autoplay), fallback view, and recap telemetry."""
 
-    def test_app_routes_arcade_fallback_and_dynamic_module(self, monkeypatch):
+    def test_app_routes_arcade_fallback_and_dynamic_module(self, monkeypatch, tmp_path):
         import app as app_module
+        import views.arcade_page as real_arcade_page
 
         mock_st = MagicMock()
         mock_st.session_state = {}
         mock_st.button.return_value = True
+
+        real_import_module = app_module.importlib.import_module
+
+        def _missing_arcade_import(name: str, package=None):
+            if name == "views.arcade_page":
+                raise ModuleNotFoundError("No module named 'views.arcade_page'")
+            return real_import_module(name, package)
 
         with (
             patch.object(app_module, "st", mock_st),
             patch("managers.session_manager.st", mock_st),
         ):
             SessionManager.init_session_state()
+            SessionManager.set_rater_id("alice")
             SessionManager.set_gamification_plugin_id("spy_fps")
+            SessionManager.set_gamification_policy("non_violent")
             SessionManager.set_gamification_view_mode("arcade")
 
-            # Without views/arcade_page.py -> fallback info banner + Return to QC button
-            monkeypatch.delitem(sys.modules, "views.arcade_page", raising=False)
-            app_module.app(
-                dataset_dir="",
-                participant_id=None,
-                session_id=None,
-                qc_pipeline="fsqc",
-                qc_task="FS_surface_workflow",
-                qc_config_path="",
-                out_dir="/tmp/out",
-                total_participants=0,
-                drop_duplicates=True,
-                participant_list="",
-            )
+            # Simulated missing views.arcade_page -> fallback info banner + Return to QC button
+            with patch.object(app_module.importlib, "import_module", side_effect=_missing_arcade_import):
+                app_module.app(
+                    dataset_dir="",
+                    participant_id=None,
+                    session_id=None,
+                    qc_pipeline="fsqc",
+                    qc_task="FS_surface_workflow",
+                    qc_config_path="",
+                    out_dir=str(tmp_path),
+                    total_participants=0,
+                    drop_duplicates=True,
+                    participant_list="",
+                )
             mock_st.info.assert_called_once()
             assert SessionManager.get_gamification_view_mode() == "qc"
             mock_st.rerun.assert_called_once()
 
-            # With views/arcade_page.py dynamically installed -> invokes show_arcade_page
+            # With views/arcade_page.py dynamically stubbed -> invokes show_arcade_page with full kwargs
             called = {}
             fake_arcade = types.ModuleType("views.arcade_page")
             fake_arcade.show_arcade_page = lambda **kwargs: called.update(kwargs)
@@ -886,12 +896,44 @@ class TestM1PluginLifecycleArcadeModeAndZeroImpact:
                 qc_pipeline="fsqc",
                 qc_task="FS_surface_workflow",
                 qc_config_path="",
-                out_dir="/tmp/out",
+                out_dir=str(tmp_path),
                 total_participants=0,
                 drop_duplicates=True,
                 participant_list="",
             )
-            assert called == {"out_dir": "/tmp/out", "qc_pipeline": "fsqc", "qc_task": "FS_surface_workflow"}
+            assert called == {
+                "rater_id": "alice",
+                "policy": "non_violent",
+                "arcade_only": False,
+                "out_dir": str(tmp_path),
+                "qc_pipeline": "fsqc",
+                "qc_task": "FS_surface_workflow",
+            }
+
+            # With real views.arcade_page restored -> routes cleanly to real show_arcade_page
+            monkeypatch.setitem(sys.modules, "views.arcade_page", real_arcade_page)
+            SessionManager.set_gamification_view_mode("arcade")
+            with patch.object(real_arcade_page, "show_arcade_page") as mock_real_arcade:
+                app_module.app(
+                    dataset_dir="",
+                    participant_id=None,
+                    session_id=None,
+                    qc_pipeline="fsqc",
+                    qc_task="FS_surface_workflow",
+                    qc_config_path="",
+                    out_dir=str(tmp_path),
+                    total_participants=0,
+                    drop_duplicates=True,
+                    participant_list="",
+                )
+                mock_real_arcade.assert_called_once_with(
+                    rater_id="alice",
+                    policy="non_violent",
+                    arcade_only=False,
+                    out_dir=str(tmp_path),
+                    qc_pipeline="fsqc",
+                    qc_task="FS_surface_workflow",
+                )
 
     def test_main_suppresses_sidebar_and_autoplay_in_arcade_mode_and_hydrates_profile(self, tmp_path, monkeypatch):
         import main

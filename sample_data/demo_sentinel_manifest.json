@@ -1,0 +1,662 @@
+{
+  "schema_version": "1.0",
+  "manifest_id": "qc_studio_demo_fsqc_sentinels_v1",
+  "pipeline": "fsqc",
+  "stealth_mode": "semi_blind",
+  "pass_reveal_mode": "toast",
+  "pistol_maps_to": "UNCERTAIN",
+  "sentinel_voice_policy": "segregate_telemetry",
+  "policy": {
+    "p_base": 0.25,
+    "p_max": 0.5,
+    "min_gap": 2,
+    "max_gap": 6,
+    "remediation_min_gap": 1,
+    "remediation_max_gap": 2,
+    "gold_fail_target_ratio": 0.75,
+    "max_consecutive_gold_fail": 3,
+    "bootcamp_multiplier": 0.5,
+    "small_cohort_threshold": 10
+  },
+  "documents": [
+    {
+      "doc_id": "fsqc_demo_guide",
+      "title": "FreeSurfer & T1w Visual QC Reference Guide (Demo)",
+      "version": "1.0",
+      "description": "Reference criteria covering FreeSurfer preprocessing distortions, 68-parcel Desikan-Killiany cortical surfaces, and 21 subcortical/cerebellar volumetric structures."
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "FS_PREPROC_MOTION_01",
+      "title": "Head Motion & Concentric Ringing Artifacts",
+      "summary": "Flag Motion (and Ringing when Gibbs bands accompany ghosting) whenever ripples blur the gray-white boundary across frontal or parietal slices.",
+      "qc_tasks": ["FS_preproc_workflow"],
+      "pipeline": "fsqc",
+      "severity": "major",
+      "expected_verdict": "FAIL",
+      "affected_facets": ["Motion", "Ringing"],
+      "affected_regions": ["whole_brain_t1w"],
+      "anchors": [
+        {
+          "doc_id": "fsqc_demo_guide",
+          "page": 3,
+          "section": "1.2 Motion & Gibbs Ringing",
+          "quote": "Concentric ghosting bands crossing the cortical ribbon require a focal Motion FAIL rating rather than whole-brain catastrophic rejection unless anatomy is unreadable.",
+          "snippet_image_path": "derivatives/fsqc/2.1.4/output/ses-01/screenshots/sub-ED01/sub-ED01.png"
+        }
+      ],
+      "tags": ["motion", "ringing", "preproc", "t1w"]
+    },
+    {
+      "rule_id": "FS_PREPROC_CATASTROPHIC_02",
+      "title": "Catastrophic Multi-Artifact Unusable Scan",
+      "summary": "Use Heavy Bulk All-Fail only when severe cropping, motion, and aliasing render anatomical reconstruction unusable across the entire volume.",
+      "qc_tasks": ["FS_preproc_workflow"],
+      "pipeline": "fsqc",
+      "severity": "catastrophic",
+      "expected_verdict": "FAIL",
+      "affected_facets": ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"],
+      "affected_regions": ["whole_brain_t1w"],
+      "anchors": [
+        {
+          "doc_id": "fsqc_demo_guide",
+          "page": 5,
+          "section": "1.4 Catastrophic Rejection Criteria",
+          "quote": "Reserve whole-brain bulk FAIL for scans with pervasive acquisition failure affecting multiple distortion domains simultaneously.",
+          "snippet_image_path": "derivatives/fsqc/2.1.4/output/ses-01/skullstrip/sub-ED01/sub-ED01.png"
+        }
+      ],
+      "tags": ["catastrophic", "bulk", "cropped", "preproc"]
+    },
+    {
+      "rule_id": "FS_SURF_TEMP_POLE_01",
+      "title": "Temporal Pole Pial Surface Under-Estimation",
+      "summary": "Inspect inferior and lateral pial renders carefully around the temporal pole for missing gray matter or dura inclusion.",
+      "qc_tasks": ["FS_surface_workflow"],
+      "pipeline": "fsqc",
+      "severity": "major",
+      "expected_verdict": "FAIL",
+      "affected_facets": ["L temp pole", "L supr temp", "L midl temp", "L infr temp"],
+      "affected_regions": ["lh_temporal_pole"],
+      "anchors": [
+        {
+          "doc_id": "fsqc_demo_guide",
+          "page": 11,
+          "section": "2.3 Temporal Pole & Inferior Surface Failures",
+          "quote": "Truncated or jagged pial contours at the anterior temporal pole must be flagged on the affected hemisphere without penalizing distant healthy lobes.",
+          "snippet_image_path": "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/lh.pial.left.png"
+        }
+      ],
+      "tags": ["surface", "pial", "temporal", "lh"]
+    },
+    {
+      "rule_id": "FS_SURF_FRONTAL_DURA_02",
+      "title": "Orbitofrontal / Frontal Pole Dura Inclusion",
+      "summary": "Check anterior medial and ventral views for pial over-extension into dura or skull base along the frontal pole and medial orbitofrontal cortex.",
+      "qc_tasks": ["FS_surface_workflow"],
+      "pipeline": "fsqc",
+      "severity": "major",
+      "expected_verdict": "FAIL",
+      "affected_facets": ["R frnt pole", "R med orbfr", "R lat orbfr"],
+      "affected_regions": ["rh_frontal_pole"],
+      "anchors": [
+        {
+          "doc_id": "fsqc_demo_guide",
+          "page": 14,
+          "section": "2.5 Orbitofrontal Dura Inclusion",
+          "quote": "Spiky pial protrusions bridging into dura above the orbital roof indicate focal frontal pole / medial orbitofrontal reconstruction error.",
+          "snippet_image_path": "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/rh.pial.right.png"
+        }
+      ],
+      "tags": ["surface", "frontal", "orbitofrontal", "dura", "rh"]
+    },
+    {
+      "rule_id": "FS_VOL_HIPPOCAMP_01",
+      "title": "Medial Temporal / Hippocampal Segmentation Boundary Error",
+      "summary": "Verify coronal and sagittal aseg contours around the hippocampus and amygdala for ventricular bleed or clipped hippocampal tail.",
+      "qc_tasks": ["FS_volume_workflow"],
+      "pipeline": "fsqc",
+      "severity": "major",
+      "expected_verdict": "FAIL",
+      "affected_facets": ["L hippocamp", "L whol amyg"],
+      "affected_regions": ["lh_medial_temporal"],
+      "anchors": [
+        {
+          "doc_id": "fsqc_demo_guide",
+          "page": 19,
+          "section": "3.2 Hippocampus & Amygdala ASEG Verification",
+          "quote": "Misalignment of the hippocampal label into the inferior horn of the lateral ventricle requires flagging the affected medial temporal nucleus.",
+          "snippet_image_path": "derivatives/fsqc/2.1.4/output/ses-01/hippocampus/sub-ED01/hippocampus-left.png"
+        }
+      ],
+      "tags": ["volume", "aseg", "hippocampus", "medial_temporal"]
+    },
+    {
+      "rule_id": "FS_VOL_STRIATUM_02",
+      "title": "Striatal Putamen / Caudate Label Bleed",
+      "summary": "Confirm clear separation between caudate, putamen, globus pallidus, and internal capsule white matter in axial/coronal screenshots.",
+      "qc_tasks": ["FS_volume_workflow"],
+      "pipeline": "fsqc",
+      "severity": "major",
+      "expected_verdict": "FAIL",
+      "affected_facets": ["R putamen n", "R caudate n", "R gl pallid", "R accumbens"],
+      "affected_regions": ["rh_striatum"],
+      "anchors": [
+        {
+          "doc_id": "fsqc_demo_guide",
+          "page": 22,
+          "section": "3.4 Basal Ganglia & Striatum QC",
+          "quote": "Lateral leakage of the putamen mask into the claustrum or insula warrants a focal striatal FAIL rating.",
+          "snippet_image_path": "derivatives/fsqc/2.1.4/output/ses-01/hypothalamus/sub-ED01/hypothalamus.png"
+        }
+      ],
+      "tags": ["volume", "striatum", "putamen", "caudate"]
+    },
+    {
+      "rule_id": "FS_CLEAN_PASS_01",
+      "title": "Clean Anatomical Reconstruction Pass Criteria",
+      "summary": "Confirm smooth pial/white boundaries, crisp subcortical contours, and absence of major acquisition artifacts before confirming All-Clear (PASS).",
+      "qc_tasks": ["FS_preproc_workflow", "FS_surface_workflow", "FS_volume_workflow"],
+      "pipeline": "fsqc",
+      "severity": "pass_criterion",
+      "expected_verdict": "PASS",
+      "affected_facets": [],
+      "affected_regions": [],
+      "anchors": [
+        {
+          "doc_id": "fsqc_demo_guide",
+          "page": 2,
+          "section": "1.1 All-Clear Inspection Protocol",
+          "quote": "Inspect all views past the dwell gate before confirming All-Clear; avoid false-positive flags on anatomically faithful reconstructions.",
+          "snippet_image_path": "derivatives/fsqc/2.1.4/output/ses-01/screenshots/sub-ED01/sub-ED01.png"
+        }
+      ],
+      "tags": ["pass", "clean", "all_clear"]
+    }
+  ],
+  "region_taxonomy": [
+    {
+      "region_id": "lh_temporal_pole",
+      "label": "Left Temporal Pole",
+      "hemisphere": "L",
+      "lobe": "temporal",
+      "facets": ["L temp pole"],
+      "adjacent_regions": ["L supr temp", "L midl temp", "L infr temp", "L entorhinl"]
+    },
+    {
+      "region_id": "rh_frontal_pole",
+      "label": "Right Frontal & Orbitofrontal Pole",
+      "hemisphere": "R",
+      "lobe": "frontal",
+      "facets": ["R frnt pole", "R med orbfr"],
+      "adjacent_regions": ["R lat orbfr", "R supr frnt", "R rostr MFG"]
+    },
+    {
+      "region_id": "lh_medial_temporal",
+      "label": "Left Medial Temporal Nuclei",
+      "hemisphere": "L",
+      "lobe": "subcortical",
+      "cluster": "medial_temporal",
+      "facets": ["L hippocamp", "L whol amyg"],
+      "adjacent_regions": ["L whol amyg"]
+    },
+    {
+      "region_id": "rh_striatum",
+      "label": "Right Striatal Nuclei",
+      "hemisphere": "R",
+      "lobe": "subcortical",
+      "cluster": "striatum",
+      "facets": ["R putamen n", "R caudate n", "R gl pallid", "R accumbens"],
+      "adjacent_regions": ["R gl pallid", "R accumbens"]
+    }
+  ],
+  "sentinels": [
+    {
+      "sentinel_id": "demo_preproc_motion_fail_01",
+      "pipeline": "fsqc",
+      "qc_task": "FS_preproc_workflow",
+      "difficulty": "obvious",
+      "assets": {
+        "base_mri_image_path": "derivatives/fmriprep/23.1.3/output/sub-ED01/ses-01/anat/sub-ED01_ses-01_run-1_desc-preproc_T1w.nii.gz",
+        "overlay_mri_image_path": "derivatives/fmriprep/23.1.3/output/sub-ED01/ses-01/anat/sub-ED01_ses-01_run-1_desc-brain_mask.nii.gz",
+        "montage_paths": [
+          "derivatives/fmriprep/23.1.3/output/sub-ED01/figures/sub-ED01_ses-01_run-1_desc-reconall_T1w.svg"
+        ],
+        "annotated_evidence_image_path": "derivatives/fsqc/2.1.4/output/ses-01/screenshots/sub-ED01/sub-ED01.png",
+        "iqm_override": {
+          "cjv": 0.68,
+          "efc": 0.61,
+          "snr_total": 8.4
+        }
+      },
+      "ground_truth": {
+        "expected_final_qc": "FAIL",
+        "core_facets": ["Motion"],
+        "adjacent_tolerance_facets": ["Ringing"],
+        "other_facets_expected": "PASS",
+        "max_false_positive_facets": 1,
+        "region_match_mode": "spatial_3tier",
+        "expected_rule_ids": ["FS_PREPROC_MOTION_01"],
+        "allow_whole_brain_bulk": false
+      },
+      "teaching": {
+        "headline": "Focal Motion Artifact in T1w Preprocessing",
+        "explanation": "Flag the Motion drone/facet with Rifle or Sniper rather than confirming All-Clear or nuking the whole scan with Heavy Bulk.",
+        "key_visual_cues": [
+          "Check anterior cortical ribbon for concentric motion ghosting bands.",
+          "Reserve Heavy Bulk strikes for catastrophic whole-volume failure."
+        ],
+        "annotated_image_path": "derivatives/fsqc/2.1.4/output/ses-01/screenshots/sub-ED01/sub-ED01.png",
+        "rule_ids": ["FS_PREPROC_MOTION_01"],
+        "remediation_tip": "Use Rifle (2) or Sniper (3) on the Motion drone to score an EXACT_PASS."
+      },
+      "min_dwell_sec": 1.5,
+      "tags": ["demo", "preproc", "gold_fail", "focal"]
+    },
+    {
+      "sentinel_id": "demo_preproc_catastrophic_fail_02",
+      "pipeline": "fsqc",
+      "qc_task": "FS_preproc_workflow",
+      "difficulty": "moderate",
+      "assets": {
+        "base_mri_image_path": "derivatives/fmriprep/sub-CMH0001/ses-02/anat/sub-CMH0001_ses-02_run-1_desc-preproc_T1w.nii.gz",
+        "montage_paths": [
+          "derivatives/fmriprep/23.1.3/output/sub-ED01/figures/sub-ED01_ses-01_run-1_dseg.svg"
+        ],
+        "annotated_evidence_image_path": "derivatives/fsqc/2.1.4/output/ses-01/skullstrip/sub-ED01/sub-ED01.png",
+        "iqm_override": {
+          "cjv": 0.92,
+          "efc": 0.74,
+          "snr_total": 4.9
+        }
+      },
+      "ground_truth": {
+        "expected_final_qc": "FAIL",
+        "core_facets": ["Cropped", "Motion", "Aliasing"],
+        "adjacent_tolerance_facets": ["Ringing", "Inhomogeneity"],
+        "other_facets_expected": "ANY",
+        "max_false_positive_facets": 3,
+        "region_match_mode": "spatial_3tier",
+        "expected_rule_ids": ["FS_PREPROC_CATASTROPHIC_02"],
+        "allow_whole_brain_bulk": true
+      },
+      "teaching": {
+        "headline": "Catastrophic Multi-Artifact Scan (Heavy Bulk Valid)",
+        "explanation": "When severe cropping, aliasing, and motion compromise the entire scan, Heavy Bulk All-Fail (Slot 4) earns an EXACT_PASS.",
+        "key_visual_cues": [
+          "Multiple distortion domains are visibly degraded across slices.",
+          "Both Heavy Bulk All-Fail and tagging all core artifacts pass calibration."
+        ],
+        "annotated_image_path": "derivatives/fsqc/2.1.4/output/ses-01/skullstrip/sub-ED01/sub-ED01.png",
+        "rule_ids": ["FS_PREPROC_CATASTROPHIC_02"],
+        "remediation_tip": "Equip Slot 4 Heavy Bulk ordnance for unusable whole-brain failures."
+      },
+      "min_dwell_sec": 1.5,
+      "tags": ["demo", "preproc", "gold_fail", "catastrophic"]
+    },
+    {
+      "sentinel_id": "demo_preproc_clean_pass_03",
+      "pipeline": "fsqc",
+      "qc_task": "FS_preproc_workflow",
+      "difficulty": "obvious",
+      "assets": {
+        "base_mri_image_path": "derivatives/fmriprep/sub-CMH0001/ses-01/anat/sub-CMH0001_ses-01_run-1_desc-preproc_T1w.nii.gz",
+        "overlay_mri_image_path": "derivatives/fmriprep/sub-CMH0001/ses-01/anat/sub-CMH0001_ses-01_run-1_desc-brain_mask.nii.gz",
+        "montage_paths": [
+          "derivatives/fmriprep/sub-CMH0001/figures/sub-CMH0001_run-1_desc-reconall_T1w.svg"
+        ],
+        "iqm_override": {
+          "cjv": 0.34,
+          "efc": 0.44,
+          "snr_total": 14.2
+        }
+      },
+      "ground_truth": {
+        "expected_final_qc": "PASS",
+        "core_facets": [],
+        "adjacent_tolerance_facets": [],
+        "other_facets_expected": "PASS",
+        "max_false_positive_facets": 0,
+        "region_match_mode": "spatial_3tier",
+        "expected_rule_ids": ["FS_CLEAN_PASS_01"],
+        "allow_whole_brain_bulk": false
+      },
+      "teaching": {
+        "headline": "Clean T1w Preprocessing Scan (All-Clear PASS)",
+        "explanation": "This reference scan shows crisp gray-white contrast and intact coverage with no actionable acquisition artifacts.",
+        "key_visual_cues": [
+          "No FOV cropping, ghosting, or ringing ripples visible.",
+          "Wait past the 1.5s dwell gate and press Enter to confirm All-Clear."
+        ],
+        "rule_ids": ["FS_CLEAN_PASS_01"],
+        "remediation_tip": "Use Pistol (UNCERTAIN) if unsure rather than high-confidence FAIL on clean scans."
+      },
+      "min_dwell_sec": 1.5,
+      "tags": ["demo", "preproc", "gold_pass"]
+    },
+    {
+      "sentinel_id": "demo_surface_lh_temp_fail_01",
+      "pipeline": "fsqc",
+      "qc_task": "FS_surface_workflow",
+      "difficulty": "obvious",
+      "assets": {
+        "montage_paths": [
+          "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/lh.pial.left.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/lh.pial.right.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/rh.pial.left.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/rh.pial.right.png"
+        ],
+        "annotated_evidence_image_path": "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/lh.pial.left.png",
+        "mirror_relabels_hemisphere": false
+      },
+      "ground_truth": {
+        "expected_final_qc": "FAIL",
+        "core_facets": ["L temp pole"],
+        "adjacent_tolerance_facets": ["L supr temp", "L midl temp", "L infr temp", "L entorhinl"],
+        "other_facets_expected": "PASS",
+        "max_distant_false_positives": 2,
+        "region_match_mode": "spatial_3tier",
+        "expected_rule_ids": ["FS_SURF_TEMP_POLE_01"],
+        "allow_whole_brain_bulk": false
+      },
+      "teaching": {
+        "headline": "Left Temporal Pole Pial Defect (68-Facet Surface)",
+        "explanation": "Target L temp pole on the left lateral temporal lobe. Pinpointing it with Optical Sniper (Slot 3) and zero distant false positives awards the +10 Sniper Pinpoint Bonus.",
+        "key_visual_cues": [
+          "Inspect the anterior left temporal tip on lh.pial.left.png.",
+          "Keep contralateral right-hemisphere and distant lobes clear."
+        ],
+        "annotated_image_path": "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/lh.pial.left.png",
+        "rule_ids": ["FS_SURF_TEMP_POLE_01"],
+        "remediation_tip": "Use Sniper (3) + RMB optical zoom to lock directly onto L temp pole."
+      },
+      "min_dwell_sec": 3.0,
+      "tags": ["demo", "surface", "gold_fail", "lh_temporal"]
+    },
+    {
+      "sentinel_id": "demo_surface_rh_frontal_fail_02",
+      "pipeline": "fsqc",
+      "qc_task": "FS_surface_workflow",
+      "difficulty": "moderate",
+      "assets": {
+        "montage_paths": [
+          "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/lh.pial.superior.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/lh.pial.inferior.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/rh.pial.superior.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/rh.pial.inferior.png"
+        ],
+        "annotated_evidence_image_path": "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/rh.pial.inferior.png",
+        "mirror_relabels_hemisphere": false
+      },
+      "ground_truth": {
+        "expected_final_qc": "FAIL",
+        "core_facets": ["R frnt pole", "R med orbfr"],
+        "adjacent_tolerance_facets": ["R lat orbfr", "R supr frnt", "R rostr MFG"],
+        "other_facets_expected": "PASS",
+        "max_distant_false_positives": 2,
+        "region_match_mode": "spatial_3tier",
+        "expected_rule_ids": ["FS_SURF_FRONTAL_DURA_02"],
+        "allow_whole_brain_bulk": false
+      },
+      "teaching": {
+        "headline": "Right Frontal Pole & Medial Orbitofrontal Inclusion",
+        "explanation": "Flag R frnt pole and R med orbfr on the right hemisphere. Contiguous frontal neighbors sit within the adjacent spatial tolerance zone.",
+        "key_visual_cues": [
+          "Check inferior and medial orbital surfaces on the right hemisphere.",
+          "Switch camera to Medial or Inferior (Q/E) in Cortex Range FPS."
+        ],
+        "annotated_image_path": "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/rh.pial.inferior.png",
+        "rule_ids": ["FS_SURF_FRONTAL_DURA_02"],
+        "remediation_tip": "Use X to flip hemisphere focus to RH and inspect Medial/Inferior angles."
+      },
+      "min_dwell_sec": 3.0,
+      "tags": ["demo", "surface", "gold_fail", "rh_frontal"]
+    },
+    {
+      "sentinel_id": "demo_surface_clean_pass_03",
+      "pipeline": "fsqc",
+      "qc_task": "FS_surface_workflow",
+      "difficulty": "obvious",
+      "assets": {
+        "montage_paths": [
+          "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/lh.pial.left.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/lh.pial.right.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/rh.pial.left.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/rh.pial.right.png"
+        ],
+        "mirror_relabels_hemisphere": false
+      },
+      "ground_truth": {
+        "expected_final_qc": "PASS",
+        "core_facets": [],
+        "adjacent_tolerance_facets": [],
+        "other_facets_expected": "PASS",
+        "max_distant_false_positives": 0,
+        "region_match_mode": "spatial_3tier",
+        "expected_rule_ids": ["FS_CLEAN_PASS_01"],
+        "allow_whole_brain_bulk": false
+      },
+      "teaching": {
+        "headline": "Clean 68-Facet Cortical Surface (All-Clear PASS)",
+        "explanation": "Both hemispheres show smooth, anatomically complete pial reconstructions across all 68 Desikan-Killiany parcels.",
+        "key_visual_cues": [
+          "Inspect lateral and medial views for at least 3.0s before confirming All-Clear."
+        ],
+        "rule_ids": ["FS_CLEAN_PASS_01"],
+        "remediation_tip": "Avoid firing speculative high-confidence FAIL shots on intact cortical meshes."
+      },
+      "min_dwell_sec": 3.0,
+      "tags": ["demo", "surface", "gold_pass"]
+    },
+    {
+      "sentinel_id": "demo_volume_lh_hippocamp_fail_01",
+      "pipeline": "fsqc",
+      "qc_task": "FS_volume_workflow",
+      "difficulty": "obvious",
+      "assets": {
+        "montage_paths": [
+          "derivatives/fsqc/2.1.4/output/ses-01/screenshots/sub-ED01/sub-ED01.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/skullstrip/sub-ED01/sub-ED01.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/hippocampus/sub-ED01/hippocampus-left.png"
+        ],
+        "annotated_evidence_image_path": "derivatives/fsqc/2.1.4/output/ses-01/hippocampus/sub-ED01/hippocampus-left.png",
+        "mirror_relabels_hemisphere": false
+      },
+      "ground_truth": {
+        "expected_final_qc": "FAIL",
+        "core_facets": ["L hippocamp"],
+        "adjacent_tolerance_facets": ["L whol amyg"],
+        "other_facets_expected": "PASS",
+        "max_distant_false_positives": 1,
+        "region_match_mode": "spatial_3tier",
+        "expected_rule_ids": ["FS_VOL_HIPPOCAMP_01"],
+        "allow_whole_brain_bulk": false
+      },
+      "teaching": {
+        "headline": "Left Hippocampus ASEG Boundary Error (21-Facet Volumetric)",
+        "explanation": "Use Optical Sniper X-Ray (Slot 3 + RMB) to penetrate the glass cortex and pinpoint L hippocamp cleanly.",
+        "key_visual_cues": [
+          "Inspect left medial temporal contours on hippocampus-left.png.",
+          "L whol amyg sits in the adjacent medial_temporal tolerance cluster."
+        ],
+        "annotated_image_path": "derivatives/fsqc/2.1.4/output/ses-01/hippocampus/sub-ED01/hippocampus-left.png",
+        "rule_ids": ["FS_VOL_HIPPOCAMP_01"],
+        "remediation_tip": "Engage Optical Sniper X-Ray Isolation on volumetric scans for zero-FP accuracy."
+      },
+      "min_dwell_sec": 2.0,
+      "tags": ["demo", "volume", "gold_fail", "hippocampus"]
+    },
+    {
+      "sentinel_id": "demo_volume_rh_striatum_fail_02",
+      "pipeline": "fsqc",
+      "qc_task": "FS_volume_workflow",
+      "difficulty": "moderate",
+      "assets": {
+        "montage_paths": [
+          "derivatives/fsqc/2.1.4/output/ses-01/screenshots/sub-ED01/sub-ED01.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/skullstrip/sub-ED01/sub-ED01.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/hypothalamus/sub-ED01/hypothalamus.png"
+        ],
+        "annotated_evidence_image_path": "derivatives/fsqc/2.1.4/output/ses-01/hypothalamus/sub-ED01/hypothalamus.png",
+        "mirror_relabels_hemisphere": false
+      },
+      "ground_truth": {
+        "expected_final_qc": "FAIL",
+        "core_facets": ["R putamen n", "R caudate n"],
+        "adjacent_tolerance_facets": ["R gl pallid", "R accumbens"],
+        "other_facets_expected": "PASS",
+        "max_distant_false_positives": 1,
+        "region_match_mode": "spatial_3tier",
+        "expected_rule_ids": ["FS_VOL_STRIATUM_02"],
+        "allow_whole_brain_bulk": false
+      },
+      "teaching": {
+        "headline": "Right Striatum (Putamen & Caudate) Segmentation Drift",
+        "explanation": "Flag R putamen n and R caudate n in the right striatal cluster without triggering false positives on cerebellum or contralateral nuclei.",
+        "key_visual_cues": [
+          "Check lateral boundary of the right putamen and ventricular border of right caudate."
+        ],
+        "annotated_image_path": "derivatives/fsqc/2.1.4/output/ses-01/hypothalamus/sub-ED01/hypothalamus.png",
+        "rule_ids": ["FS_VOL_STRIATUM_02"],
+        "remediation_tip": "Use Sniper X-Ray to separate putamen, globus pallidus, and caudate in 3D."
+      },
+      "min_dwell_sec": 2.0,
+      "tags": ["demo", "volume", "gold_fail", "striatum"]
+    },
+    {
+      "sentinel_id": "demo_volume_clean_pass_03",
+      "pipeline": "fsqc",
+      "qc_task": "FS_volume_workflow",
+      "difficulty": "obvious",
+      "assets": {
+        "montage_paths": [
+          "derivatives/fsqc/2.1.4/output/ses-01/screenshots/sub-ED01/sub-ED01.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/skullstrip/sub-ED01/sub-ED01.png",
+          "derivatives/fsqc/2.1.4/output/ses-01/hippocampus/sub-ED01/hippocampus-right.png"
+        ],
+        "mirror_relabels_hemisphere": false
+      },
+      "ground_truth": {
+        "expected_final_qc": "PASS",
+        "core_facets": [],
+        "adjacent_tolerance_facets": [],
+        "other_facets_expected": "PASS",
+        "max_distant_false_positives": 0,
+        "region_match_mode": "spatial_3tier",
+        "expected_rule_ids": ["FS_CLEAN_PASS_01"],
+        "allow_whole_brain_bulk": false
+      },
+      "teaching": {
+        "headline": "Clean 21-Facet Subcortical & Cerebellar Segmentation (All-Clear PASS)",
+        "explanation": "All subcortical nuclei, brainstem, and cerebellar compartments follow true anatomical borders.",
+        "key_visual_cues": [
+          "Verify skullstrip, screenshots, and medial temporal views before confirming All-Clear."
+        ],
+        "rule_ids": ["FS_CLEAN_PASS_01"],
+        "remediation_tip": "Confirm All-Clear via Enter after the volumetric dwell gate completes."
+      },
+      "min_dwell_sec": 2.0,
+      "tags": ["demo", "volume", "gold_pass"]
+    }
+  ],
+  "bundles": [
+    {
+      "bundle_id": "demo_fsqc_all_tasks_bundle_01",
+      "pipeline": "fsqc",
+      "difficulty": "moderate",
+      "tags": ["demo", "all_tasks"],
+      "items_by_task": {
+        "FS_preproc_workflow": {
+          "sentinel_id": "demo_bundle_preproc_01",
+          "pipeline": "fsqc",
+          "qc_task": "FS_preproc_workflow",
+          "difficulty": "obvious",
+          "assets": {
+            "base_mri_image_path": "derivatives/fmriprep/23.1.3/output/sub-ED01/ses-01/anat/sub-ED01_ses-01_run-1_desc-preproc_T1w.nii.gz",
+            "montage_paths": [
+              "derivatives/fmriprep/23.1.3/output/sub-ED01/figures/sub-ED01_ses-01_run-1_desc-reconall_T1w.svg"
+            ]
+          },
+          "ground_truth": {
+            "expected_final_qc": "FAIL",
+            "core_facets": ["Motion"],
+            "adjacent_tolerance_facets": ["Ringing"],
+            "other_facets_expected": "PASS",
+            "max_false_positive_facets": 1,
+            "region_match_mode": "spatial_3tier",
+            "expected_rule_ids": ["FS_PREPROC_MOTION_01"],
+            "allow_whole_brain_bulk": false
+          },
+          "teaching": {
+            "headline": "Bundle Preproc: Focal Motion Artifact",
+            "explanation": "Flag Motion on the preprocessing task while evaluating the multi-task bundle.",
+            "rule_ids": ["FS_PREPROC_MOTION_01"]
+          },
+          "min_dwell_sec": 1.5
+        },
+        "FS_volume_workflow": {
+          "sentinel_id": "demo_bundle_volume_01",
+          "pipeline": "fsqc",
+          "qc_task": "FS_volume_workflow",
+          "difficulty": "obvious",
+          "assets": {
+            "montage_paths": [
+              "derivatives/fsqc/2.1.4/output/ses-01/screenshots/sub-ED01/sub-ED01.png",
+              "derivatives/fsqc/2.1.4/output/ses-01/skullstrip/sub-ED01/sub-ED01.png",
+              "derivatives/fsqc/2.1.4/output/ses-01/hypothalamus/sub-ED01/hypothalamus.png"
+            ],
+            "mirror_relabels_hemisphere": false
+          },
+          "ground_truth": {
+            "expected_final_qc": "FAIL",
+            "core_facets": ["L hippocamp"],
+            "adjacent_tolerance_facets": ["L whol amyg"],
+            "other_facets_expected": "PASS",
+            "max_distant_false_positives": 1,
+            "region_match_mode": "spatial_3tier",
+            "expected_rule_ids": ["FS_VOL_HIPPOCAMP_01"],
+            "allow_whole_brain_bulk": false
+          },
+          "teaching": {
+            "headline": "Bundle Volume: Left Hippocampus Error",
+            "explanation": "Pinpoint L hippocamp on the volumetric task.",
+            "rule_ids": ["FS_VOL_HIPPOCAMP_01"]
+          },
+          "min_dwell_sec": 2.0
+        },
+        "FS_surface_workflow": {
+          "sentinel_id": "demo_bundle_surface_01",
+          "pipeline": "fsqc",
+          "qc_task": "FS_surface_workflow",
+          "difficulty": "obvious",
+          "assets": {
+            "montage_paths": [
+              "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/lh.pial.left.png",
+              "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/lh.pial.right.png",
+              "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/rh.pial.left.png",
+              "derivatives/fsqc/2.1.4/output/ses-01/surfaces/sub-ED01/rh.pial.right.png"
+            ],
+            "mirror_relabels_hemisphere": false
+          },
+          "ground_truth": {
+            "expected_final_qc": "FAIL",
+            "core_facets": ["L temp pole"],
+            "adjacent_tolerance_facets": ["L supr temp", "L midl temp", "L infr temp", "L entorhinl"],
+            "other_facets_expected": "PASS",
+            "max_distant_false_positives": 2,
+            "region_match_mode": "spatial_3tier",
+            "expected_rule_ids": ["FS_SURF_TEMP_POLE_01"],
+            "allow_whole_brain_bulk": false
+          },
+          "teaching": {
+            "headline": "Bundle Surface: Left Temporal Pole Defect",
+            "explanation": "Pinpoint L temp pole on the 68-facet surface task.",
+            "rule_ids": ["FS_SURF_TEMP_POLE_01"]
+          },
+          "min_dwell_sec": 3.0
+        }
+      }
+    }
+  ]
+}

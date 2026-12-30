@@ -9,12 +9,23 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional
 
+from gamification.plugins.cortex_range import CortexRangePlugin
+from gamification.plugins.cortex_recon import CortexReconPlugin
+from gamification.plugins.neuro_runner import NeuroRunnerPlugin
 from gamification.plugins.null_plugin import NullGamificationPlugin
+from gamification.plugins.synapse_deck import SynapseDeckPlugin
 from gamification.protocol import GamificationPlugin
 
 logger = logging.getLogger(__name__)
 
 ENTRY_POINT_GROUP = "qc_studio.gamification"
+BUILTIN_PLUGIN_IDS: tuple[str, ...] = (
+    "none",
+    "cortex_range",
+    "neuro_runner",
+    "synapse_deck",
+    "cortex_recon",
+)
 _MODULE_SPEC_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$")
 
 PluginFactory = Callable[[], GamificationPlugin]
@@ -40,6 +51,10 @@ class PluginRegistry:
         self._entry_point_group = entry_point_group
         self._builtins: dict[str, PluginFactory] = {
             "none": NullGamificationPlugin,
+            "cortex_range": CortexRangePlugin,
+            "neuro_runner": NeuroRunnerPlugin,
+            "synapse_deck": SynapseDeckPlugin,
+            "cortex_recon": CortexReconPlugin,
         }
 
     @property
@@ -84,6 +99,13 @@ class PluginRegistry:
         """Return sorted list of available built-in and entry-point plugin IDs."""
         names = set(self._builtins.keys()) | set(self.discover_entry_points().keys())
         return sorted(names)
+
+    def list_picker_options(self) -> list[str]:
+        """Return available plugin IDs ordered for UI pickers (built-ins first, then extras)."""
+        available = set(self._builtins.keys()) | set(self.discover_entry_points().keys())
+        ordered = [pid for pid in BUILTIN_PLUGIN_IDS if pid in available]
+        extras = sorted(available - set(ordered))
+        return ordered + extras
 
     def _instantiate_and_validate(self, target: Any, spec: str, config: Optional[dict[str, Any]]) -> GamificationPlugin:
         """Instantiate a class/factory, check protocol compliance, and configure it."""

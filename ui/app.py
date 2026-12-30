@@ -17,10 +17,17 @@ def _render_arcade_view(out_dir, qc_pipeline, qc_task) -> None:
         show_arcade_page = None
 
     if callable(show_arcade_page):
-        show_arcade_page(out_dir=out_dir, qc_pipeline=qc_pipeline, qc_task=qc_task)
+        show_arcade_page(
+            rater_id=SessionManager.get_rater_id() or None,
+            policy=SessionManager.get_gamification_policy(),
+            arcade_only=st.session_state.get("_arcade_only_mode", False) is True,
+            out_dir=out_dir,
+            qc_pipeline=qc_pipeline,
+            qc_task=qc_task,
+        )
         return
 
-    st.info("🎮 Standalone Arcade mode is not installed yet (`views/arcade_page.py` arrives in Milestone 3).")
+    st.info("🎮 Standalone Arcade mode is unavailable (`views.arcade_page` could not be loaded).")
     if st.button("⬅️ Return to QC", key="arcade_fallback_return_to_qc"):
         SessionManager.set_gamification_view_mode("qc")
         st.rerun()
