@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -33,7 +34,17 @@ from gamification.protocol import GamificationPlugin, RenderContext, SlotId, Tar
 from gamification.registry import PluginRegistry
 from managers.session_manager import SessionManager
 from models.gamification_models import ArcadeProgression, CalibrationSummary, RaterProfile
+from views.arcade_assets import (
+    ARCADE_CSS as ASSETS_ARCADE_CSS,
+    ARCADE_HTML as ASSETS_ARCADE_HTML,
+    ARCADE_JS as ASSETS_ARCADE_JS,
+    _resolve_arcade_foley_js,
+    build_arcade_js,
+)
 from views.arcade_page import (
+    ARCADE_CSS,
+    ARCADE_HTML,
+    ARCADE_JS,
     STANDALONE_ARCADE_COMPONENT_NAME,
     STANDALONE_ARCADE_CSS,
     STANDALONE_ARCADE_HTML,
@@ -325,13 +336,13 @@ class TestReturnToQCAndComponentRegistration:
             assert 1 <= len(label) <= 16
 
 
-def _run_arcade_node_scenario(data: dict, scenario_js: str) -> dict:
+def _run_arcade_node_scenario(data: dict, scenario_js: str, *, js_src: str = STANDALONE_ARCADE_JS) -> dict:
     """Execute Standalone Arcade ESM JS in Node with a stepped 2D canvas harness and return JSON result."""
     if shutil.which("node") is None:
         pytest.skip("node is not installed in PATH")
 
     harness = (
-        f"const src = {json.dumps(STANDALONE_ARCADE_JS)};\n"
+        f"const src = {json.dumps(js_src)};\n"
         "const mod = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));\n"
         "function mkEl() {\n"
         "  const listeners = new Map();\n"
@@ -555,6 +566,97 @@ class TestStandaloneArcadeJavaScript:
         assert result["state"]["comboAfterCorrupted"] > 1
         assert result["state"]["combo"] == 1
         assert any("HEALTHY PENALTY!" in txt for txt in result["state"]["floatTexts"])
+
+    def test_arcade_page_reexports_modular_arcade_assets(self):
+        assert ARCADE_HTML is ASSETS_ARCADE_HTML
+        assert ARCADE_CSS is ASSETS_ARCADE_CSS
+        assert ARCADE_JS is ASSETS_ARCADE_JS
+        assert STANDALONE_ARCADE_HTML is ARCADE_HTML
+        assert STANDALONE_ARCADE_CSS is ARCADE_CSS
+        assert STANDALONE_ARCADE_JS is ARCADE_JS
+
+    def test_resolve_arcade_foley_uses_shared_audio_module_and_runs_in_node(self, monkeypatch):
+        shared_stub = ModuleType("gamification.audio_foley")
+        shared_stub.SHARED_AUDIO_FOLEY_JS = (
+            "function createFoleySynth() {\n"
+            "  let muted = false;\n"
+            "  return { play() {}, setMuted(v) { muted = Boolean(v); }, isMuted: () => muted, destroy() {} };\n"
+            "}\n"
+        )
+        monkeypatch.setitem(sys.modules, "gamification.audio_foley", shared_stub)
+
+        resolved = _resolve_arcade_foley_js()
+        built_js = build_arcade_js()
+
+        assert "function createFoleySynth()" in resolved
+        assert "function createFoleyEngine(initialMuted)" not in built_js
+        result = _run_arcade_node_scenario(
+            _full_arsenal_payload("standard"),
+            "canvas.dispatch('pointerdown', { clientX: 560, clientY: 220, button: 0 }); step(2);\n",
+            js_src=built_js,
+        )
+        assert result["state"]["phase"] == "playing"
+
+    def test_resolve_arcade_foley_falls_back_when_shared_module_absent(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "gamification.audio_foley", None)
+
+        resolved = _resolve_arcade_foley_js()
+
+        assert "function createFoleyEngine(initialMuted)" in resolved
+
+    def test_wave1_l_frontal_and_l_parietal_label_anchors_stay_well_separated_in_node(self):
+        result = _run_arcade_node_scenario(
+            _full_arsenal_payload("standard"),
+            (
+                "let minFrontalParietal = Infinity;\n"
+                "let minAnyLabelPair = Infinity;\n"
+                "for (let k = 0; k < 180; k += 1) {\n"
+                "  step(2, 33);\n"
+                "  const targets = parentElement.__qcArcadeState.targets;\n"
+                "  const lf = targets.find((t) => t.label === 'L Frontal');\n"
+                "  const lp = targets.find((t) => t.label === 'L Parietal');\n"
+                "  const dFp = Math.hypot(lf.labelX - lp.labelX, lf.labelY - lp.labelY);\n"
+                "  if (dFp < minFrontalParietal) minFrontalParietal = dFp;\n"
+                "  for (let i = 0; i < targets.length; i += 1) {\n"
+                "    for (let j = i + 1; j < targets.length; j += 1) {\n"
+                "      const d = Math.hypot(targets[i].labelX - targets[j].labelX, targets[i].labelY - targets[j].labelY);\n"
+                "      if (d < minAnyLabelPair) minAnyLabelPair = d;\n"
+                "    }\n"
+                "  }\n"
+                "}\n"
+                "parentElement.__qcArcadeState.minFrontalParietal = minFrontalParietal;\n"
+                "parentElement.__qcArcadeState.minAnyLabelPair = minAnyLabelPair;\n"
+            ),
+        )
+
+        assert result["state"]["minFrontalParietal"] >= 110.0
+        assert result["state"]["minAnyLabelPair"] >= 105.0
+
+    def test_all_five_waves_progress_and_render_frames_cleanly_in_node(self):
+        result = _run_arcade_node_scenario(
+            _full_arsenal_payload("standard"),
+            (
+                "const wavesSeen = new Set([parentElement.__qcArcadeState.wave]);\n"
+                "shell.dispatch('keydown', { key: '7' });\n"
+                "for (let guard = 0; guard < 12 && parentElement.__qcArcadeState.wave < 5; guard += 1) {\n"
+                "  step(1, 33);\n"
+                "  const t = parentElement.__qcArcadeState.targets.find((x) => x.corrupted);\n"
+                "  if (t) {\n"
+                "    canvas.dispatch('pointerdown', { clientX: t.x, clientY: t.y, button: 0 });\n"
+                "    canvas.dispatch('pointerup', { button: 0 });\n"
+                "  }\n"
+                "  step(60, 40);\n"
+                "  step(260, 50);\n"
+                "  wavesSeen.add(parentElement.__qcArcadeState.wave);\n"
+                "}\n"
+                "step(5, 33);\n"
+                "parentElement.__qcArcadeState.wavesSeen = Array.from(wavesSeen);\n"
+            ),
+        )
+
+        assert result["state"]["wavesSeen"] == [1, 2, 3, 4, 5]
+        assert result["state"]["bossHp"] is not None
+        assert result["state"]["bossHp"] > 0
 
 
 class TestPlaceholderPlugins:
