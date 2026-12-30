@@ -601,8 +601,27 @@ class TestStandaloneArcadeJavaScript:
         monkeypatch.setitem(sys.modules, "gamification.audio_foley", None)
 
         resolved = _resolve_arcade_foley_js()
+        built_js = build_arcade_js()
 
         assert "function createFoleyEngine(initialMuted)" in resolved
+        assert "AudioContext" not in resolved
+        payload = {**_full_arsenal_payload("standard"), "muted": False}
+        result = _run_arcade_node_scenario(
+            payload,
+            (
+                "shell.dispatch('keydown', { key: 'm' });\n"
+                "shell.dispatch('keydown', { key: 'm' });\n"
+                "shell.dispatch('keydown', { key: '3' });\n"
+                "const bad = parentElement.__qcArcadeState.targets.find((t) => t.corrupted);\n"
+                "canvas.dispatch('pointerdown', { clientX: bad.x, clientY: bad.y, button: 2 });\n"
+                "canvas.dispatch('pointerdown', { clientX: bad.x, clientY: bad.y, button: 0 });\n"
+                "canvas.dispatch('pointerup', { button: 0 });\n"
+                "step(2);\n"
+            ),
+            js_src=built_js,
+        )
+        assert result["state"]["phase"] == "playing"
+        assert result["state"]["score"] > 0
 
     def test_wave1_l_frontal_and_l_parietal_label_anchors_stay_well_separated_in_node(self):
         result = _run_arcade_node_scenario(

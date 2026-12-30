@@ -4,7 +4,7 @@ Separates the browser presentation bundle (``ARCADE_HTML``, ``ARCADE_CSS``,
 ``ARCADE_JS``) from Python progression, state, and Streamlit wiring in
 ``views.arcade_page``. Audio synthesis automatically reuses
 ``gamification.audio_foley.SHARED_AUDIO_FOLEY_JS`` when available, falling back
-to the embedded offline Web Audio synth otherwise.
+to a minimal silent no-op stub otherwise.
 """
 
 from __future__ import annotations
@@ -465,87 +465,16 @@ function measureTextSafe(c, text) {
 }
 """
 
-# Embedded offline Web Audio foley synth used when gamification.audio_foley is absent.
+# Minimal silent no-op fallback used only when gamification.audio_foley is absent.
 _FALLBACK_ARCADE_FOLEY_JS = """\
 function createFoleyEngine(initialMuted) {
-  let ctx = null;
   let muted = Boolean(initialMuted);
-
-  function ensureCtx() {
-    if (muted) return null;
-    if (!ctx && typeof window !== "undefined") {
-      const AudioCtor = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtor) {
-        try { ctx = new AudioCtor(); } catch (_err) { ctx = null; }
-      }
-    }
-    if (ctx && ctx.state === "suspended" && typeof ctx.resume === "function") {
-      try { ctx.resume(); } catch (_err) { /* ignore */ }
-    }
-    return ctx;
-  }
-
-  function tone(freqStart, freqEnd, dur, type, gainPeak, delaySec = 0) {
-    const ac = ensureCtx();
-    if (!ac) return;
-    const t0 = ac.currentTime + delaySec;
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = type || "sawtooth";
-    osc.frequency.setValueAtTime(Math.max(30, freqStart), t0);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), t0 + dur);
-    gain.gain.setValueAtTime(0.0001, t0);
-    gain.gain.linearRampToValueAtTime(gainPeak, t0 + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(gain);
-    gain.connect(ac.destination);
-    osc.start(t0);
-    osc.stop(t0 + dur + 0.02);
-  }
-
-  function noiseBurst(dur, gainPeak, cutoffHz = 900, delaySec = 0) {
-    const ac = ensureCtx();
-    if (!ac) return;
-    const t0 = ac.currentTime + delaySec;
-    const len = Math.max(1, Math.floor(ac.sampleRate * dur));
-    const buf = ac.createBuffer(1, len, ac.sampleRate);
-    const ch = buf.getChannelData(0);
-    for (let i = 0; i < len; i += 1) ch[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = ac.createBufferSource();
-    src.buffer = buf;
-    const flt = ac.createBiquadFilter();
-    flt.type = "lowpass";
-    flt.frequency.setValueAtTime(cutoffHz, t0);
-    const gain = ac.createGain();
-    gain.gain.setValueAtTime(gainPeak, t0);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    src.connect(flt);
-    flt.connect(gain);
-    gain.connect(ac.destination);
-    src.start(t0);
-  }
-
+  const noop = () => {};
   return {
     isMuted: () => muted,
     setMuted(val) { muted = Boolean(val); },
-    playWeapon(id) {
-      if (id === "pistol") { tone(380, 115, 0.09, "triangle", 0.14); noiseBurst(0.06, 0.12, 1850); }
-      else if (id === "rifle") { tone(265, 72, 0.08, "sawtooth", 0.15); noiseBurst(0.07, 0.16, 2250); }
-      else if (id === "sniper") { tone(195, 44, 0.24, "sawtooth", 0.20); noiseBurst(0.18, 0.20, 1450); }
-      else if (id === "bazooka") { tone(145, 40, 0.44, "sawtooth", 0.22); noiseBurst(0.40, 0.24, 650); }
-      else if (id === "tank") { tone(112, 30, 0.50, "square", 0.24); noiseBurst(0.44, 0.26, 460); }
-      else if (id === "torpedo") { tone(880, 620, 0.18, "sine", 0.14); tone(95, 38, 0.45, "triangle", 0.22, 0.12); noiseBurst(0.36, 0.20, 520, 0.12); }
-      else if (id === "f35") { tone(960, 210, 0.56, "sawtooth", 0.16); noiseBurst(0.58, 0.22, 1650); noiseBurst(0.44, 0.25, 450, 0.22); }
-    },
-    playHit(isCrit) {
-      if (isCrit) { tone(760, 1360, 0.12, "sine", 0.15); tone(1020, 1620, 0.14, "triangle", 0.12, 0.05); }
-      else { tone(540, 810, 0.06, "triangle", 0.10); }
-    },
-    playPenalty() { tone(180, 92, 0.18, "sawtooth", 0.15); },
-    playLocked() { tone(240, 175, 0.07, "square", 0.08); },
-    playScope(on) { tone(on ? 420 : 680, on ? 740 : 390, 0.08, "sine", 0.07); },
-    playWaveClear() { tone(523, 523, 0.10, "triangle", 0.12, 0); tone(659, 659, 0.10, "triangle", 0.12, 0.09); tone(784, 1046, 0.22, "triangle", 0.14, 0.18); },
-    close() { if (ctx && typeof ctx.close === "function") { try { ctx.close(); } catch (_err) { /* ignore */ } } ctx = null; },
+    playWeapon: noop, playHit: noop, playPenalty: noop,
+    playLocked: noop, playScope: noop, playWaveClear: noop, close: noop,
   };
 }
 """
@@ -3563,7 +3492,7 @@ export default function (component) {
 def _resolve_arcade_foley_js() -> str:
     """Return shared Web Audio foley JS from ``gamification.audio_foley`` when available.
 
-    Falls back cleanly to the embedded offline Arcade foley synth if
+    Falls back cleanly to the minimal silent no-op stub if
     ``gamification.audio_foley`` is not present or does not expose a non-empty
     ``SHARED_AUDIO_FOLEY_JS`` string.
     """

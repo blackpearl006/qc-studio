@@ -157,29 +157,32 @@ class TestSentinelModels:
             )
 
 
+_PREPROC_FACETS = ("Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity")
+
+
+def _preproc_ratings(**overrides: str) -> dict[str, str]:
+    ratings = {facet: "PASS" for facet in _PREPROC_FACETS}
+    ratings.update(overrides)
+    return ratings
+
+
 class TestPriorityWorkflowGrading:
     """Verify spatial & confidence-weighted grading across all 3 priority workflows."""
 
-    def test_preproc_focal_vs_catastrophic_and_weapons(self):
+    def test_preproc_focal_defect_grades_rifle_pistol_and_overkill_heavy_bulk(self):
         focal = _make_item(
             "pre_motion",
             qc_task="FS_preproc_workflow",
             core_facets=["Motion"],
             allow_whole_brain_bulk=False,
         )
+
         # Rifle hits focal Motion -> EXACT_PASS
         res_rifle = grade_sentinel_submission(
             focal,
             SentinelSubmission(
                 qc_task="FS_preproc_workflow",
-                ratings={
-                    "Motion": "FAIL",
-                    "Ringing": "PASS",
-                    "Aliasing": "PASS",
-                    "Cropped": "PASS",
-                    "Susceptibility": "PASS",
-                    "Inhomogeneity": "PASS",
-                },
+                ratings=_preproc_ratings(Motion="FAIL"),
                 weapon_classes_used=["rifle"],
                 submitted_confidence="high",
                 target_scope="region_or_facet",
@@ -207,7 +210,7 @@ class TestPriorityWorkflowGrading:
             SentinelSubmission(
                 qc_task="FS_preproc_workflow",
                 final_qc="FAIL",
-                ratings={k: "FAIL" for k in ("Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity")},
+                ratings={k: "FAIL" for k in _PREPROC_FACETS},
                 weapon_classes_used=["heavy_bulk"],
                 target_scope="whole_brain_bulk",
             ),
@@ -220,7 +223,7 @@ class TestPriorityWorkflowGrading:
             SentinelSubmission(
                 qc_task="FS_preproc_workflow",
                 final_qc="PASS",
-                ratings={k: "PASS" for k in ("Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity")},
+                ratings=_preproc_ratings(),
                 submitted_confidence="explicit_pass",
             ),
         )
@@ -237,7 +240,7 @@ class TestPriorityWorkflowGrading:
         )
         assert res_wrong.outcome == "WRONG_REGION_PARTIAL"
 
-        # Catastrophic unusable scan (allow_whole_brain_bulk=True) -> Heavy Bulk = EXACT_PASS
+    def test_preproc_catastrophic_defect_accepts_heavy_bulk_all_fail(self):
         catastrophic = _make_item(
             "pre_catastrophic",
             qc_task="FS_preproc_workflow",
@@ -249,12 +252,63 @@ class TestPriorityWorkflowGrading:
             SentinelSubmission(
                 qc_task="FS_preproc_workflow",
                 final_qc="FAIL",
-                ratings={k: "FAIL" for k in ("Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity")},
+                ratings={k: "FAIL" for k in _PREPROC_FACETS},
                 weapon_classes_used=["heavy_bulk"],
                 target_scope="whole_brain_bulk",
             ),
         )
         assert res_bulk_ok.outcome == "EXACT_PASS"
+        assert res_bulk_ok.core_recall == 1.0
+
+    def test_preproc_clean_scan_grades_all_clear_and_false_alarms(self):
+        clean = _make_item("pre_clean", qc_task="FS_preproc_workflow", expected_final_qc="PASS")
+
+        res_clear = grade_sentinel_submission(
+            clean,
+            SentinelSubmission(
+                qc_task="FS_preproc_workflow",
+                final_qc="PASS",
+                ratings=_preproc_ratings(),
+                submitted_confidence="explicit_pass",
+            ),
+        )
+        assert res_clear.outcome == "EXACT_PASS"
+
+        res_soft = grade_sentinel_submission(
+            clean,
+            SentinelSubmission(
+                qc_task="FS_preproc_workflow",
+                ratings=_preproc_ratings(Motion="UNCERTAIN"),
+                weapon_classes_used=["pistol"],
+                submitted_confidence="low",
+                target_scope="region_or_facet",
+            ),
+        )
+        assert res_soft.outcome == "SOFT_FALSE_ALARM"
+
+        res_false = grade_sentinel_submission(
+            clean,
+            SentinelSubmission(
+                qc_task="FS_preproc_workflow",
+                ratings=_preproc_ratings(Motion="FAIL"),
+                weapon_classes_used=["rifle"],
+                submitted_confidence="high",
+                target_scope="region_or_facet",
+            ),
+        )
+        assert res_false.outcome == "FALSE_ALARM"
+
+        res_severe = grade_sentinel_submission(
+            clean,
+            SentinelSubmission(
+                qc_task="FS_preproc_workflow",
+                final_qc="FAIL",
+                ratings={k: "FAIL" for k in _PREPROC_FACETS},
+                weapon_classes_used=["heavy_bulk"],
+                target_scope="whole_brain_bulk",
+            ),
+        )
+        assert res_severe.outcome == "SEVERE_FALSE_ALARM"
 
     def test_gold_pass_false_alarm_tiers(self):
         clean = _make_item("clean_scan", qc_task="FS_preproc_workflow", expected_final_qc="PASS")

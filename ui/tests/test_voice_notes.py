@@ -985,10 +985,9 @@ console.log("TIMEOUT_GUARD_OK");
 class TestTranscribeVoiceNotesScript:
     """Tests for scripts/transcribe_voice_notes.py batch STT and strict 15-col TSV backfill."""
 
-    def test_batch_transcription_dry_run_and_15_column_tsv_backfill(self, tmp_path: Path):
-        script_mod = _load_batch_script_module()
-
-        # 1. Create canonical 15-column *_qc_status.tsv (single + multi-facet records)
+    @staticmethod
+    def _seed_batch_workspace(tmp_path: Path) -> tuple[Path, VoiceNoteRouter]:
+        """Create canonical 15-col TSV + 1 real pending voice note + 1 Sentinel voice note."""
         tsv_path = tmp_path / "rater1_fsqc_all_tasks_qc_status.tsv"
         records = [
             QCRecord(
@@ -1016,7 +1015,6 @@ class TestTranscribeVoiceNotesScript:
         ]
         save_qc_results_to_csv(tsv_path, records)
 
-        # 2. Save one real pending voice note + one Sentinel segregated voice note
         router = VoiceNoteRouter(tmp_path)
         wav_bytes = _make_wav_bytes(duration_sec=0.3)
         real_ctx = VoiceSlotContext(
@@ -1041,23 +1039,32 @@ class TestTranscribeVoiceNotesScript:
         )
         router.route_audio(wav_bytes, context=real_ctx)
         router.route_audio(wav_bytes, context=sentinel_ctx)
+        return tsv_path, router
 
-        # 3. Dry run must not invoke backend or modify manifest/TSV
+    def test_batch_transcription_dry_run_leaves_manifest_and_tsv_unchanged(self, tmp_path: Path):
+        script_mod = _load_batch_script_module()
+        tsv_path, router = self._seed_batch_workspace(tmp_path)
         fake_backend = _GatedFakeBackend("Severe head motion during acquisition.")
         tsv_before = tsv_path.read_text(encoding="utf-8")
+
         dry_summary = script_mod.run_batch_transcription(
             tmp_path,
             backend=fake_backend,
             backfill_tsv=True,
             dry_run=True,
         )
+
         assert dry_summary.pending_found == 1
         assert dry_summary.transcribed == 0
         assert fake_backend.calls == []
         assert tsv_path.read_text(encoding="utf-8") == tsv_before
         assert read_voice_manifest(router.manifest_path)[0].status == "pending"
 
-        # 4. Real batch run + TSV backfill
+    def test_batch_transcription_updates_manifest_and_backfills_15_col_tsv(self, tmp_path: Path):
+        script_mod = _load_batch_script_module()
+        tsv_path, router = self._seed_batch_workspace(tmp_path)
+        fake_backend = _GatedFakeBackend("Severe head motion during acquisition.")
+
         summary = script_mod.run_batch_transcription(
             tmp_path,
             backend=fake_backend,
@@ -1078,7 +1085,7 @@ class TestTranscribeVoiceNotesScript:
         assert manifest_rows[0].backfilled is True
         assert [p for p in router.voice_notes_dir.iterdir() if p.name.endswith(".tmp")] == []
 
-        # Verify strict 15-column TSV schema preserved!
+        # Verify strict 15-column TSV schema preserved and Sentinel-only sub-02 untouched
         df_after = pd.read_csv(tsv_path, sep="\t", dtype=str, keep_default_na=False)
         assert list(df_after.columns) == script_mod.EXPECTED_TSV_COLUMNS
         assert len(df_after.columns) == 15
@@ -1089,10 +1096,9 @@ class TestTranscribeVoiceNotesScript:
             "Existing manual note | Severe head motion during acquisition.",
             "Existing manual note | Severe head motion during acquisition.",
         ]
-        # sub-02 had only a Sentinel voice note and MUST remain untouched!
         assert sub02_notes == ["", ""]
 
-        # 5. Idempotent re-run must not duplicate notes or re-transcribe
+        # Idempotent re-run must not duplicate notes or re-transcribe
         rerun_summary = script_mod.run_batch_transcription(
             tmp_path,
             backend=fake_backend,
