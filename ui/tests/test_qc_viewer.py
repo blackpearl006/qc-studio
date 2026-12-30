@@ -123,16 +123,16 @@ class TestCleanFilename:
         assert mock_render.call_count == 3
 
     def test_unique_montage_tab_names_disambiguate_collisions(self):
-        """Different montage files with the same cleaned basename should still get unique visible tab names."""
+        """Different montage files with the same cleaned basename should disambiguate via parent directory."""
         keys = [
             "screenshots_sub-CMH0001_sub-CMH0001_png",
             "skullstrip_sub-CMH0001_sub-CMH0001_png",
             "surfaces_sub-CMH0001_sub-CMH0001_png",
         ]
         assert qc_viewer_module._unique_montage_tab_names(keys) == [
-            "sub-CMH0001",
-            "sub-CMH0001 (2)",
-            "sub-CMH0001 (3)",
+            "screenshots / sub-CMH0001",
+            "skullstrip / sub-CMH0001",
+            "surfaces / sub-CMH0001",
         ]
 
     def test_build_montage_display_data_keeps_combined_and_individual_tabs(self, tmp_path):

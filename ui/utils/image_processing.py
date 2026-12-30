@@ -6,8 +6,10 @@ as well as creating aspect-ratio-safe grid montages.
 
 from collections import Counter
 from io import BytesIO
+import math
 from pathlib import Path
 import re
+import statistics
 from typing import Optional
 
 from PIL import Image, ImageChops, ImageOps
@@ -275,6 +277,69 @@ def auto_crop_svg_viewbox(
     return svg_text[: svg_match.start()] + new_root_tag + svg_text[svg_match.end() :]
 
 
+def _pack_mixed_aspect_banner_montage(
+    regular_images: list[Image.Image],
+    banner_images: list[Image.Image],
+    *,
+    padding: int,
+    bg_color: tuple[int, int, int],
+    max_rows: Optional[int],
+    max_cols: Optional[int],
+) -> Image.Image:
+    """Pack regular tiles on top row(s) and ultra-wide banner tiles on full-width rows below."""
+    reg_cell_w = max(img.width for img in regular_images)
+    reg_cell_h = max(img.height for img in regular_images)
+    n_reg = len(regular_images)
+
+    col_limit = min(max_cols, n_reg) if max_cols else n_reg
+    if max_rows == 1:
+        reg_cols = max(1, col_limit)
+    else:
+        reg_cols = max(1, min(col_limit, max(2, math.ceil(math.sqrt(n_reg))) if n_reg > 1 else 1))
+    reg_rows = (n_reg + reg_cols - 1) // reg_cols
+
+    inner_width = reg_cols * reg_cell_w + max(0, reg_cols - 1) * padding
+
+    # Fit regular tiles into uniform regular cells (preserving exact aspect ratio).
+    fitted_regular: list[Image.Image] = []
+    for img in regular_images:
+        tile = img.convert("RGB") if img.mode != "RGB" else img
+        if tile.width != reg_cell_w or tile.height != reg_cell_h:
+            tile = ImageOps.contain(tile, (reg_cell_w, reg_cell_h), method=Image.Resampling.LANCZOS)
+        fitted_regular.append(tile)
+
+    # Fit each ultra-wide banner tile cleanly across the full canvas inner width without upscaling.
+    fitted_banners: list[Image.Image] = []
+    for img in banner_images:
+        tile = img.convert("RGB") if img.mode != "RGB" else img
+        if tile.width > inner_width:
+            scaled_h = max(1, round(tile.height * (inner_width / tile.width)))
+            tile = tile.resize((inner_width, scaled_h), Image.Resampling.LANCZOS)
+        fitted_banners.append(tile)
+
+    reg_block_h = reg_rows * reg_cell_h + max(0, reg_rows - 1) * padding
+    banner_block_h = sum(b.height for b in fitted_banners) + len(fitted_banners) * padding
+    total_width = inner_width + 2 * padding
+    total_height = padding + reg_block_h + banner_block_h + padding
+
+    montage = Image.new("RGB", (total_width, total_height), bg_color)
+
+    for idx, tile in enumerate(fitted_regular):
+        r = idx // reg_cols
+        c = idx % reg_cols
+        x = padding + c * (reg_cell_w + padding) + (reg_cell_w - tile.width) // 2
+        y = padding + r * (reg_cell_h + padding) + (reg_cell_h - tile.height) // 2
+        montage.paste(tile, (x, y))
+
+    cursor_y = padding + reg_block_h + padding
+    for banner in fitted_banners:
+        x = padding + (inner_width - banner.width) // 2
+        montage.paste(banner, (x, cursor_y))
+        cursor_y += banner.height + padding
+
+    return montage
+
+
 def create_grid_montage(
     images,
     padding=10,
@@ -354,9 +419,42 @@ def create_grid_montage(
     images = loaded_images
     effective_bg_color = _detect_dominant_bg_color(images, default=bg_color) if auto_bg_color else bg_color
 
-    # Find target size for individual images (use max dimensions from all images)
-    max_width = max(img.width for img in images)
-    max_height = max(img.height for img in images)
+    # Mixed-aspect packing for preserve_aspect_ratio=True when not forced to a single column:
+    # prevents ultra-wide strips (e.g., 7200x800 hypothalamus) from inflating every cell
+    # or squishing adjacent 4:3 volumetric tiles into a tiny strip.
+    if preserve_aspect_ratio and len(images) >= 2 and max_cols != 1:
+        aspects = [img.width / max(1, img.height) for img in images]
+        min_ar = min(aspects)
+        max_ar = max(aspects)
+        if max_ar / max(min_ar, 1e-6) >= 2.5:
+            median_ar = statistics.median(aspects)
+            banner_threshold = max(3.5, 2.2 * median_ar)
+            banner_imgs = [img for img, ar in zip(images, aspects) if ar >= banner_threshold]
+            regular_imgs = [img for img, ar in zip(images, aspects) if ar < banner_threshold]
+            if banner_imgs and regular_imgs:
+                return _pack_mixed_aspect_banner_montage(
+                    regular_imgs,
+                    banner_imgs,
+                    padding=padding,
+                    bg_color=effective_bg_color,
+                    max_rows=max_rows,
+                    max_cols=max_cols,
+                )
+
+    # Find target size for individual images.
+    # For non-banner mixed-aspect inputs under preserve_aspect_ratio=True (and multi-col),
+    # use median cell dimensions so extreme outliers do not shrink normal tiles.
+    if preserve_aspect_ratio and len(images) >= 2 and max_cols != 1:
+        aspects = [img.width / max(1, img.height) for img in images]
+        if max(aspects) / max(min(aspects), 1e-6) >= 2.5:
+            max_width = max(1, int(round(statistics.median(img.width for img in images))))
+            max_height = max(1, int(round(statistics.median(img.height for img in images))))
+        else:
+            max_width = max(img.width for img in images)
+            max_height = max(img.height for img in images)
+    else:
+        max_width = max(img.width for img in images)
+        max_height = max(img.height for img in images)
 
     # Calculate optimal grid dimensions for aspect ratio close to 1
     # considering both the number of images AND their inherent aspect ratio

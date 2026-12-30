@@ -889,7 +889,7 @@ def _display_montage_settings() -> None:
                 step=1,
                 help="Maximum number of rows in the montage grid",
             )
-            use_auto_rows = st.checkbox("Auto-calculate rows", value=(current_rows is None))
+            use_auto_rows = st.checkbox("Auto rows", value=(current_rows is None))
 
         with col2:
             current_cols = SessionManager.get_montage_max_cols()
@@ -901,7 +901,7 @@ def _display_montage_settings() -> None:
                 step=1,
                 help="Maximum number of columns in the montage grid",
             )
-            use_auto_cols = st.checkbox("Auto-calculate columns", value=(current_cols is None))
+            use_auto_cols = st.checkbox("Auto cols", value=(current_cols is None))
 
         use_auto_crop = st.checkbox(
             "Auto-crop empty borders",

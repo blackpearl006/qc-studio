@@ -1005,3 +1005,200 @@ def test_core_voice_note_fallback_renders_and_routes_when_enabled(tmp_path):
         assert result is not None
         assert result.is_sentinel is False
         assert result.audio_path is not None and result.audio_path.is_file()
+
+
+# ---------------------------------------------------------------------------
+# 11. Loop 1 Sentinel Blindness & Final-Scan Debrief Regressions
+# ---------------------------------------------------------------------------
+
+
+def test_pagination_header_blinded_during_active_probe_never_renders_page_2_of_1(tmp_path):
+    from components import qc_viewer
+
+    written: list[str] = []
+    with _session_state_ctx():
+        # Classic non-sentinel session renders standard "Page X of Y"
+        with patch.object(qc_viewer.st, "write", side_effect=lambda msg: written.append(str(msg))):
+            qc_viewer._display_qc_pagination_header(1, 3)
+        assert written[-1] == "**Page 1 of 3**"
+
+        # Active Sentinel probe on single-subject session (current_page=2 > total_participants=1)
+        SessionManager.add_qc_record(
+            QCRecord(
+                participant_id="sub-CMH0001",
+                session_id="ses-01",
+                qc_task="FS_preproc_workflow",
+                pipeline="fsqc",
+                rater_id="alice",
+                final_qc="PASS",
+            )
+        )
+        _mount_active_probe(tmp_path)
+        with patch.object(qc_viewer.st, "write", side_effect=lambda msg: written.append(str(msg))):
+            qc_viewer._display_qc_pagination_header(2, 1)
+        assert "Page 2 of 1" not in written[-1]
+        assert written[-1] == "**Reviewed: 1 / 1**"
+
+
+def test_prepare_sanitized_probe_assets_inherits_session_montage_grid(tmp_path):
+    from sentinel.sanitizer import prepare_sanitized_probe_assets
+
+    paths: list[str] = []
+    for idx in range(4):
+        p = tmp_path / f"surf_{idx}.png"
+        Image.new("RGB", (200, 150), color=(30 + idx * 10, 60, 90)).save(p)
+        paths.append(str(p))
+
+    item = SentinelItem(
+        sentinel_id="sent_surf_grid",
+        pipeline="fsqc",
+        qc_task="FS_surface_workflow",
+        difficulty="obvious",
+        assets=SentinelAssets(montage_paths=paths),
+        ground_truth=SentinelGroundTruth(expected_final_qc="FAIL"),
+    )
+
+    with _session_state_ctx():
+        # Default SessionManager grid is 1x4 -> horizontal strip (width >> height)
+        SessionManager.set_montage_max_rows(1)
+        SessionManager.set_montage_max_cols(4)
+        san_1x4 = prepare_sanitized_probe_assets(item, "sub-ED73", asset_root=tmp_path)
+        img_1x4 = san_1x4["montage_data"]["montage"]["content"]
+        assert img_1x4.size == (4 * 200 + 50, 150 + 20)
+
+        # Custom SessionManager 2x2 grid -> 2x2 layout
+        SessionManager.set_montage_max_rows(2)
+        SessionManager.set_montage_max_cols(2)
+        san_2x2 = prepare_sanitized_probe_assets(item, "sub-ED73", asset_root=tmp_path)
+        img_2x2 = san_2x2["montage_data"]["montage"]["content"]
+        assert img_2x2.size == (2 * 200 + 30, 2 * 150 + 30)
+
+
+def test_congratulations_page_renders_last_sentinel_debrief_card_on_final_scan_miss(tmp_path):
+    from views import congratulations_page
+
+    manifest = _make_manifest(tmp_path)
+    sentinel_item = manifest.sentinels[0]
+    attempt = SentinelAttemptRecord(
+        attempt_id="att_final_miss",
+        slot_token="tok_final",
+        sentinel_id=sentinel_item.sentinel_id,
+        rater_id="alice",
+        qc_session_id="sess01",
+        pipeline="fsqc",
+        qc_task="FS_preproc_workflow",
+        difficulty="obvious",
+        expected_final_qc="FAIL",
+        submitted_final_qc="PASS",
+        points_delta=-85,
+        coins_delta=-70,
+        score_after=-85,
+        outcome="MISS",
+        fsm_state_after="WATCH",
+    )
+
+    mock_st = MagicMock()
+    mock_st.session_state = {}
+    mock_st.columns.side_effect = _columns_side_effect
+    mock_st.button.return_value = False
+
+    with (
+        patch.object(congratulations_page, "st", mock_st),
+        patch("managers.session_manager.st", mock_st),
+    ):
+        SessionManager.init_session_state()
+        SessionManager.set_rater_id("alice")
+        profile = RaterProfile(rater_id="alice")
+        profile.calibration.total_sentinels_seen = 1
+        SessionManager.set_gamification_profile(profile)
+        mock_st.session_state["_sentinel_last_feedback"] = {
+            "attempt": attempt,
+            "sentinel": sentinel_item,
+            "toast_message": None,
+        }
+
+        congratulations_page.show_congratulations_page(
+            qc_task="FS_preproc_workflow",
+            out_dir=str(tmp_path),
+            total_participants=1,
+            drop_duplicates=True,
+            cohort_complete=True,
+            qc_tasks=["FS_preproc_workflow"],
+            qc_pipeline="fsqc",
+        )
+
+    subheaders = [call.args[0] for call in mock_st.subheader.call_args_list if call.args]
+    assert any("Last Calibration Check Debrief" in h for h in subheaders)
+    error_msgs = [call.args[0] for call in mock_st.error.call_args_list if call.args]
+    assert any("Missed Defect" in m and "Gold standard: `FAIL`" in m for m in error_msgs)
+    markdown_msgs = [call.args[0] for call in mock_st.markdown.call_args_list if call.args]
+    assert any("Motion ghosting missed" in m for m in markdown_msgs)
+
+
+def test_congratulations_page_renders_last_sentinel_debrief_card_on_final_scan_pass(tmp_path):
+    from views import congratulations_page
+
+    mock_st = MagicMock()
+    mock_st.session_state = {}
+    mock_st.columns.side_effect = _columns_side_effect
+    mock_st.button.return_value = False
+
+    with (
+        patch.object(congratulations_page, "st", mock_st),
+        patch("managers.session_manager.st", mock_st),
+    ):
+        SessionManager.init_session_state()
+        SessionManager.set_rater_id("alice")
+        profile = RaterProfile(rater_id="alice")
+        profile.calibration.total_sentinels_seen = 1
+        profile.calibration.total_sentinels_passed = 1
+        SessionManager.set_gamification_profile(profile)
+        SessionManager.set_sentinel_pending_toast("Calibration Check Passed! +25 pts · +50 coins")
+
+        congratulations_page.show_congratulations_page(
+            qc_task="FS_preproc_workflow",
+            out_dir=str(tmp_path),
+            total_participants=1,
+            drop_duplicates=True,
+            cohort_complete=True,
+            qc_tasks=["FS_preproc_workflow"],
+            qc_pipeline="fsqc",
+        )
+
+    subheaders = [call.args[0] for call in mock_st.subheader.call_args_list if call.args]
+    assert any("Last Calibration Check Debrief" in h for h in subheaders)
+    success_msgs = [call.args[0] for call in mock_st.success.call_args_list if call.args]
+    assert any("Calibration Check Passed!" in m for m in success_msgs)
+
+
+def test_congratulations_page_omits_sentinel_debrief_when_no_sentinels_seen(tmp_path):
+    from views import congratulations_page
+
+    mock_st = MagicMock()
+    mock_st.session_state = {}
+    mock_st.columns.side_effect = _columns_side_effect
+    mock_st.button.return_value = False
+
+    with (
+        patch.object(congratulations_page, "st", mock_st),
+        patch("managers.session_manager.st", mock_st),
+    ):
+        SessionManager.init_session_state()
+        SessionManager.set_rater_id("alice")
+        profile = RaterProfile(rater_id="alice")
+        profile.calibration.total_sentinels_seen = 0
+        SessionManager.set_gamification_profile(profile)
+        mock_st.session_state["_sentinel_last_feedback"] = {"toast_message": "Stale toast"}
+
+        congratulations_page.show_congratulations_page(
+            qc_task="FS_preproc_workflow",
+            out_dir=str(tmp_path),
+            total_participants=1,
+            drop_duplicates=True,
+            cohort_complete=True,
+            qc_tasks=["FS_preproc_workflow"],
+            qc_pipeline="fsqc",
+        )
+
+    subheaders = [call.args[0] for call in mock_st.subheader.call_args_list if call.args]
+    assert not any("Last Calibration Check Debrief" in h for h in subheaders)

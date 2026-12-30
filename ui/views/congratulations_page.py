@@ -69,6 +69,99 @@ def _resolve_congrats_export_file_path(
     return Path(_default_congrats_export_path(out_dir, rater_id, qc_pipeline=qc_pipeline, qc_task=qc_task))
 
 
+_DEBRIEF_OUTCOME_LEVELS: dict[str, tuple[str, str]] = {
+    "EXACT_PASS": ("Exact Calibration Match", "success"),
+    "CAUTIOUS_MATCH": ("Cautious Match", "info"),
+    "LOCALIZATION_PARTIAL": ("Partial Localization Match", "warning"),
+    "OVERKILL_PARTIAL_MISS": ("Overkill Warning", "warning"),
+    "WRONG_REGION_PARTIAL": ("Wrong Region", "warning"),
+    "SOFT_FALSE_ALARM": ("Soft False Alarm", "warning"),
+    "FALSE_ALARM": ("False Alarm", "error"),
+    "SEVERE_FALSE_ALARM": ("Severe False Alarm", "error"),
+    "MISS": ("Missed Defect", "error"),
+}
+
+
+def _render_last_sentinel_debrief_card() -> bool:
+    """Render a compact debrief card for the most recent Sentinel check when ``sentinels_seen > 0``."""
+    profile = SessionManager.get_gamification_profile()
+    calib = getattr(profile, "calibration", None)
+    sentinels_seen = int(getattr(calib, "total_sentinels_seen", 0) or 0)
+    if sentinels_seen <= 0:
+        engine = SessionManager.get_sentinel_engine()
+        if engine is not None:
+            sentinels_seen = max(sentinels_seen, len(getattr(engine, "attempts", ()) or ()))
+    if sentinels_seen <= 0:
+        return False
+
+    last_feedback = st.session_state.get("_sentinel_last_feedback")
+    pending_teaching = SessionManager.get_sentinel_pending_teaching()
+    pending_toast = SessionManager.get_sentinel_pending_toast()
+
+    attempt = None
+    sentinel_item = None
+    toast_msg = None
+
+    if isinstance(last_feedback, dict):
+        attempt = last_feedback.get("attempt")
+        sentinel_item = last_feedback.get("sentinel")
+        toast_msg = last_feedback.get("toast_message")
+    if attempt is None and isinstance(pending_teaching, dict):
+        attempt = pending_teaching.get("attempt")
+        sentinel_item = pending_teaching.get("sentinel")
+    if not toast_msg and isinstance(pending_toast, str) and pending_toast.strip():
+        toast_msg = pending_toast.strip()
+
+    if attempt is None and not toast_msg:
+        return False
+
+    st.subheader("🎯 Last Calibration Check Debrief")
+    if attempt is not None:
+        outcome = str(getattr(attempt, "outcome", None) or (attempt.get("outcome") if isinstance(attempt, dict) else "EVALUATED"))
+        difficulty = str(getattr(attempt, "difficulty", None) or (attempt.get("difficulty") if isinstance(attempt, dict) else "moderate"))
+        qc_task_name = str(getattr(attempt, "qc_task", None) or (attempt.get("qc_task") if isinstance(attempt, dict) else ""))
+        expected_qc = str(getattr(attempt, "expected_final_qc", None) or (attempt.get("expected_final_qc") if isinstance(attempt, dict) else "—"))
+        submitted_qc = str(
+            getattr(attempt, "submitted_final_qc", None) or (attempt.get("submitted_final_qc") if isinstance(attempt, dict) else None) or "(unrated)"
+        )
+        points_delta = int(getattr(attempt, "points_delta", 0) if not isinstance(attempt, dict) else attempt.get("points_delta", 0))
+        coins_delta = int(getattr(attempt, "coins_delta", 0) if not isinstance(attempt, dict) else attempt.get("coins_delta", 0))
+        fsm_after = str(getattr(attempt, "fsm_state_after", None) or (attempt.get("fsm_state_after") if isinstance(attempt, dict) else "CALIBRATED"))
+
+        label, level = _DEBRIEF_OUTCOME_LEVELS.get(outcome, (outcome, "info"))
+        banner_fn = getattr(st, level, st.info)
+        task_suffix = f" · Task: `{qc_task_name}`" if qc_task_name else ""
+        banner_fn(
+            f"**{label}** (`{difficulty}`{task_suffix}) — Your verdict: `{submitted_qc}` · Gold standard: `{expected_qc}` "
+            f"· Score `{points_delta:+d}` · Coins `{coins_delta:+d}` · Standing: `{fsm_after}`"
+        )
+
+        teaching = getattr(sentinel_item, "teaching", None) if sentinel_item is not None else None
+        headline = str(getattr(teaching, "headline", "") or "").strip()
+        explanation = str(getattr(teaching, "explanation", "") or "").strip()
+        tip = str(getattr(teaching, "remediation_tip", "") or "").strip()
+        if headline:
+            st.markdown(f"**Takeaway:** {headline}")
+        if explanation:
+            st.write(explanation)
+        if tip:
+            st.caption(f"Tip: {tip}")
+
+        voice_txt = str(getattr(attempt, "voice_note_transcript", "") or "").strip()
+        written_txt = str(getattr(attempt, "notes", "") or "").strip()
+        if voice_txt:
+            st.caption(f'Walkie-Talkie note: "{voice_txt}"')
+        elif written_txt:
+            st.caption(f'Note: "{written_txt}"')
+    elif toast_msg:
+        st.success(f"**Calibration Check Passed:** {toast_msg}")
+
+    # Clear pending one-shot triggers once rendered in final debrief.
+    SessionManager.set_sentinel_pending_teaching(None)
+    SessionManager.set_sentinel_pending_toast(None)
+    return True
+
+
 def show_congratulations_page(
     qc_task: str,
     out_dir: str,
@@ -204,9 +297,13 @@ def show_congratulations_page(
             )
             host.render_slot(recap_ctx)
 
+        _render_last_sentinel_debrief_card()
+
         if st.button("🎮 Play Standalone Arcade", key="congrats_open_arcade_btn"):
             SessionManager.set_gamification_view_mode("arcade")
             st.rerun()
+    else:
+        _render_last_sentinel_debrief_card()
     if pending := st.session_state.pop("_pending_export_msg", None):
         kind, msg = pending
         (st.success if kind == "success" else st.info)(msg)

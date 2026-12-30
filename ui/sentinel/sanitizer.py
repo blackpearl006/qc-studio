@@ -471,6 +471,34 @@ def is_lr_flip_allowed_for_sentinel(sentinel: SentinelItem) -> bool:
     return True
 
 
+_UNSET: Any = object()
+
+
+def _resolve_session_montage_grid(
+    max_montage_rows: Any,
+    max_montage_cols: Any,
+) -> tuple[Optional[int], Optional[int]]:
+    """Resolve montage grid ceilings, inheriting ``SessionManager`` settings when omitted."""
+    rows = max_montage_rows
+    cols = max_montage_cols
+    if rows is _UNSET or cols is _UNSET:
+        try:
+            from managers.session_manager import SessionManager
+
+            if rows is _UNSET:
+                session_rows = SessionManager.get_montage_max_rows()
+                rows = int(session_rows) if isinstance(session_rows, int) and not isinstance(session_rows, bool) else None
+            if cols is _UNSET:
+                session_cols = SessionManager.get_montage_max_cols()
+                cols = int(session_cols) if isinstance(session_cols, int) and not isinstance(session_cols, bool) else None
+        except Exception:
+            if rows is _UNSET:
+                rows = None
+            if cols is _UNSET:
+                cols = None
+    return (rows, cols)
+
+
 def prepare_sanitized_probe_assets(
     sentinel: SentinelItem,
     presentation_alias: str,
@@ -478,6 +506,8 @@ def prepare_sanitized_probe_assets(
     stealth_mode: StealthMode = "semi_blind",
     applied_transforms: Optional[Sequence[str]] = None,
     auto_crop: bool = False,
+    max_montage_rows: Any = _UNSET,
+    max_montage_cols: Any = _UNSET,
     asset_root: Optional[Path] = None,
     cohort_iqm_df: Optional[pd.DataFrame] = None,
 ) -> dict[str, Any]:
@@ -489,6 +519,8 @@ def prepare_sanitized_probe_assets(
         stealth_mode: ``'semi_blind'`` or ``'strict_blind'``.
         applied_transforms: Validated list of visual reuse transforms.
         auto_crop: Whether to auto-crop 2D montages in memory.
+        max_montage_rows: Optional montage grid row ceiling; inherits ``SessionManager`` when omitted.
+        max_montage_cols: Optional montage grid column ceiling; inherits ``SessionManager`` when omitted.
         asset_root: Optional base directory for resolving relative asset paths.
         cohort_iqm_df: Optional cohort IQM table for in-memory violin injection.
 
@@ -518,6 +550,7 @@ def prepare_sanitized_probe_assets(
             mri_data[f"{prefix}_mri_image_bytes"] = sanitize_nifti_bytes(path, allow_lr_flip=False)
             mri_data[f"{prefix}_mri_virtual_name"] = f"{presentation_alias}_{prefix}.nii.gz"
 
+    eff_rows, eff_cols = _resolve_session_montage_grid(max_montage_rows, max_montage_cols)
     forbidden_tokens = [sentinel.sentinel_id]
     montage_data, virtual_captions = build_sanitized_montage_data(
         sentinel.assets.montage_paths,
@@ -526,6 +559,8 @@ def prepare_sanitized_probe_assets(
         forbidden_tokens=forbidden_tokens,
         apply_lr_flip=apply_lr_flip,
         auto_crop=auto_crop,
+        max_montage_rows=eff_rows,
+        max_montage_cols=eff_cols,
         asset_root=asset_root,
     )
 

@@ -217,6 +217,63 @@ def parse_args(args=None):
     return parsed
 
 
+def _resolve_qc_json_path(raw_qc_json: str, ui_dir: str) -> str:
+    """Resolve ``--qc_json`` checking CWD/absolute path first, then ``ui_dir`` fallback."""
+    direct_candidate = Path(raw_qc_json).expanduser()
+    if direct_candidate.is_file():
+        return str(direct_candidate.resolve())
+    return os.path.join(ui_dir, raw_qc_json)
+
+
+def _discover_sessions_from_filesystem(dataset_dir: str | Path | None) -> list[str] | None:
+    """Lightweight fallback to discover BIDS ``ses-*`` subdirectories without ``pybids``."""
+    if not dataset_dir:
+        return None
+    root = Path(dataset_dir).expanduser()
+    if not root.is_dir():
+        return None
+
+    found: set[str] = set()
+
+    for candidate_root in (root, root / "bids"):
+        if not candidate_root.is_dir():
+            continue
+        try:
+            for entry in candidate_root.iterdir():
+                if not entry.is_dir() or entry.is_symlink() or entry.name.startswith("."):
+                    continue
+                if entry.name.startswith("ses-") and len(entry.name) > 4:
+                    found.add(normalize_session_id_bids(entry.name))
+                elif entry.name.startswith("sub-"):
+                    for child in entry.iterdir():
+                        if child.is_dir() and not child.is_symlink() and child.name.startswith("ses-") and len(child.name) > 4:
+                            found.add(normalize_session_id_bids(child.name))
+        except OSError:
+            continue
+
+    if not found:
+
+        def _scan_bounded(base: Path, depth: int, max_depth: int) -> None:
+            if depth > max_depth:
+                return
+            try:
+                entries = list(base.iterdir())
+            except OSError:
+                return
+            for entry in entries:
+                if not entry.is_dir() or entry.is_symlink() or entry.name.startswith("."):
+                    continue
+                if entry.name.startswith("ses-") and len(entry.name) > 4:
+                    found.add(normalize_session_id_bids(entry.name))
+                    continue
+                if depth < max_depth:
+                    _scan_bounded(entry, depth + 1, max_depth)
+
+        _scan_bounded(root, 0, max_depth=4)
+
+    return sorted(found) if found else None
+
+
 def get_cli_run_context():
     """Paths and counts from CLI args.
 
@@ -267,15 +324,21 @@ def get_cli_run_context():
         }
 
     ui_dir = os.path.dirname(os.path.abspath(__file__))
-    qc_config_path = os.path.join(ui_dir, args.qc_json)
+    qc_config_path = _resolve_qc_json_path(args.qc_json, ui_dir)
     session_ids = parse_session_list(args.session_list)
     if session_ids is None:
-        from bids import BIDSLayout
+        bids_sessions: list[str] | None = None
+        try:
+            from bids import BIDSLayout
 
-        layout = BIDSLayout(args.dataset_dir, validate=False)
-        bids_sessions = layout.get_sessions()
+            layout = BIDSLayout(args.dataset_dir, validate=False)
+            raw_sessions = layout.get_sessions()
+            if raw_sessions:
+                bids_sessions = [normalize_session_id_bids(s) for s in raw_sessions]
+        except ImportError:
+            bids_sessions = _discover_sessions_from_filesystem(args.dataset_dir)
         if bids_sessions:
-            session_ids = [normalize_session_id_bids(s) for s in bids_sessions]
+            session_ids = bids_sessions
             print(
                 f"No --session_list given, using sessions found in dataset: {session_ids}",
                 file=sys.stderr,
@@ -382,10 +445,14 @@ def _init_gamification_runtime(
     if rater_id and (host.is_active or arcade_only):
         current_profile = SessionManager.get_gamification_profile()
         hydrated_rater_key = "_gamification_profile_hydrated_rater"
+        active_plugin_id = host.plugin.metadata.plugin_id if host.is_active else "none"
         if current_profile is None or st.session_state.get(hydrated_rater_key) != rater_id:
             try:
                 store = RaterProfileStore(profile_dir) if profile_dir else RaterProfileStore.for_output_dir(out_dir)
                 profile = store.load(rater_id, rater_id_display=SessionManager.get_rater_id_display())
+                if host.is_active and active_plugin_id and active_plugin_id != "none" and profile.preferences.plugin_id != active_plugin_id:
+                    profile.preferences.plugin_id = active_plugin_id
+                    profile = store.save(profile)
                 SessionManager.set_gamification_profile(profile)
                 SessionManager.set_gamification_panel_ratio(profile.preferences.panel_ratio)
                 SessionManager.set_montage_auto_crop(profile.preferences.auto_crop)
@@ -393,6 +460,14 @@ def _init_gamification_runtime(
                 st.session_state[hydrated_rater_key] = rater_id
             except Exception as exc:  # noqa: BLE001
                 host.record_warning(f"Failed to hydrate rater profile for {rater_id!r}: {exc}")
+        elif host.is_active and active_plugin_id and active_plugin_id != "none" and current_profile.preferences.plugin_id != active_plugin_id:
+            try:
+                store = RaterProfileStore(profile_dir) if profile_dir else RaterProfileStore.for_output_dir(out_dir)
+                current_profile.preferences.plugin_id = active_plugin_id
+                persisted = store.save(current_profile)
+                SessionManager.set_gamification_profile(persisted)
+            except Exception as exc:  # noqa: BLE001
+                host.record_warning(f"Failed to persist plugin_id for {rater_id!r}: {exc}")
 
     # Emit SessionStartedEvent once per session when active
     if host.is_active and SessionManager.is_landing_page_complete() and not st.session_state.get(SESSION_KEYS["gamification_session_started"]):

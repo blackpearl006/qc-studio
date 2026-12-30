@@ -504,6 +504,20 @@ def _commit_active_sentinel_probe(
     _persist_rater_profile(profile, eff_out_dir)
     SessionManager.sync_sentinel_state_from_controller()
 
+    if eval_bundle.attempts or eval_bundle.teaching_payload is not None or eval_bundle.toast_message:
+        primary_attempt = (
+            eval_bundle.teaching_payload.get("attempt")
+            if isinstance(eval_bundle.teaching_payload, dict) and eval_bundle.teaching_payload.get("attempt") is not None
+            else (eval_bundle.attempts[0] if eval_bundle.attempts else None)
+        )
+        primary_sentinel = eval_bundle.teaching_payload.get("sentinel") if isinstance(eval_bundle.teaching_payload, dict) else None
+        st.session_state["_sentinel_last_feedback"] = {
+            "attempt": primary_attempt,
+            "sentinel": primary_sentinel,
+            "toast_message": eval_bundle.toast_message,
+            "teaching_payload": eval_bundle.teaching_payload,
+        }
+
     if eval_bundle.teaching_payload is not None:
         SessionManager.set_sentinel_pending_teaching(eval_bundle.teaching_payload)
         if SessionManager.is_autoplay_enabled():
@@ -880,18 +894,61 @@ def _save_current_page_qc_state(
     _record_all_qc_tasks(participant_id, session_id, qc_pipeline, qc_tasks)
 
 
+def _extract_montage_parent_context(key: str, base_label: str) -> str:
+    """Extract a concise parent-directory label from an internal montage key for collision disambiguation."""
+    key_str = str(key or "").strip()
+    if not key_str:
+        return ""
+    if "/" in key_str or "\\" in key_str:
+        parts = [part for part in Path(key_str).parent.parts if part and part not in {"/", "\\", "."}]
+        meaningful = [part for part in parts if not part.startswith("sub-") and part != base_label]
+        if meaningful:
+            return meaningful[-1]
+        return parts[-1] if parts else ""
+
+    stem = re.sub(r"_(svg|png|jpeg)$", "", key_str)
+    prefix = ""
+    if base_label:
+        suffix_token = f"_{base_label}"
+        if stem.endswith(suffix_token):
+            prefix = stem[: -len(suffix_token)]
+        elif base_label in stem:
+            prefix = stem.split(base_label, 1)[0].rstrip("_")
+    if not prefix:
+        return ""
+
+    tokens = [tok for tok in prefix.split("_") if tok]
+    meaningful = [tok for tok in tokens if not tok.startswith("sub-") and tok != base_label]
+    if meaningful:
+        return meaningful[-1]
+    return tokens[-1] if tokens else ""
+
+
 def _unique_montage_tab_names(image_keys: list[str]) -> list[str]:
-    """Ensure each montage tab label is unique even when several image keys normalize to the same cleaned basename."""
+    """Ensure each montage tab label is unique, disambiguating collisions via parent directory."""
+    base_labels = [_clean_filename(key) for key in image_keys]
+    base_totals: dict[str, int] = {}
+    for label in base_labels:
+        base_totals[label] = base_totals.get(label, 0) + 1
+
+    candidates: list[str] = []
+    for key, base_label in zip(image_keys, base_labels):
+        if base_totals[base_label] > 1:
+            parent_ctx = _extract_montage_parent_context(key, base_label)
+            if parent_ctx:
+                candidates.append(f"{parent_ctx} / {base_label}")
+                continue
+        candidates.append(base_label)
+
     labels: list[str] = []
     counts: dict[str, int] = {}
-    for key in image_keys:
-        label = _clean_filename(key)
-        count = counts.get(label, 0)
-        counts[label] = count + 1
+    for candidate in candidates:
+        count = counts.get(candidate, 0)
+        counts[candidate] = count + 1
         if count == 0:
-            labels.append(label)
+            labels.append(candidate)
         else:
-            labels.append(f"{label} ({count + 1})")
+            labels.append(f"{candidate} ({count + 1})")
     return labels
 
 
@@ -1196,53 +1253,58 @@ def _render_gamification_side_panel_body(
         except Exception:
             pass
 
+    active_plugin = getattr(host, "plugin", None)
+    embeds_controls = getattr(active_plugin, "embeds_panel_controls", False) is True
+
     # Live synced Flagged Regions chip tray + Two-Stage Confirm status
     flagged = _collect_flagged_regions_for_tasks(participant_id, session_id, qc_tasks)
     if flagged:
         chips = " ".join(f"`{target} ({val})`" for _, target, val in flagged[:16])
         more = f" +{len(flagged) - 16} more" if len(flagged) > 16 else ""
         st.markdown(f"**Flagged Regions ({len(flagged)}):** {chips}{more}")
-    elif SessionManager.is_page_confirmed():
-        st.success("✅ CONFIRMED ALL CLEAR (PASS)")
-    else:
-        st.info("🟢 STATUS: ALL CLEAR (PASS) — Pending Confirm")
+    elif not embeds_controls:
+        if SessionManager.is_page_confirmed():
+            st.success("✅ CONFIRMED ALL CLEAR (PASS)")
+        else:
+            st.info("🟢 STATUS: ALL CLEAR (PASS) — Pending Confirm")
 
-    # Dwell-gated explicit Confirm All-Clear & Next control
-    current_page = SessionManager.get_current_page()
-    _, next_page = _filtered_adjacent_pages(
-        current_page=current_page,
-        total_participants=total_participants or 0,
-        participant_ids=participant_ids,
-        qc_cohort=qc_cohort,
-        session_id=session_id or "ses-01",
-    )
-    confirm_label = "✅ Confirm & Next ↵" if flagged or SessionManager.is_page_confirmed() else "✅ Confirm All-Clear & Next ↵"
-    if st.button(confirm_label, key=f"gamification_confirm_next_{current_page}", width="stretch"):
-        ok = _trigger_next_page(
-            next_page,
-            participant_id=participant_id or "",
-            session_id=session_id or "ses-01",
-            qc_pipeline=qc_pipeline or "",
-            qc_tasks=qc_tasks,
+    if not embeds_controls:
+        # Dwell-gated explicit Confirm All-Clear & Next control
+        current_page = SessionManager.get_current_page()
+        _, next_page = _filtered_adjacent_pages(
+            current_page=current_page,
+            total_participants=total_participants or 0,
             participant_ids=participant_ids,
             qc_cohort=qc_cohort,
-            total_participants=total_participants,
-            explicit_confirm=True,
+            session_id=session_id or "ses-01",
         )
-        if not ok and (pending_dwell := st.session_state.pop("_pending_dwell_gate_msg", None)):
-            st.warning(pending_dwell)
+        confirm_label = "✅ Confirm & Next ↵" if flagged or SessionManager.is_page_confirmed() else "✅ Confirm All-Clear & Next ↵"
+        if st.button(confirm_label, key=f"gamification_confirm_next_{current_page}", width="stretch"):
+            ok = _trigger_next_page(
+                next_page,
+                participant_id=participant_id or "",
+                session_id=session_id or "ses-01",
+                qc_pipeline=qc_pipeline or "",
+                qc_tasks=qc_tasks,
+                participant_ids=participant_ids,
+                qc_cohort=qc_cohort,
+                total_participants=total_participants,
+                explicit_confirm=True,
+            )
+            if not ok and (pending_dwell := st.session_state.pop("_pending_dwell_gate_msg", None)):
+                st.warning(pending_dwell)
 
-    # Compact panel split ratio selector (35% | 42% | 50%)
-    ratio_presets = [0.35, 0.42, 0.50]
-    current_ratio = SessionManager.get_gamification_panel_ratio()
-    ratio_cols = st.columns(len(ratio_presets))
-    for col, preset in zip(ratio_cols, ratio_presets):
-        with col:
-            pct = int(round(preset * 100))
-            marker = f"● {pct}%" if abs(current_ratio - preset) < 0.025 else f"{pct}%"
-            if st.button(marker, key=f"gamification_panel_ratio_{pct}", width="stretch"):
-                SessionManager.set_gamification_panel_ratio(preset)
-                st.rerun()
+        # Compact panel split ratio selector (35% | 42% | 50%)
+        ratio_presets = [0.35, 0.42, 0.50]
+        current_ratio = SessionManager.get_gamification_panel_ratio()
+        ratio_cols = st.columns(len(ratio_presets))
+        for col, preset in zip(ratio_cols, ratio_presets):
+            with col:
+                pct = int(round(preset * 100))
+                marker = f"● {pct}%" if abs(current_ratio - preset) < 0.025 else f"{pct}%"
+                if st.button(marker, key=f"gamification_panel_ratio_{pct}", width="stretch"):
+                    SessionManager.set_gamification_panel_ratio(preset)
+                    st.rerun()
 
     if effect and (effect.request_rerun or effect.actions):
         st.rerun()
@@ -2543,8 +2605,13 @@ def _display_qc_rating_for_task(
         bulk_index = _multifacet_bulk_index_and_sync(bulk_key, uniform_value, options)
 
         num_facets = len(cfg["facets"])
-        collapse_facets = bool(side_panel_active and num_facets > RATING_FACET_COLUMNS)
-        facet_columns = (4 if side_panel_ratio >= 0.45 else 6) if collapse_facets else RATING_FACET_COLUMNS
+        collapse_facets = bool(side_panel_active and num_facets >= 4)
+        if collapse_facets:
+            facet_columns = 2 if side_panel_ratio >= 0.45 else 3
+        elif side_panel_active:
+            facet_columns = max(1, min(num_facets, 3))
+        else:
+            facet_columns = RATING_FACET_COLUMNS
 
         def _render_multifacet_widgets() -> None:
             st.radio(
@@ -3983,8 +4050,30 @@ def _render_next_page_button(
         )
 
 
+def _count_reviewed_real_cases(total_participants: int) -> int:
+    """Count unique decided real (participant, session) cases, clamped to ``[0, total_participants]``."""
+    reviewed_pages: set[tuple[str, str]] = set()
+    for rec in SessionManager.get_qc_records():
+        if not SessionManager._final_qc_is_decided(rec):
+            continue
+        pid, sid, _, _ = SessionManager._qc_record_dedup_tuple(rec)
+        reviewed_pages.add((pid, sid))
+    count = len(reviewed_pages)
+    return min(count, total_participants) if total_participants > 0 else count
+
+
 def _display_qc_pagination_header(current_page: int, total_participants: int) -> None:
-    """Sidebar: page counter only; kept compact to save space."""
+    """Sidebar: compact page/progress counter blinded during Sentinel sessions."""
+    active_probe = _get_active_sentinel_probe()
+    sentinel_configured = _get_sentinel_manifest() is not None
+    total = max(0, int(total_participants))
+    if active_probe is not None or sentinel_configured or (total > 0 and int(current_page) > total):
+        if total <= 0:
+            st.write("**Reviewing case**")
+            return
+        reviewed = _count_reviewed_real_cases(total)
+        st.write(f"**Reviewed: {reviewed} / {total}**")
+        return
     st.write(f"**Page {current_page} of {total_participants}**")
 
 

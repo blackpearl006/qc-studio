@@ -260,6 +260,144 @@ class TestM1CliFlagsAndArcadeOnly:
         assert main._parse_gamification_config(str(cfg_file)) == {"theme": "neon"}
         assert main._parse_gamification_config("{bad-json") == {}
 
+    def test_cli_omitting_session_list_falls_back_to_filesystem_without_pybids(self, tmp_path, monkeypatch):
+        import main
+
+        (tmp_path / "bids" / "sub-01" / "ses-02").mkdir(parents=True)
+        (tmp_path / "bids" / "sub-01" / "ses-01").mkdir(parents=True)
+        qc_json = tmp_path / "qc.json"
+        qc_json.write_text(json.dumps({"FS_surface_workflow": {}}), encoding="utf-8")
+        participants = tmp_path / "participants.tsv"
+        pd.DataFrame({"participant_id": ["sub-01"]}).to_csv(participants, sep="\t", index=False)
+
+        monkeypatch.setitem(sys.modules, "bids", None)
+        monkeypatch.setattr(main.SessionManager, "get_qc_cohort_order", lambda: None)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "main.py",
+                "--dataset_dir",
+                str(tmp_path),
+                "--participant_list",
+                str(participants),
+                "--qc_pipeline",
+                "fsqc",
+                "--qc_task",
+                "FS_surface_workflow",
+                "--output_dir",
+                str(tmp_path / "out"),
+                "--qc_json",
+                str(qc_json),
+            ],
+        )
+
+        ctx = main.get_cli_run_context()
+        assert ctx["session_ids"] == ["ses-01", "ses-02"]
+        assert [row["session_id"] for row in ctx["qc_cohort"]] == ["ses-01", "ses-02"]
+
+    def test_cli_omitting_session_list_returns_none_when_no_session_dirs_and_no_pybids(self, tmp_path, monkeypatch):
+        import main
+
+        qc_json = tmp_path / "qc.json"
+        qc_json.write_text(json.dumps({"FS_surface_workflow": {}}), encoding="utf-8")
+        participants = tmp_path / "participants.tsv"
+        pd.DataFrame({"participant_id": ["sub-01"]}).to_csv(participants, sep="\t", index=False)
+
+        monkeypatch.setitem(sys.modules, "bids", None)
+        monkeypatch.setattr(main.SessionManager, "get_qc_cohort_order", lambda: None)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "main.py",
+                "--dataset_dir",
+                str(tmp_path),
+                "--participant_list",
+                str(participants),
+                "--qc_pipeline",
+                "fsqc",
+                "--qc_task",
+                "FS_surface_workflow",
+                "--output_dir",
+                str(tmp_path / "out"),
+                "--qc_json",
+                str(qc_json),
+            ],
+        )
+
+        ctx = main.get_cli_run_context()
+        assert ctx["session_ids"] is None
+        assert ctx["qc_cohort"] == [{"participant_id": "sub-01", "session_id": None}]
+
+    def test_cli_qc_json_resolves_cwd_relative_path_before_ui_dir(self, tmp_path, monkeypatch):
+        import main
+
+        monkeypatch.chdir(tmp_path)
+        rel_cfg = Path("pipelines") / "fsqc" / "qc.json"
+        rel_cfg.parent.mkdir(parents=True)
+        rel_cfg.write_text(json.dumps({"FS_surface_workflow": {}}), encoding="utf-8")
+        participants = tmp_path / "participants.tsv"
+        pd.DataFrame({"participant_id": ["sub-01"]}).to_csv(participants, sep="\t", index=False)
+
+        monkeypatch.setattr(main.SessionManager, "get_qc_cohort_order", lambda: None)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "main.py",
+                "--dataset_dir",
+                str(tmp_path),
+                "--participant_list",
+                str(participants),
+                "--session_list",
+                "ses-01",
+                "--qc_pipeline",
+                "fsqc",
+                "--qc_task",
+                "FS_surface_workflow",
+                "--output_dir",
+                str(tmp_path / "out"),
+                "--qc_json",
+                "pipelines/fsqc/qc.json",
+            ],
+        )
+
+        ctx = main.get_cli_run_context()
+        assert Path(ctx["qc_config_path"]) == rel_cfg.resolve()
+
+    def test_init_gamification_runtime_persists_active_plugin_id_in_profile(self, tmp_path):
+        import main
+
+        spy_host = GamificationHost(_SpyGamificationPlugin())
+        mock_st = MagicMock()
+        mock_st.session_state = {}
+        ctx = {
+            "gamification": "spy_fps",
+            "gamification_policy": "standard",
+            "gamification_config": {},
+            "gamification_profile_dir": "",
+            "arcade_only": False,
+        }
+
+        with (
+            patch.object(main, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+            patch.object(main.GamificationHost, "from_spec", return_value=spy_host),
+        ):
+            SessionManager.init_session_state()
+            SessionManager.set_rater_id("eval_rater")
+            main._init_gamification_runtime(
+                ctx,
+                qc_pipeline="fsqc",
+                qc_tasks=["FS_surface_workflow"],
+                total_participants=1,
+                out_dir=str(tmp_path),
+            )
+
+        reloaded = RaterProfileStore.for_output_dir(tmp_path).load("eval_rater")
+        assert reloaded.preferences.plugin_id == "spy_fps"
+
 
 class TestM1ModelsAndSessionManager:
     """Verify QCTask extensions, models re-exports, and SessionManager typed getters/resets."""
@@ -404,6 +542,9 @@ class TestM1SvgAutoCropAndFocusTrapFixes:
             SessionManager.init_session_state()
             landing_page._display_montage_settings()
             assert SessionManager.get_montage_auto_crop() is True
+
+        checkbox_labels = [call.args[0] for call in mock_st.checkbox.call_args_list]
+        assert checkbox_labels[:2] == ["Auto rows", "Auto cols"]
 
 
 class TestM1HotkeysAndSidebarWiring:
@@ -614,18 +755,217 @@ class TestM1SplitLayoutAndTwoStageCommit:
             )
 
         mock_st.expander.assert_called_once_with("📋 All Facet Ratings (manual override)", expanded=False)
-        # At ratio >= 0.45, adaptive column count is 4 (68 / 4 = 17 rows of 4 cols)
+        # At ratio >= 0.45, adaptive column count is 2 (68 / 2 = 34 rows of 2 cols)
         facet_col_calls = [call.args[0] for call in mock_st.columns.call_args_list if call.args and isinstance(call.args[0], int)]
-        assert facet_col_calls == [4] * 17
+        assert facet_col_calls == [2] * 34
         # Every facet radio index must be None (Two-Stage Default-PASS Commit invariant)
         assert all(call.kwargs.get("index") is None for call in mock_st.radio.call_args_list)
 
-    def test_two_stage_default_pass_commit_airtight_against_sidebar_jump_and_dwell_gate(self, tmp_path):
+    def test_six_facet_preproc_collapses_into_adaptive_expander_under_split_view(self):
         from components import qc_viewer
-        from views.sidebar_cohort_nav import _flush_qc_before_forced_navigation
 
         plugin = _SpyGamificationPlugin()
         host = GamificationHost(plugin)
+        facets_6 = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
+
+        for ratio, expected_cols in ((0.50, [2, 2, 2]), (0.35, [3, 3])):
+            mock_st = MagicMock()
+            mock_st.session_state = {}
+            mock_st.columns.side_effect = _columns_side_effect
+            mock_st.expander.return_value = _ctx_mock()
+            mock_st.button.return_value = False
+
+            with (
+                patch.object(qc_viewer, "st", mock_st),
+                patch("managers.session_manager.st", mock_st),
+            ):
+                SessionManager.init_session_state()
+                SessionManager.set_gamification_runtime(host)
+                SessionManager.set_gamification_plugin_id("spy_fps")
+                qc_viewer._display_qc_rating_for_task(
+                    participant_id="sub-01",
+                    session_id="ses-01",
+                    qc_pipeline="fsqc",
+                    qc_task="FS_preproc_workflow",
+                    rating_config={"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets_6},
+                    task_has_data_sources=True,
+                    side_panel_active=True,
+                    side_panel_ratio=ratio,
+                )
+
+            mock_st.expander.assert_called_once_with("📋 All Facet Ratings (manual override)", expanded=False)
+            facet_col_calls = [call.args[0] for call in mock_st.columns.call_args_list if call.args and isinstance(call.args[0], int)]
+            assert facet_col_calls == expected_cols
+
+        # Classic (--gamification none, side_panel_active=False) stays uncollapsed at RATING_FACET_COLUMNS
+        mock_st_classic = MagicMock()
+        mock_st_classic.session_state = {}
+        mock_st_classic.columns.side_effect = _columns_side_effect
+        mock_st_classic.button.return_value = False
+        with (
+            patch.object(qc_viewer, "st", mock_st_classic),
+            patch("managers.session_manager.st", mock_st_classic),
+        ):
+            SessionManager.init_session_state()
+            qc_viewer._display_qc_rating_for_task(
+                participant_id="sub-01",
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                qc_task="FS_preproc_workflow",
+                rating_config={"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets_6},
+                task_has_data_sources=True,
+                side_panel_active=False,
+                side_panel_ratio=0.0,
+            )
+        mock_st_classic.expander.assert_not_called()
+        classic_cols = [call.args[0] for call in mock_st_classic.columns.call_args_list if call.args and isinstance(call.args[0], int)]
+        assert classic_cols == [12]
+
+    def test_side_panel_suppresses_duplicate_controls_when_plugin_embeds_panel_controls(self):
+        from components import qc_viewer
+
+        class _EmbeddedControlsPlugin(_SpyGamificationPlugin):
+            embeds_panel_controls = True
+
+        side_ctx = RenderContext(slot=SlotId.SIDE_PANEL_RIGHT, session_id="sess1", qc_task="FS_surface_workflow")
+
+        # Plugin with embeds_panel_controls=True suppresses duplicate Status / Confirm / Split buttons
+        mock_st_emb = MagicMock()
+        mock_st_emb.session_state = {}
+        mock_st_emb.columns.side_effect = _columns_side_effect
+        mock_st_emb.button.return_value = False
+        with (
+            patch.object(qc_viewer, "st", mock_st_emb),
+            patch("managers.session_manager.st", mock_st_emb),
+        ):
+            SessionManager.init_session_state()
+            qc_viewer._render_gamification_side_panel_body(
+                host=GamificationHost(_EmbeddedControlsPlugin()),
+                side_ctx=side_ctx,
+                participant_id="sub-01",
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                qc_tasks=["FS_surface_workflow"],
+                total_participants=2,
+                participant_ids=["sub-01", "sub-02"],
+                qc_cohort=[
+                    {"participant_id": "sub-01", "session_id": "ses-01"},
+                    {"participant_id": "sub-02", "session_id": "ses-01"},
+                ],
+            )
+        mock_st_emb.info.assert_not_called()
+        mock_st_emb.success.assert_not_called()
+        mock_st_emb.button.assert_not_called()
+
+        # Placeholder plugin (embeds_panel_controls=False) keeps Status / Confirm / Split controls intact
+        mock_st_std = MagicMock()
+        mock_st_std.session_state = {}
+        mock_st_std.columns.side_effect = _columns_side_effect
+        mock_st_std.button.return_value = False
+        with (
+            patch.object(qc_viewer, "st", mock_st_std),
+            patch("managers.session_manager.st", mock_st_std),
+        ):
+            SessionManager.init_session_state()
+            qc_viewer._render_gamification_side_panel_body(
+                host=GamificationHost(_SpyGamificationPlugin()),
+                side_ctx=side_ctx,
+                participant_id="sub-01",
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                qc_tasks=["FS_surface_workflow"],
+                total_participants=2,
+                participant_ids=["sub-01", "sub-02"],
+                qc_cohort=[
+                    {"participant_id": "sub-01", "session_id": "ses-01"},
+                    {"participant_id": "sub-02", "session_id": "ses-01"},
+                ],
+            )
+        mock_st_std.info.assert_called_once()
+        button_labels = [call.args[0] for call in mock_st_std.button.call_args_list]
+        assert any("Confirm All-Clear" in lbl for lbl in button_labels)
+        assert any("35%" in lbl for lbl in button_labels)
+
+    def test_volumetric_tab_names_disambiguate_parent_dirs_with_numeric_fallback(self):
+        from components import qc_viewer
+
+        vol_keys = [
+            "screenshots_sub-ED01_sub-ED01_png",
+            "skullstrip_sub-ED01_sub-ED01_png",
+            "hypothalamus_sub-ED01_hypothalamus_png",
+        ]
+        assert qc_viewer._unique_montage_tab_names(vol_keys) == [
+            "screenshots / sub-ED01",
+            "skullstrip / sub-ED01",
+            "hypothalamus",
+        ]
+        assert qc_viewer._unique_montage_tab_names(["dup_png", "dup_jpeg"]) == ["dup", "dup (2)"]
+
+    def test_mixed_aspect_overview_packs_wide_strip_below_regular_tiles(self):
+        from PIL import Image, ImageDraw
+        from utils.image_processing import create_grid_montage
+
+        tile_a = Image.new("RGB", (3200, 2400), (0, 0, 0))
+        ImageDraw.Draw(tile_a).rectangle([100, 100, 3100, 2300], fill=(200, 100, 100))
+        tile_b = Image.new("RGB", (3200, 2400), (0, 0, 0))
+        ImageDraw.Draw(tile_b).rectangle([100, 100, 3100, 2300], fill=(100, 200, 100))
+        wide_strip = Image.new("RGB", (7200, 800), (0, 0, 0))
+        ImageDraw.Draw(wide_strip).rectangle([100, 100, 7100, 700], fill=(100, 100, 220))
+
+        packed = create_grid_montage(
+            [tile_a, tile_b, wide_strip],
+            padding=10,
+            max_rows=1,
+            max_cols=4,
+            preserve_aspect_ratio=True,
+            auto_bg_color=True,
+        )
+        # Compact landscape aspect (~2.05) instead of crushed 10.8:1 strip
+        assert packed.width / packed.height < 3.0
+        assert packed.getpixel((0, 0)) == (0, 0, 0)
+
+        # Legacy preserve_aspect_ratio=False stays untouched (uniform 1x3 stretch)
+        legacy = create_grid_montage(
+            [tile_a, tile_b, wide_strip],
+            padding=10,
+            max_rows=1,
+            max_cols=4,
+            preserve_aspect_ratio=False,
+        )
+        assert legacy.width == 3 * 7200 + 40
+        assert legacy.height == 2400 + 20
+
+    def test_two_stage_forced_sidebar_jump_and_checkpoint_never_flush_unconfirmed_pass(self, tmp_path):
+        from components import qc_viewer
+        from views.sidebar_cohort_nav import _flush_qc_before_forced_navigation
+
+        host = GamificationHost(_SpyGamificationPlugin())
+        facets = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
+
+        with _session_state_ctx() as state:
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            state["_qc_rating_cfg_by_task"] = {
+                "FS_preproc_workflow": {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets},
+            }
+
+            _flush_qc_before_forced_navigation(
+                {
+                    "participant_id": "sub-01",
+                    "session_id": "ses-01",
+                    "qc_pipeline": "fsqc",
+                    "qc_tasks": ["FS_preproc_workflow"],
+                }
+            )
+            qc_viewer._trigger_create_checkpoint("sub-01", "ses-01", "fsqc", ["FS_preproc_workflow"], str(tmp_path))
+            assert SessionManager.get_qc_record_for_participant("sub-01", "ses-01", "FS_preproc_workflow") is None
+
+    def test_two_stage_dwell_gate_blocks_early_explicit_all_clear(self):
+        from components import qc_viewer
+
+        host = GamificationHost(_SpyGamificationPlugin())
         facets = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
         cohort = [
             {"participant_id": "sub-01", "session_id": "ses-01"},
@@ -643,19 +983,6 @@ class TestM1SplitLayoutAndTwoStageCommit:
                 "FS_preproc_workflow": {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets},
             }
 
-            # 1. Forced sidebar flush & checkpoint BEFORE confirm MUST NOT write All-Pass
-            _flush_qc_before_forced_navigation(
-                {
-                    "participant_id": "sub-01",
-                    "session_id": "ses-01",
-                    "qc_pipeline": "fsqc",
-                    "qc_tasks": ["FS_preproc_workflow"],
-                }
-            )
-            qc_viewer._trigger_create_checkpoint("sub-01", "ses-01", "fsqc", ["FS_preproc_workflow"], str(tmp_path))
-            assert SessionManager.get_qc_record_for_participant("sub-01", "ses-01", "FS_preproc_workflow") is None
-
-            # 2. Dwell gate blocks early explicit Confirm All-Clear (0.4s < 1.5s)
             early_commit = CommitAndNavigateAction(
                 action_id="act_early",
                 page_token=SessionManager.get_or_create_page_item_token(1),
@@ -678,7 +1005,26 @@ class TestM1SplitLayoutAndTwoStageCommit:
             assert SessionManager.get_qc_record_for_participant("sub-01", "ses-01", "FS_preproc_workflow") is None
             assert "_pending_dwell_gate_msg" in state
 
-            # 3. Valid dwell Confirm All-Clear (2.0s >= 1.5s) commits All-Pass and advances to page 2
+    def test_two_stage_valid_dwell_explicit_all_clear_commits_15col_all_pass(self):
+        from components import qc_viewer
+
+        host = GamificationHost(_SpyGamificationPlugin())
+        facets = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
+        cohort = [
+            {"participant_id": "sub-01", "session_id": "ses-01"},
+            {"participant_id": "sub-02", "session_id": "ses-01"},
+        ]
+
+        with _session_state_ctx() as state:
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            SessionManager.set_gamification_min_dwell_sec(1.5)
+            state["_qc_rating_cfg_by_task"] = {
+                "FS_preproc_workflow": {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets},
+            }
+
             valid_commit = CommitAndNavigateAction(
                 action_id="act_ok",
                 page_token=SessionManager.get_or_create_page_item_token(1),
@@ -702,11 +1048,28 @@ class TestM1SplitLayoutAndTwoStageCommit:
             assert rec1 is not None
             assert rec1.final_qc == "All-Pass"
             assert all(v == "PASS" for v in rec1.ratings.values())
-            # Strict 15-column TSV invariant
-            df = build_qc_results_dataframe([rec1])
-            assert len(df.columns) == 15
+            assert len(build_qc_results_dataframe([rec1]).columns) == 15
 
-            # 4. On page 2, shooting 1 facet fills unshot facets with PASS -> Mixed; undo clears back to unconfirmed
+    def test_two_stage_single_shot_fills_unshot_pass_and_undo_restores_unconfirmed(self):
+        from components import qc_viewer
+
+        host = GamificationHost(_SpyGamificationPlugin())
+        facets = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
+        cohort = [
+            {"participant_id": "sub-01", "session_id": "ses-01"},
+            {"participant_id": "sub-02", "session_id": "ses-01"},
+        ]
+
+        with _session_state_ctx() as state:
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            SessionManager.set_current_page(2)
+            state["_qc_rating_cfg_by_task"] = {
+                "FS_preproc_workflow": {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets},
+            }
+
             shot = FlagRegionAction(
                 action_id="act_shot_1",
                 page_token=SessionManager.get_or_create_page_item_token(2),
@@ -736,7 +1099,6 @@ class TestM1SplitLayoutAndTwoStageCommit:
             assert rec2.ratings["Aliasing"] == "PASS"
             assert SessionManager.is_page_confirmed() is True
 
-            # Undo last shot restores unconfirmed state cleanly
             undo = FlagRegionAction(
                 action_id="act_undo_1",
                 page_token=SessionManager.get_or_create_page_item_token(2),
@@ -761,7 +1123,27 @@ class TestM1SplitLayoutAndTwoStageCommit:
             assert SessionManager.is_page_confirmed() is False
             assert SessionManager.get_qc_record_for_participant("sub-02", "ses-01", "FS_preproc_workflow") is None
 
-            # 5. Heavy Bulk ordnance sets all facets to FAIL -> All-Fail
+    def test_two_stage_heavy_bulk_and_auxiliary_plugin_actions(self):
+        from components import qc_viewer
+
+        host = GamificationHost(_SpyGamificationPlugin())
+        facets = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
+        cohort = [
+            {"participant_id": "sub-01", "session_id": "ses-01"},
+            {"participant_id": "sub-02", "session_id": "ses-01"},
+        ]
+
+        with _session_state_ctx() as state:
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            SessionManager.set_current_page(2)
+            state["_qc_rating_cfg_by_task"] = {
+                "FS_preproc_workflow": {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets},
+                "single_t": {"type": "single", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": []},
+            }
+
             bulk = SetBulkFacetsAction(
                 action_id="act_heavy_1",
                 page_token=SessionManager.get_or_create_page_item_token(2),
@@ -782,11 +1164,10 @@ class TestM1SplitLayoutAndTwoStageCommit:
                 )
                 is True
             )
-            rec2_bulk = SessionManager.get_qc_record_for_participant("sub-02", "ses-01", "FS_preproc_workflow")
-            assert rec2_bulk is not None
-            assert rec2_bulk.final_qc == "All-Fail"
+            rec_bulk = SessionManager.get_qc_record_for_participant("sub-02", "ses-01", "FS_preproc_workflow")
+            assert rec_bulk is not None
+            assert rec_bulk.final_qc == "All-Fail"
 
-            # 6. Auxiliary plugin actions (single rating, reference rule, preference update)
             assert (
                 qc_viewer.apply_plugin_action(
                     OpenReferenceRuleAction(action_id="act_ref", rule_id="FS_MOTION_01"),
@@ -817,7 +1198,6 @@ class TestM1SplitLayoutAndTwoStageCommit:
             )
             assert SessionManager.get_gamification_panel_ratio() == 0.49
 
-            state["_qc_rating_cfg_by_task"]["single_t"] = {"type": "single", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": []}
             assert (
                 qc_viewer.apply_plugin_action(
                     SetRatingAction(action_id="act_single", qc_task="single_t", rating="UNCERTAIN", weapon_class="pistol", confidence="low"),
