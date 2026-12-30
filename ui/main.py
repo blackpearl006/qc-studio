@@ -20,6 +20,7 @@ from components.qc_viewer import (
     AUTOPLAY_RUN_CTX_KEY,
     build_gamification_action_handlers,
     build_hotkey_action_handlers,
+    poll_pending_voice_transcriptions,
 )
 from managers.session_manager import SessionManager
 from constants import (
@@ -33,9 +34,15 @@ from gamification.events import SessionStartedEvent
 from gamification.host import GamificationHost
 from gamification.plugins.null_plugin import NullGamificationPlugin
 from gamification.profile_store import RaterProfileStore
+from gamification.transcription import create_transcription_backend
+from gamification.voice_notes import PendingTranscriptionManager, VoiceNoteRouter
 from input.dispatcher import HotkeyDispatcher, should_mount_hotkey_router
 from input.hotkey_router import mount_hotkey_router
 from input.keymap import InputMode
+from models.sentinel_models import SentinelManifest
+from sentinel.engine import SentinelEngine
+from sentinel.stream_controller import ReviewStreamController
+from sentinel.telemetry import SentinelTelemetryWriter, hydrate_state_from_log, reconcile_profile_with_log
 from views.sidebar_cohort_nav import render_sidebar_cohort_subjects
 from utils.path_helpers import sanitize_qc_task_slug
 from utils.cohort import (
@@ -405,6 +412,242 @@ def _init_gamification_runtime(
     return host
 
 
+def _resolve_sentinel_config_path(ctx: dict[str, Any], qc_tasks: list[str]) -> Path | None:
+    """Resolve optional Sentinel manifest path from ``--sentinel_config`` or ``QCTask.sentinel_manifest``."""
+    raw_cli = ctx.get("sentinel_config")
+    if raw_cli and str(raw_cli).strip():
+        return Path(str(raw_cli).strip()).expanduser().resolve()
+
+    qc_config_path = ctx.get("qc_config_path")
+    if not qc_config_path:
+        return None
+    cfg_path = Path(str(qc_config_path))
+    if not cfg_path.is_file():
+        return None
+    try:
+        raw_json = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw_json, dict):
+        return None
+
+    for task_key in qc_tasks:
+        task_obj = raw_json.get(task_key)
+        if not isinstance(task_obj, dict):
+            continue
+        manifest_val = task_obj.get("sentinel_manifest")
+        if manifest_val and str(manifest_val).strip():
+            cand = Path(str(manifest_val).strip()).expanduser()
+            if not cand.is_absolute():
+                rel_to_cfg = (cfg_path.parent / cand).resolve()
+                if rel_to_cfg.is_file():
+                    return rel_to_cfg
+            return cand.resolve()
+    return None
+
+
+def _find_latest_sentinel_log_for_rater(out_dir: str, rater_id: str, qc_pipeline: str = "") -> Path | None:
+    """Locate the most recent ``*_sentinel_log.tsv`` under ``<out_dir>/sentinel_telemetry/`` for ``rater_id``."""
+    if not out_dir or not rater_id:
+        return None
+    telemetry_dir = Path(out_dir).expanduser().resolve() / "sentinel_telemetry"
+    if not telemetry_dir.is_dir():
+        return None
+    from models.gamification_models import sanitize_rater_id
+
+    try:
+        safe_rater = sanitize_rater_id(rater_id)
+    except ValueError:
+        return None
+
+    candidates = [p for p in telemetry_dir.glob("*_sentinel_log.tsv") if p.is_file()]
+    if not candidates:
+        return None
+    pipe_prefix = str(qc_pipeline or "").strip().lower()
+    ordered = sorted(
+        candidates,
+        key=lambda p: (
+            0 if (pipe_prefix and p.name.startswith(f"{safe_rater}_{pipe_prefix}_")) else 1,
+            0 if p.name.startswith(f"{safe_rater}_") else 1,
+            -(p.stat().st_mtime if p.exists() else 0.0),
+        ),
+    )
+    for cand in ordered:
+        if cand.name.startswith(f"{safe_rater}_"):
+            return cand
+        hydrated = hydrate_state_from_log(cand)
+        if any(a.rater_id == safe_rater for a in hydrated.attempts):
+            return cand
+    return None
+
+
+def _init_sentinel_runtime(
+    ctx: dict[str, Any],
+    *,
+    host: GamificationHost,
+    qc_pipeline: str,
+    qc_task: str,
+    qc_tasks: list[str],
+    qc_cohort: list[dict[str, Any]],
+    out_dir: str,
+) -> ReviewStreamController | None:
+    """Initialize Sentinel manifest, engine, and ``ReviewStreamController`` when configured (Seam 1).
+
+    When neither ``--sentinel_config`` nor ``QCTask.sentinel_manifest`` is configured,
+    leaves Sentinel 100% inert with zero overhead or UI change.
+    """
+    manifest_path = _resolve_sentinel_config_path(ctx, qc_tasks)
+    if manifest_path is None:
+        return SessionManager.get_sentinel_controller()
+
+    if not manifest_path.is_file():
+        print(f"QC-Studio: sentinel manifest not found at {manifest_path}", file=sys.stderr)
+        return None
+
+    rater_id = SessionManager.get_rater_id() or "rater"
+    qc_session_id = SessionManager.get_qc_session_id() or "qc_session"
+    task_slug = "all" if len(qc_tasks) > 1 else (qc_tasks[0] if qc_tasks else qc_task or "qc")
+    init_sig = (str(manifest_path), rater_id, qc_session_id, str(qc_pipeline or ""), task_slug)
+
+    existing_state = SessionManager.get_sentinel_state()
+    if (
+        isinstance(existing_state, dict)
+        and existing_state.get("init_signature") == init_sig
+        and isinstance(existing_state.get("controller"), ReviewStreamController)
+    ):
+        controller = existing_state["controller"]
+        controller._gamification_host = host
+        controller._auto_crop = SessionManager.get_montage_auto_crop()
+        SessionManager.sync_sentinel_state_from_controller()
+        return controller
+
+    try:
+        manifest = SentinelManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        print(f"QC-Studio: failed to parse sentinel manifest {manifest_path}: {exc}", file=sys.stderr)
+        host.record_warning(f"Failed to load sentinel manifest {manifest_path}: {exc}")
+        return None
+
+    engine = SentinelEngine(
+        manifest,
+        rater_id=rater_id,
+        qc_session_id=qc_session_id,
+        pipeline=str(qc_pipeline or manifest.pipeline or ""),
+    )
+    telemetry_writer = SentinelTelemetryWriter(
+        out_dir,
+        rater_id=rater_id,
+        pipeline=str(qc_pipeline or manifest.pipeline or "qc"),
+        qc_task=task_slug,
+        qc_session_id=qc_session_id,
+    )
+
+    # Hydrate durable profile and any persisted sentinel telemetry logs on reload/resume.
+    profile_dir = ctx.get("gamification_profile_dir") or SessionManager.get_gamification_profile_dir()
+    profile = SessionManager.get_gamification_profile()
+    if SessionManager.get_rater_id():
+        store = RaterProfileStore(profile_dir) if profile_dir else RaterProfileStore.for_output_dir(out_dir)
+        if profile is None:
+            try:
+                profile = store.load(rater_id, rater_id_display=SessionManager.get_rater_id_display() or rater_id)
+            except Exception:
+                profile = None
+
+        resume_log_raw = st.session_state.get("_sentinel_resume_log_path")
+        log_path = Path(resume_log_raw) if isinstance(resume_log_raw, str) and resume_log_raw.strip() else None
+        if log_path is None or not log_path.is_file():
+            log_path = _find_latest_sentinel_log_for_rater(out_dir, rater_id, qc_pipeline)
+        if log_path is not None and log_path.is_file():
+            engine.hydrate_from_log(log_path)
+            if profile is not None:
+                profile = reconcile_profile_with_log(profile, log_path)
+                try:
+                    profile = store.save(profile)
+                except Exception:
+                    pass
+        if profile is not None:
+            engine.sync_from_profile(profile)
+            SessionManager.set_gamification_profile(profile)
+
+    controller = ReviewStreamController(
+        engine,
+        manifest,
+        qc_cohort=qc_cohort,
+        out_dir=out_dir,
+        asset_root=manifest_path.parent,
+        gamification_host=host,
+        telemetry_writer=telemetry_writer,
+        auto_crop=SessionManager.get_montage_auto_crop(),
+    )
+
+    SessionManager.set_sentinel_state(
+        {
+            "init_signature": init_sig,
+            "manifest": manifest,
+            "manifest_path": str(manifest_path),
+            "asset_root": str(manifest_path.parent),
+            "engine": engine,
+            "controller": controller,
+            "telemetry_writer": telemetry_writer,
+            "active_probe": controller.active_probe,
+            "draft": controller.draft,
+            "issued_aliases": list(controller.issued_aliases),
+        }
+    )
+    return controller
+
+
+def _init_voice_runtime(
+    ctx: dict[str, Any],
+    *,
+    out_dir: str,
+    sentinel_active: bool,
+    gamification_enabled: bool,
+) -> None:
+    """Initialize ``VoiceNoteRouter``, ``PendingTranscriptionManager``, and ``TranscriptionBackend`` when active."""
+    backend_id = str(ctx.get("transcription_backend") or "deferred").strip().lower() or "deferred"
+    voice_enabled = bool(sentinel_active or gamification_enabled or backend_id != "deferred" or SessionManager.is_voice_notes_enabled())
+    if not voice_enabled:
+        return
+
+    SessionManager.set_voice_notes_enabled(True)
+    voice_sig = (str(out_dir), backend_id)
+    if (
+        st.session_state.get("_voice_runtime_signature") == voice_sig
+        and SessionManager.get_voice_note_router() is not None
+        and SessionManager.get_pending_transcription_manager() is not None
+    ):
+        return
+
+    try:
+        backend = create_transcription_backend(backend_id)
+    except Exception as exc:  # noqa: BLE001
+        print(f"QC-Studio: falling back to 'deferred' transcription backend ({exc})", file=sys.stderr)
+        backend = create_transcription_backend("deferred")
+
+    router = VoiceNoteRouter(out_dir, default_backend=backend)
+    pending_mgr = SessionManager.get_pending_transcription_manager() or PendingTranscriptionManager()
+    SessionManager.set_transcription_backend(backend)
+    SessionManager.set_voice_note_router(router)
+    SessionManager.set_pending_transcription_manager(pending_mgr)
+    st.session_state["_voice_runtime_signature"] = voice_sig
+
+
+def _resolve_effective_identity(
+    participant_id: str | None,
+    session_id: str | None,
+) -> tuple[str | None, str | None, Any]:
+    """Resolve ``(effective_pid, effective_sid, active_probe)`` prior to sidebar & viewer render (Seam 1)."""
+    active_probe = SessionManager.get_active_sentinel_probe()
+    controller = SessionManager.get_sentinel_controller()
+    if controller is not None and active_probe is not None:
+        effective_pid, effective_sid, _ = controller.resolve_display_identity(participant_id, session_id)
+        return (effective_pid, effective_sid, active_probe)
+    if active_probe is not None:
+        return (active_probe.presentation_alias, active_probe.presentation_session_id, active_probe)
+    return (participant_id, session_id, None)
+
+
 def main():
     """Main entry point for the Streamlit app."""
     ctx = get_cli_run_context()
@@ -443,6 +686,7 @@ def main():
     qc_session_label = f"{SessionManager.get_rater_id() or 'rater'}_{qc_pipeline.lower()}_{task_slug}_{SessionManager.get_qc_session_id()}"
     SessionManager.set_qc_session_label(qc_session_label)
     SessionManager.set_qc_session_checkpoint_dir(str((Path(out_dir).expanduser() / "checkpoints").resolve()))
+    SessionManager.set_runtime_out_dir(out_dir)
     pipeline_slug = str(qc_pipeline or "").strip().lower() or "qc"
     SessionManager.set_qc_session_active_path(
         str((Path(out_dir).expanduser() / f"{(SessionManager.get_rater_id() or 'rater')}_{pipeline_slug}_{task_slug}_qc_status.tsv").resolve())
@@ -483,8 +727,42 @@ def main():
         SessionManager.set_autoplay_enabled(False)
         SessionManager.set_autoplay_start_time(0.0)
 
+    sentinel_controller = _init_sentinel_runtime(
+        ctx,
+        host=host,
+        qc_pipeline=qc_pipeline,
+        qc_task=qc_task,
+        qc_tasks=qc_tasks,
+        qc_cohort=qc_cohort,
+        out_dir=out_dir,
+    )
+    _init_voice_runtime(
+        ctx,
+        out_dir=out_dir,
+        sentinel_active=sentinel_controller is not None,
+        gamification_enabled=gamification_enabled,
+    )
+
     in_arcade_mode = bool(gamification_enabled and SessionManager.get_gamification_view_mode() == "arcade")
-    on_qc_viewer_page = bool(not in_arcade_mode and participant_id is not None and qc_cohort and current_page <= total_participants)
+    effective_pid, effective_sid, active_probe = _resolve_effective_identity(participant_id, session_id)
+    SessionManager.set_active_real_slot_context(
+        participant_id=None if active_probe is not None else participant_id,
+        session_id=None if active_probe is not None else session_id,
+        qc_pipeline=qc_pipeline,
+        qc_task=qc_tasks[0] if qc_tasks else qc_task,
+    )
+    on_qc_viewer_page = bool(
+        not in_arcade_mode and (active_probe is not None or (participant_id is not None and qc_cohort and current_page <= total_participants))
+    )
+
+    # Drain any completed background voice transcriptions before widgets render.
+    if on_qc_viewer_page and SessionManager.is_landing_page_complete() and SessionManager.get_pending_transcription_manager() is not None:
+        poll_pending_voice_transcriptions(
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            qc_task=qc_tasks[0] if qc_tasks else qc_task,
+        )
 
     # Flush queued Tier-2 gamification plugin actions BEFORE rendering sidebar/viewer widgets.
     if host.is_active and on_qc_viewer_page and SessionManager.is_landing_page_complete():
@@ -493,10 +771,10 @@ def main():
             SessionManager.set_gamification_pending_actions([])
             host.bridge.enqueue_many(pending_actions)
         if host.bridge.pending_count > 0:
-            page_token = SessionManager.get_or_create_page_item_token(current_page)
+            page_token = SessionManager.get_active_slot_token(current_page)
             action_handlers = build_gamification_action_handlers(
-                participant_id=participant_id,
-                session_id=session_id,
+                participant_id=effective_pid,
+                session_id=effective_sid,
                 qc_pipeline=qc_pipeline,
                 qc_tasks=qc_tasks,
                 current_page=current_page,
@@ -511,7 +789,10 @@ def main():
                 SessionManager.set_current_page(1)
                 current_page = 1
             participant_id, session_id = _participant_for_page(current_page)
-            on_qc_viewer_page = bool(not in_arcade_mode and participant_id is not None and qc_cohort and current_page <= total_participants)
+            effective_pid, effective_sid, active_probe = _resolve_effective_identity(participant_id, session_id)
+            on_qc_viewer_page = bool(
+                not in_arcade_mode and (active_probe is not None or (participant_id is not None and qc_cohort and current_page <= total_participants))
+            )
 
     # Mount frameless hotkey router & dispatch Tier-2 keyboard events BEFORE sidebar/viewer widgets.
     if should_mount_hotkey_router(
@@ -519,7 +800,7 @@ def main():
         on_qc_viewer_page,
         in_arcade_mode,
     ):
-        page_token = SessionManager.get_or_create_page_item_token(current_page)
+        page_token = SessionManager.get_active_slot_token(current_page)
         active_game_id = host.plugin.metadata.plugin_id if host.is_active else None
         raw_hotkey_event = mount_hotkey_router(
             page_token=page_token,
@@ -532,8 +813,8 @@ def main():
         if raw_hotkey_event is not None:
             dispatcher = HotkeyDispatcher(
                 handlers=build_hotkey_action_handlers(
-                    participant_id=participant_id,
-                    session_id=session_id,
+                    participant_id=effective_pid,
+                    session_id=effective_sid,
                     qc_pipeline=qc_pipeline,
                     qc_tasks=qc_tasks,
                     current_page=current_page,
@@ -568,7 +849,10 @@ def main():
                 SessionManager.set_current_page(1)
                 current_page = 1
             participant_id, session_id = _participant_for_page(current_page)
-            on_qc_viewer_page = bool(not in_arcade_mode and participant_id is not None and qc_cohort and current_page <= total_participants)
+            effective_pid, effective_sid, active_probe = _resolve_effective_identity(participant_id, session_id)
+            on_qc_viewer_page = bool(
+                not in_arcade_mode and (active_probe is not None or (participant_id is not None and qc_cohort and current_page <= total_participants))
+            )
 
     if in_arcade_mode:
         st.sidebar.empty()
@@ -587,8 +871,8 @@ def main():
                 {
                     "current_page": current_page,
                     "total_participants": total_participants,
-                    "participant_id": participant_id,
-                    "session_id": session_id,
+                    "participant_id": effective_pid,
+                    "session_id": effective_sid,
                     "qc_pipeline": qc_pipeline,
                     "qc_tasks": qc_tasks,
                     "participant_ids": participant_ids,
@@ -602,31 +886,33 @@ def main():
             show_subject_list=on_qc_viewer_page,
         )
 
-        # Sidebar filter may have moved the page; use that for the viewer.
+        # Sidebar filter or nav may have moved the page or cleared/injected a Sentinel probe.
         current_page = SessionManager.get_current_page()
         if current_page < 1:
             SessionManager.set_current_page(1)
             current_page = 1
         participant_id, session_id = _participant_for_page(current_page)
+        effective_pid, effective_sid, active_probe = _resolve_effective_identity(participant_id, session_id)
 
-        if not host.is_active and participant_id is not None and qc_cohort and current_page <= total_participants:
+        if not host.is_active and effective_pid is not None and qc_cohort and (active_probe is not None or current_page <= total_participants):
             st.session_state[AUTOPLAY_RUN_CTX_KEY] = {
-                "participant_id": participant_id,
-                "session_id": session_id,
+                "participant_id": effective_pid,
+                "session_id": effective_sid,
                 "qc_pipeline": qc_pipeline,
                 "qc_task": qc_task,
                 "qc_tasks": qc_tasks,
                 "total_participants": total_participants,
                 "qc_cohort": qc_cohort,
                 "participant_ids": participant_ids,
+                "out_dir": out_dir,
             }
         else:
             st.session_state.pop(AUTOPLAY_RUN_CTX_KEY, None)
 
     app(
         dataset_dir=dataset_dir,
-        participant_id=participant_id,
-        session_id=session_id,
+        participant_id=effective_pid,
+        session_id=effective_sid,
         qc_pipeline=qc_pipeline,
         qc_task=qc_task,
         qc_config_path=qc_config_path,

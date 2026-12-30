@@ -21,8 +21,12 @@ from constants import (
 )
 from managers.session_manager import SessionManager
 from models import QCRecord
+from models.gamification_models import sanitize_rater_id
 from managers.panel_layout_manager import PanelLayoutManager
+from gamification.profile_store import RaterProfileStore
 from gamification.protocol import RenderContext, SlotId
+from sentinel.engine import SentinelEngine
+from sentinel.telemetry import HydratedSentinelState, hydrate_state_from_log, reconcile_profile_with_log
 from utils.config import list_qc_tasks_from_json, parse_qc_config
 from utils.cohort import (
     build_qc_cohort,
@@ -234,12 +238,99 @@ def _records_from_df_task(df_task: pd.DataFrame) -> list[QCRecord]:
     return loaded_records
 
 
+def _reconcile_sentinel_telemetry_on_resume(
+    out_dir: str | Path | None,
+    *,
+    rater_id: str | None = None,
+    qc_pipeline: str | None = None,
+) -> HydratedSentinelState | None:
+    """Hydrate Sentinel state and reconcile ``RaterProfile`` from persisted telemetry logs.
+
+    Called on resume TSV import so browser refreshes or resumed sessions can never
+    clear Sentinel remediation debt or Standalone Arcade weapon demotions.
+    """
+    if not out_dir or not str(out_dir).strip():
+        return None
+    try:
+        telemetry_dir = Path(str(out_dir)).expanduser().resolve() / "sentinel_telemetry"
+    except OSError:
+        return None
+    if not telemetry_dir.is_dir():
+        return None
+
+    log_candidates = [p for p in telemetry_dir.glob("*_sentinel_log.tsv") if p.is_file()]
+    if not log_candidates:
+        return None
+    log_candidates.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0.0, reverse=True)
+
+    raw_rater = rater_id if rater_id is not None else SessionManager.get_rater_id()
+    safe_rater: str | None = None
+    if raw_rater and str(raw_rater).strip():
+        try:
+            safe_rater = sanitize_rater_id(str(raw_rater))
+        except ValueError:
+            safe_rater = None
+
+    pipe_prefix = str(qc_pipeline or "").strip().lower()
+    matched_log: Path | None = None
+    matched_state: HydratedSentinelState | None = None
+
+    # Pass 1: Prefer logs matching rater (+ optional pipeline) filename prefix.
+    if safe_rater:
+        prefix_ordered = sorted(
+            log_candidates,
+            key=lambda p: (
+                0 if (pipe_prefix and p.name.startswith(f"{safe_rater}_{pipe_prefix}_")) else 1,
+                0 if p.name.startswith(f"{safe_rater}_") else 1,
+                -(p.stat().st_mtime if p.exists() else 0.0),
+            ),
+        )
+        for cand in prefix_ordered:
+            hydrated = hydrate_state_from_log(cand)
+            if not hydrated.attempts:
+                continue
+            if cand.name.startswith(f"{safe_rater}_") or any(a.rater_id == safe_rater for a in hydrated.attempts):
+                matched_log = cand
+                matched_state = hydrated
+                break
+    else:
+        for cand in log_candidates:
+            hydrated = hydrate_state_from_log(cand)
+            if hydrated.attempts:
+                matched_log = cand
+                matched_state = hydrated
+                break
+
+    if matched_log is None or matched_state is None:
+        return None
+
+    engine = SessionManager.get_sentinel_engine()
+    if isinstance(engine, SentinelEngine):
+        engine.hydrate_from_state(matched_state)
+
+    st.session_state["_sentinel_resume_log_path"] = str(matched_log)
+    st.session_state["_sentinel_resume_hydrated_state"] = matched_state
+
+    if safe_rater:
+        profile_dir = SessionManager.get_gamification_profile_dir()
+        store = RaterProfileStore(profile_dir) if profile_dir else RaterProfileStore.for_output_dir(out_dir)
+        current_profile = SessionManager.get_gamification_profile()
+        if current_profile is None or getattr(current_profile, "rater_id", None) != safe_rater:
+            current_profile = store.load(safe_rater, rater_id_display=SessionManager.get_rater_id_display() or safe_rater)
+        reconciled = reconcile_profile_with_log(current_profile, matched_log)
+        persisted = store.save(reconciled)
+        SessionManager.set_gamification_profile(persisted)
+
+    return matched_state
+
+
 def _show_import_confirmation_dialog(
     payload_key: str,
     feedback_key: str,
     total_cohort_pages: int,
     qc_cohort: list[dict],
     qc_tasks: list[str],
+    out_dir: str | None = None,
 ) -> None:
     """Render a popup preview of parsed TSV rows and require explicit import confirmation."""
     payload = st.session_state.get(payload_key)
@@ -306,6 +397,13 @@ def _show_import_confirmation_dialog(
                 SessionManager.set_qc_records(loaded_records)
                 SessionManager.set_qc_cohort_order(qc_cohort)
                 SessionManager.set_participant_ids(participant_ids_in_cohort_order(qc_cohort))
+                resume_out_dir = out_dir or payload.get("out_dir") or SessionManager.get_runtime_out_dir()
+                resume_pipeline = str(source_df.iloc[0].get("pipeline", "")) if len(source_df) > 0 and "pipeline" in source_df.columns else None
+                _reconcile_sentinel_telemetry_on_resume(
+                    resume_out_dir,
+                    rater_id=SessionManager.get_rater_id(),
+                    qc_pipeline=resume_pipeline,
+                )
                 if SessionManager.all_qc_cohort_pages_complete_for_tasks(qc_tasks, qc_cohort):
                     target_page = total_cohort_pages + 1
                 else:
@@ -689,6 +787,7 @@ def _display_csv_upload(
                 "preview_df": preview_df.head(10),
                 "source_df": source_df,
                 "df_task": df_task,
+                "out_dir": out_dir,
             }
 
         except Exception as e:
@@ -700,6 +799,7 @@ def _display_csv_upload(
         total_cohort_pages=total_cohort_pages,
         qc_cohort=qc_cohort,
         qc_tasks=qc_tasks,
+        out_dir=out_dir,
     )
 
     st.divider()

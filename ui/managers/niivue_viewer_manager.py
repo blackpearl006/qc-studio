@@ -51,20 +51,30 @@ class NiivueViewerConfig:
             "interpolation": self.interpolation,
         }
 
-    def get_viewer_key(self, participant_id: str = None, session_id: str = None, task_suffix: str = "") -> str:
+    def get_viewer_key(
+        self,
+        participant_id: str = None,
+        session_id: str = None,
+        task_suffix: str = "",
+        slot_token: str = None,
+    ) -> str:
         """Generate unique key for viewer state based on settings and participant context.
 
         Args:
             participant_id: Current participant ID
             session_id: Current session ID
             task_suffix: Optional qc_task (or tag) when multiple viewers share one page
+            slot_token: Optional opaque slot token used during blind Sentinel probes so
+                real participant or Sentinel identifiers never appear in component keys.
 
         Returns:
-            Unique key string including participant/session context
+            Unique key string including participant/session or opaque slot context
         """
+        task_key = f"_{task_suffix}" if task_suffix else ""
+        if slot_token:
+            return f"niivue_{self.view_mode}_{self.overlay_colormap}_{self.show_overlay}_slot_{slot_token}{task_key}"
         participant_key = f"_{participant_id}" if participant_id else ""
         session_key = f"_{session_id}" if session_id else ""
-        task_key = f"_{task_suffix}" if task_suffix else ""
         return f"niivue_{self.view_mode}_{self.overlay_colormap}_{self.show_overlay}{participant_key}{session_key}{task_key}"
 
 
@@ -164,7 +174,13 @@ class NiivueViewerManager:
 
     @staticmethod
     def build_viewer_kwargs(
-        mri_data: dict, config: NiivueViewerConfig, participant_id: str = None, session_id: str = None, task_suffix: str = ""
+        mri_data: dict,
+        config: NiivueViewerConfig,
+        participant_id: str = None,
+        session_id: str = None,
+        task_suffix: str = "",
+        slot_token: str = None,
+        filename_override: str = None,
     ) -> dict:
         """Build kwargs dictionary for niivue_viewer component.
 
@@ -178,6 +194,8 @@ class NiivueViewerManager:
             participant_id: Current participant ID for unique key generation
             session_id: Current session ID for unique key generation
             task_suffix: Optional qc_task name to disambiguate multiple viewers on one page
+            slot_token: Optional opaque slot token for blind Sentinel stealth keys
+            filename_override: Optional virtual filename overriding disk path basename
 
         Returns:
             Dictionary of kwargs for niivue_viewer() with overlays support
@@ -186,7 +204,12 @@ class NiivueViewerManager:
         base_mri_image_bytes = mri_data.get("base_mri_image_bytes")
         base_mri_image_path = mri_data.get("base_mri_image_path")
 
-        base_mri_name = str(base_mri_image_path.name) if base_mri_image_path else "base_mri.nii"
+        if filename_override:
+            base_mri_name = str(filename_override)
+        elif mri_data.get("base_mri_virtual_name"):
+            base_mri_name = str(mri_data["base_mri_virtual_name"])
+        else:
+            base_mri_name = str(base_mri_image_path.name) if base_mri_image_path else "base_mri.nii"
         settings = config.to_settings_dict()
         # Build overlays list - will be empty if show_overlay checkbox is unchecked
         overlays = NiivueViewerManager.build_overlay_list(mri_data, config)
@@ -196,7 +219,7 @@ class NiivueViewerManager:
             "nifti_data": base_mri_image_bytes,
             "filename": base_mri_name,
             "height": NIIVUE_HEIGHT,
-            "key": config.get_viewer_key(participant_id, session_id, task_suffix=task_suffix),
+            "key": config.get_viewer_key(participant_id, session_id, task_suffix=task_suffix, slot_token=slot_token),
             "view_mode": config.view_mode,
             "styled": True,
             "settings": settings,
@@ -209,7 +232,17 @@ class NiivueViewerManager:
 
     @staticmethod
     @st.fragment()
-    def render_viewer(dataset_dir, qc_config, config: NiivueViewerConfig, participant_id: str = None, session_id: str = None, task_suffix: str = ""):
+    def render_viewer(
+        dataset_dir,
+        qc_config,
+        config: NiivueViewerConfig,
+        participant_id: str = None,
+        session_id: str = None,
+        task_suffix: str = "",
+        preloaded_mri_data: dict = None,
+        slot_token: str = None,
+        filename_override: str = None,
+    ):
         """Render Niivue viewer in the main viewing area.
 
         Args:
@@ -219,10 +252,13 @@ class NiivueViewerManager:
             participant_id: Current participant ID
             session_id: Current session ID
             task_suffix: Disambiguates multiple viewers (e.g. qc_task) on one page
+            preloaded_mri_data: Optional in-memory sanitized MRI dict (used for Sentinel probes)
+            slot_token: Optional opaque slot token for blind Sentinel stealth keys
+            filename_override: Optional virtual filename overriding disk path basename
         """
         try:
-            # Load MRI data
-            mri_data = load_mri_data(dataset_dir, qc_config)
+            # Load MRI data (or use pre-sanitized in-memory probe bytes when provided)
+            mri_data = preloaded_mri_data if preloaded_mri_data is not None else load_mri_data(dataset_dir, qc_config)
 
             if mri_data.get("base_mri_oversize"):
                 size_mb = mri_data.get("base_mri_size_bytes", 0) / (1024 * 1024)
@@ -237,8 +273,16 @@ class NiivueViewerManager:
             if mri_data.get("base_mri_preview_reduced"):
                 st.caption(ERROR_MESSAGES["base_mri_preview_reduced"])
 
-            # Build and render viewer with participant context for unique key
-            viewer_kwargs = NiivueViewerManager.build_viewer_kwargs(mri_data, config, participant_id, session_id, task_suffix=task_suffix)
+            # Build and render viewer with participant or opaque slot context
+            viewer_kwargs = NiivueViewerManager.build_viewer_kwargs(
+                mri_data,
+                config,
+                participant_id,
+                session_id,
+                task_suffix=task_suffix,
+                slot_token=slot_token,
+                filename_override=filename_override,
+            )
             niivue_viewer(**viewer_kwargs)
 
         except Exception as e:

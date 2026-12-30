@@ -38,8 +38,15 @@ def _normalize_screen_size_label(value):
     return mapping.get(text, text)
 
 
-def build_qc_results_dataframe(qc_records):
-    """Build the canonical tabular QC export frame from in-memory QC records."""
+def build_qc_results_dataframe(qc_records, *, valid_cohort_keys=None, sentinel_aliases=None):
+    """Build the canonical tabular QC export frame from in-memory QC records.
+
+    Applies defense-in-depth Layer-4 Sentinel filtering via
+    :func:`sentinel.telemetry.filter_out_sentinels` to guarantee strict
+    15-column real-only TSVs.
+    """
+    from sentinel.telemetry import filter_out_sentinels
+
     expected_columns = [
         "pipeline",
         "qc_task",
@@ -58,9 +65,19 @@ def build_qc_results_dataframe(qc_records):
         "notes",
     ]
 
+    safe_records = filter_out_sentinels(
+        list(qc_records or []),
+        valid_cohort_keys=valid_cohort_keys,
+        sentinel_aliases=sentinel_aliases,
+    )
+
     rows = []
 
-    for rec in qc_records:
+    for rec in safe_records:
+        if getattr(rec, "is_sentinel", False) is True:
+            continue
+        if isinstance(rec, dict) and rec.get("is_sentinel") is True:
+            continue
         if hasattr(rec, "model_dump"):
             rec_dict = rec.model_dump()
         elif hasattr(rec, "dict"):
@@ -68,6 +85,8 @@ def build_qc_results_dataframe(qc_records):
         elif isinstance(rec, dict):
             rec_dict = rec
         else:
+            continue
+        if rec_dict.get("is_sentinel") is True:
             continue
 
         participant_id = rec_dict.get("participant_id") or ""

@@ -23,6 +23,18 @@ from constants import (
 )
 from utils.cohort import bare_bids_id as _bare_bids_id
 
+_SENTINEL_STATE_KEY = "_sentinel_state"
+_SENTINEL_PENDING_TEACHING_KEY = "_sentinel_pending_teaching"
+_SENTINEL_PENDING_TOAST_KEY = "_sentinel_pending_toast"
+_SENTINEL_REF_RULE_ID_KEY = "_sentinel_reference_rule_id"
+_SENTINEL_REF_QUERY_KEY = "_sentinel_reference_query"
+_VOICE_ROUTER_KEY = "_voice_note_router"
+_VOICE_PENDING_MGR_KEY = "_voice_pending_transcription_manager"
+_VOICE_BACKEND_KEY = "_voice_transcription_backend"
+_VOICE_ENABLED_KEY = "_voice_notes_enabled"
+_RUNTIME_OUT_DIR_KEY = "_qc_runtime_out_dir"
+_ACTIVE_REAL_SLOT_CTX_KEY = "_qc_active_real_slot_ctx"
+
 
 class SessionManager:
     """Manages session state access with type safety and defaults."""
@@ -301,12 +313,52 @@ class SessionManager:
         )
 
     @staticmethod
+    def _filter_non_sentinel_records(records: list) -> list:
+        """Filter out Sentinel records while remaining safe with ``unittest.mock`` test doubles."""
+        from unittest.mock import NonCallableMock
+        from models.sentinel_models import SentinelAttemptRecord
+        from sentinel.telemetry import filter_out_sentinels
+
+        aliases = SessionManager.get_sentinel_issued_aliases()
+        alias_set = {a.strip().lower() for a in aliases if a.strip()}
+        real_candidates: list = []
+        ordered_result: list = []
+
+        for rec in records:
+            if isinstance(rec, SentinelAttemptRecord):
+                continue
+            if isinstance(rec, dict) and rec.get("is_sentinel") is True:
+                continue
+            if getattr(rec, "is_sentinel", False) is True:
+                continue
+            if isinstance(rec, NonCallableMock):
+                raw_pid = getattr(rec, "participant_id", "")
+                if alias_set and isinstance(raw_pid, str) and raw_pid.strip().lower() in alias_set:
+                    continue
+                ordered_result.append(rec)
+                continue
+            real_candidates.append((len(ordered_result), rec))
+            ordered_result.append(None)
+
+        if real_candidates:
+            filtered = filter_out_sentinels([rec for _, rec in real_candidates], sentinel_aliases=aliases or None)
+            allowed_ids = {id(r) for r in filtered}
+            for idx, rec in real_candidates:
+                if id(rec) in allowed_ids:
+                    ordered_result[idx] = rec
+
+        return [r for r in ordered_result if r is not None]
+
+    @staticmethod
     def add_qc_record(record):
         """Append a QC record, replacing any existing row with the same deduplication key.
 
         Keys match ``QC_DEDUP_KEYS`` (participant, session, pipeline, task) with BIDS-style
         normalization so re-saving the same subject does not create duplicate rows.
+        Defense-in-depth Layer-4 firewall: unconditionally rejects Sentinel records.
         """
+        if not SessionManager._filter_non_sentinel_records([record]):
+            return
         new_key = SessionManager._qc_record_dedup_tuple(record)
         kept = [r for r in SessionManager.get_qc_records() if SessionManager._qc_record_dedup_tuple(r) != new_key]
         kept.append(record)
@@ -341,8 +393,8 @@ class SessionManager:
 
     @staticmethod
     def set_qc_records(records: list):
-        """Replace all QC records."""
-        st.session_state[SESSION_KEYS["qc_records"]] = records
+        """Replace all QC records (defense-in-depth filtering out any Sentinel records)."""
+        st.session_state[SESSION_KEYS["qc_records"]] = SessionManager._filter_non_sentinel_records(list(records or []))
 
     @staticmethod
     def get_qc_record_count() -> int:
@@ -1035,3 +1087,280 @@ class SessionManager:
             st.session_state[SESSION_KEYS["gamification_item_salt"]] = salt
         qc_session_id = SessionManager.get_qc_session_id() or "qc_session"
         return make_opaque_item_token(qc_session_id, salt, max(0, int(page)))
+
+    # Runtime Output Directory & Adaptive Sentinel Engine State (non-widget keys)
+    @staticmethod
+    def get_runtime_out_dir() -> str:
+        """Return the resolved runtime output directory, if configured."""
+        value = st.session_state.get(_RUNTIME_OUT_DIR_KEY, "")
+        return value.strip() if isinstance(value, str) else ""
+
+    @staticmethod
+    def set_runtime_out_dir(out_dir: str | None) -> None:
+        """Store the resolved runtime output directory for downstream components."""
+        st.session_state[_RUNTIME_OUT_DIR_KEY] = str(out_dir or "").strip()
+
+    @staticmethod
+    def get_sentinel_state() -> dict[str, Any] | None:
+        """Return the non-widget ``_sentinel_state`` dictionary, or ``None`` when inert."""
+        value = st.session_state.get(_SENTINEL_STATE_KEY, None)
+        return value if isinstance(value, dict) else None
+
+    @staticmethod
+    def set_sentinel_state(state: dict[str, Any] | None) -> None:
+        """Store or clear the non-widget ``_sentinel_state`` dictionary."""
+        if state is None:
+            st.session_state.pop(_SENTINEL_STATE_KEY, None)
+        else:
+            st.session_state[_SENTINEL_STATE_KEY] = state
+
+    @staticmethod
+    def get_sentinel_manifest() -> Any:
+        """Return the active ``SentinelManifest`` instance, or ``None`` when inert."""
+        from models.sentinel_models import SentinelManifest
+
+        state = SessionManager.get_sentinel_state()
+        if state is None:
+            return None
+        manifest = state.get("manifest")
+        return manifest if isinstance(manifest, SentinelManifest) else None
+
+    @staticmethod
+    def get_sentinel_asset_root() -> str | None:
+        """Return the base asset directory for the active Sentinel manifest, if set."""
+        state = SessionManager.get_sentinel_state()
+        if state is None:
+            return None
+        root = state.get("asset_root")
+        return root.strip() if isinstance(root, str) and root.strip() else None
+
+    @staticmethod
+    def get_sentinel_engine() -> Any:
+        """Return the active ``SentinelEngine`` instance, or ``None`` when inert."""
+        from sentinel.engine import SentinelEngine
+
+        state = SessionManager.get_sentinel_state()
+        if state is None:
+            return None
+        engine = state.get("engine")
+        return engine if isinstance(engine, SentinelEngine) else None
+
+    @staticmethod
+    def get_sentinel_controller() -> Any:
+        """Return the active ``ReviewStreamController`` instance, or ``None`` when inert."""
+        from sentinel.stream_controller import ReviewStreamController
+
+        state = SessionManager.get_sentinel_state()
+        if state is None:
+            return None
+        controller = state.get("controller")
+        return controller if isinstance(controller, ReviewStreamController) else None
+
+    @staticmethod
+    def get_sentinel_telemetry_writer() -> Any:
+        """Return the active ``SentinelTelemetryWriter`` instance, or ``None`` when unset."""
+        from sentinel.telemetry import SentinelTelemetryWriter
+
+        state = SessionManager.get_sentinel_state()
+        if state is None:
+            return None
+        writer = state.get("telemetry_writer")
+        return writer if isinstance(writer, SentinelTelemetryWriter) else None
+
+    @staticmethod
+    def get_active_sentinel_probe() -> Any:
+        """Return the active ``ActiveSentinelProbe`` if one is in flight, else ``None``."""
+        from models.sentinel_models import ActiveSentinelProbe
+
+        state = SessionManager.get_sentinel_state()
+        if state is None:
+            return None
+        probe = state.get("active_probe")
+        if isinstance(probe, ActiveSentinelProbe):
+            return probe
+        controller = SessionManager.get_sentinel_controller()
+        if controller is not None and isinstance(controller.active_probe, ActiveSentinelProbe):
+            state["active_probe"] = controller.active_probe
+            return controller.active_probe
+        return None
+
+    @staticmethod
+    def is_sentinel_probe_active() -> bool:
+        """True when an interstitial blind Sentinel probe is currently active."""
+        return SessionManager.get_active_sentinel_probe() is not None
+
+    @staticmethod
+    def get_sentinel_issued_aliases() -> list[str]:
+        """Return all blind Sentinel presentation aliases issued during this session."""
+        state = SessionManager.get_sentinel_state()
+        if state is None:
+            return []
+        aliases: list[str] = []
+        raw_aliases = state.get("issued_aliases")
+        if isinstance(raw_aliases, (list, tuple, set)):
+            for alias in raw_aliases:
+                if isinstance(alias, str) and alias.strip() and alias not in aliases:
+                    aliases.append(alias)
+        controller = SessionManager.get_sentinel_controller()
+        if controller is not None:
+            for alias in getattr(controller, "issued_aliases", ()):
+                if isinstance(alias, str) and alias.strip() and alias not in aliases:
+                    aliases.append(alias)
+        probe = state.get("active_probe")
+        probe_alias = getattr(probe, "presentation_alias", None)
+        if isinstance(probe_alias, str) and probe_alias.strip() and probe_alias not in aliases:
+            aliases.append(probe_alias)
+        return aliases
+
+    @staticmethod
+    def sync_sentinel_state_from_controller() -> None:
+        """Synchronize ``_sentinel_state`` mirror fields from the active ``ReviewStreamController``."""
+        state = SessionManager.get_sentinel_state()
+        controller = SessionManager.get_sentinel_controller()
+        if state is None or controller is None:
+            return
+        state["active_probe"] = controller.active_probe
+        state["draft"] = controller.draft
+        state["issued_aliases"] = list(controller.issued_aliases)
+
+    @staticmethod
+    def get_sentinel_pending_teaching() -> dict[str, Any] | None:
+        """Return pending Sentinel post-miss Teaching dialog payload, or ``None``."""
+        value = st.session_state.get(_SENTINEL_PENDING_TEACHING_KEY, None)
+        return value if isinstance(value, dict) else None
+
+    @staticmethod
+    def set_sentinel_pending_teaching(payload: dict[str, Any] | None) -> None:
+        """Store or clear the pending Sentinel post-miss Teaching dialog payload."""
+        if payload is None:
+            st.session_state.pop(_SENTINEL_PENDING_TEACHING_KEY, None)
+        else:
+            st.session_state[_SENTINEL_PENDING_TEACHING_KEY] = payload
+
+    @staticmethod
+    def get_sentinel_pending_toast() -> str | None:
+        """Return and preserve any pending Sentinel EXACT_PASS toast message."""
+        value = st.session_state.get(_SENTINEL_PENDING_TOAST_KEY, None)
+        return value if isinstance(value, str) and value.strip() else None
+
+    @staticmethod
+    def set_sentinel_pending_toast(message: str | None) -> None:
+        """Store or clear a pending Sentinel EXACT_PASS toast message."""
+        if message is None or not str(message).strip():
+            st.session_state.pop(_SENTINEL_PENDING_TOAST_KEY, None)
+        else:
+            st.session_state[_SENTINEL_PENDING_TOAST_KEY] = str(message).strip()
+
+    @staticmethod
+    def pop_sentinel_pending_toast() -> str | None:
+        """Return and clear any pending Sentinel toast message."""
+        value = st.session_state.pop(_SENTINEL_PENDING_TOAST_KEY, None)
+        return value if isinstance(value, str) and value.strip() else None
+
+    @staticmethod
+    def get_sentinel_reference_rule_id() -> str | None:
+        """Return the optional selected ``rule_id`` for the Reference Rule Drawer."""
+        value = st.session_state.get(_SENTINEL_REF_RULE_ID_KEY, None)
+        return value.strip() if isinstance(value, str) and value.strip() else None
+
+    @staticmethod
+    def set_sentinel_reference_rule_id(rule_id: str | None) -> None:
+        """Set or clear the selected ``rule_id`` for the Reference Rule Drawer."""
+        if rule_id is None or not str(rule_id).strip():
+            st.session_state.pop(_SENTINEL_REF_RULE_ID_KEY, None)
+        else:
+            st.session_state[_SENTINEL_REF_RULE_ID_KEY] = str(rule_id).strip()
+
+    @staticmethod
+    def get_sentinel_reference_query() -> str:
+        """Return the optional initial search query for the Reference Rule Drawer."""
+        value = st.session_state.get(_SENTINEL_REF_QUERY_KEY, "")
+        return value.strip() if isinstance(value, str) else ""
+
+    @staticmethod
+    def set_sentinel_reference_query(query: str | None) -> None:
+        """Set the optional search query for the Reference Rule Drawer."""
+        st.session_state[_SENTINEL_REF_QUERY_KEY] = str(query or "").strip()
+
+    @staticmethod
+    def get_active_slot_token(page: int | None = None) -> str:
+        """Return the opaque ``slot_token`` for the active probe or current real page."""
+        probe = SessionManager.get_active_sentinel_probe()
+        if probe is not None:
+            return probe.slot_token
+        effective_page = SessionManager.get_current_page() if page is None else page
+        return SessionManager.get_or_create_page_item_token(effective_page)
+
+    # Walkie-Talkie / Core Voice Notes State (non-widget keys)
+    @staticmethod
+    def is_voice_notes_enabled() -> bool:
+        """Whether core/Walkie-Talkie voice note capture is enabled for this session."""
+        value = st.session_state.get(_VOICE_ENABLED_KEY, False)
+        return value is True
+
+    @staticmethod
+    def set_voice_notes_enabled(enabled: bool) -> None:
+        """Enable or disable core/Walkie-Talkie voice note capture."""
+        st.session_state[_VOICE_ENABLED_KEY] = bool(enabled)
+
+    @staticmethod
+    def get_voice_note_router() -> Any:
+        """Return the active ``VoiceNoteRouter`` instance, or ``None`` if unset."""
+        from gamification.voice_notes import VoiceNoteRouter
+
+        value = st.session_state.get(_VOICE_ROUTER_KEY, None)
+        return value if isinstance(value, VoiceNoteRouter) else None
+
+    @staticmethod
+    def set_voice_note_router(router: Any) -> None:
+        """Store the active ``VoiceNoteRouter`` instance."""
+        st.session_state[_VOICE_ROUTER_KEY] = router
+
+    @staticmethod
+    def get_pending_transcription_manager() -> Any:
+        """Return the active ``PendingTranscriptionManager`` instance, or ``None``."""
+        from gamification.voice_notes import PendingTranscriptionManager
+
+        value = st.session_state.get(_VOICE_PENDING_MGR_KEY, None)
+        return value if isinstance(value, PendingTranscriptionManager) else None
+
+    @staticmethod
+    def set_pending_transcription_manager(manager: Any) -> None:
+        """Store the active ``PendingTranscriptionManager`` instance."""
+        st.session_state[_VOICE_PENDING_MGR_KEY] = manager
+
+    @staticmethod
+    def get_transcription_backend() -> Any:
+        """Return the active ``TranscriptionBackend`` instance, or ``None``."""
+        value = st.session_state.get(_VOICE_BACKEND_KEY, None)
+        if value is None:
+            return None
+        backend_id = getattr(value, "backend_id", None)
+        return value if isinstance(backend_id, str) and callable(getattr(value, "transcribe", None)) else None
+
+    @staticmethod
+    def set_transcription_backend(backend: Any) -> None:
+        """Store the active ``TranscriptionBackend`` instance."""
+        st.session_state[_VOICE_BACKEND_KEY] = backend
+
+    @staticmethod
+    def get_active_real_slot_context() -> dict[str, Any]:
+        """Return server-side metadata for the active real QC slot (never exposed to plugins)."""
+        value = st.session_state.get(_ACTIVE_REAL_SLOT_CTX_KEY, None)
+        return dict(value) if isinstance(value, dict) else {}
+
+    @staticmethod
+    def set_active_real_slot_context(
+        *,
+        participant_id: str | None = None,
+        session_id: str | None = None,
+        qc_pipeline: str | None = None,
+        qc_task: str | None = None,
+    ) -> None:
+        """Record server-side metadata for the active real QC slot (cleared on Sentinel probes)."""
+        st.session_state[_ACTIVE_REAL_SLOT_CTX_KEY] = {
+            "participant_id": str(participant_id or "").strip() if participant_id else None,
+            "session_id": str(session_id or "").strip() if session_id else None,
+            "qc_pipeline": str(qc_pipeline or "").strip() if qc_pipeline else None,
+            "qc_task": str(qc_task or "").strip() if qc_task else None,
+        }

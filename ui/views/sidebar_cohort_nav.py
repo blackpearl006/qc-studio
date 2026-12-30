@@ -15,12 +15,26 @@ from constants import (
 from managers.session_manager import SessionManager
 from gamification.events import NavigationEvent
 from gamification.protocol import RenderContext, SlotId
+from models.sentinel_models import ActiveSentinelProbe, SentinelManifest
+from sentinel.stream_controller import ReviewStreamController
 from utils.navigation import request_navigation_rerun
 
 _MAX_PID_DISPLAY_LEN = 28
 _SUBJECT_SEARCH_WIDGET_KEY = SIDEBAR_SUBJECT_SEARCH_WIDGET_KEY
 _NAV_BUTTON_KEYS = ("pag_next", "pag_prev", "autoplay_play", "autoplay_pause")
 _LAST_APPLIED_FILTER_KEY = "_sidebar_search_applied_query"
+
+
+def _get_active_sentinel_probe() -> ActiveSentinelProbe | None:
+    """Return the active ``ActiveSentinelProbe`` safely (immune to mocked ``SessionManager``)."""
+    probe = SessionManager.get_active_sentinel_probe()
+    return probe if isinstance(probe, ActiveSentinelProbe) else None
+
+
+def _is_strict_blind_mode() -> bool:
+    """True when Sentinel manifest is configured with ``stealth_mode='strict_blind'``."""
+    manifest = SessionManager.get_sentinel_manifest()
+    return isinstance(manifest, SentinelManifest) and manifest.stealth_mode == "strict_blind"
 
 
 def _is_real_streamlit_widget(widget) -> bool:
@@ -89,6 +103,7 @@ def render_sidebar_cohort_subjects(
 
     with st.sidebar:
         kw = navigation_kwargs if (prepend_navigation and navigation_kwargs) else None
+        active_probe = _get_active_sentinel_probe()
 
         if kw:
             from components.qc_viewer import (
@@ -105,13 +120,17 @@ def render_sidebar_cohort_subjects(
 
         if show_subject_filter:
             st.session_state.setdefault(SESSION_KEYS["sidebar_subject_search"], "")
-            current_pid = kw.get("participant_id") if kw else None
-            current_sid = kw.get("session_id") if kw else None
-            if current_pid is None or current_sid is None:
-                current_index = min(max(SessionManager.get_current_page() - 1, 0), max(len(entries) - 1, 0))
-                current_entry = entries[current_index] if entries else {}
-                current_pid = current_pid or str(current_entry.get("participant_id", "—"))
-                current_sid = current_sid or str(current_entry.get("session_id", session_id or "—"))
+            if active_probe is not None:
+                current_pid = active_probe.presentation_alias
+                current_sid = active_probe.presentation_session_id or "—"
+            else:
+                current_pid = kw.get("participant_id") if kw else None
+                current_sid = kw.get("session_id") if kw else None
+                if current_pid is None or current_sid is None:
+                    current_index = min(max(SessionManager.get_current_page() - 1, 0), max(len(entries) - 1, 0))
+                    current_entry = entries[current_index] if entries else {}
+                    current_pid = current_pid or str(current_entry.get("participant_id", "—"))
+                    current_sid = current_sid or str(current_entry.get("session_id", session_id or "—"))
             st.caption(f"Participant ID: {current_pid or '—'} | Session ID: {current_sid or '—'}")
         else:
             query = get_subject_search_query()
@@ -125,19 +144,21 @@ def render_sidebar_cohort_subjects(
                 query=query if not show_subject_filter else "",
                 flush_kwargs=kw,
                 show_filter=show_subject_filter,
+                active_probe=active_probe,
             )
 
         if _is_real_streamlit_widget(getattr(st, "button", None)):
             _render_sidebar_hotkey_controls()
 
         host = SessionManager.get_gamification_runtime()
-        if host is not None and getattr(host, "is_active", False):
+        if host is not None and getattr(host, "is_active", False) is True:
             if SlotId.SIDEBAR_COMPACT in host.plugin.metadata.supported_slots:
                 cur_page = SessionManager.get_current_page()
+                item_token = active_probe.slot_token if active_probe is not None else SessionManager.get_or_create_page_item_token(cur_page)
                 sidebar_ctx = RenderContext(
                     slot=SlotId.SIDEBAR_COMPACT,
                     session_id=SessionManager.get_qc_session_id() or "qc_session",
-                    item_token=SessionManager.get_or_create_page_item_token(cur_page),
+                    item_token=item_token,
                     qc_task=str(tasks_eff[0] if tasks_eff else qc_task),
                     qc_tasks=tuple(str(t) for t in tasks_eff),
                     pipeline=str((kw or {}).get("qc_pipeline", "")),
@@ -153,7 +174,11 @@ def render_sidebar_cohort_subjects(
             if _is_real_streamlit_widget(getattr(st, "button", None)):
                 if st.button("🎮 Standalone Arcade", key="sidebar_open_arcade_btn", width="stretch"):
                     _flush_qc_before_forced_navigation(kw)
-                    from_token = SessionManager.get_or_create_page_item_token(SessionManager.get_current_page())
+                    from_token = (
+                        active_probe.slot_token
+                        if active_probe is not None
+                        else SessionManager.get_or_create_page_item_token(SessionManager.get_current_page())
+                    )
                     SessionManager.set_gamification_view_mode("arcade")
                     host.dispatch_event(
                         NavigationEvent(
@@ -177,12 +202,26 @@ def render_sidebar_cohort_subjects(
 def _flush_qc_before_forced_navigation(kw: dict | None) -> None:
     """Save the current page's rating/notes before a jump that skips Confirm.
 
+    Seam 2 firewall: while a blind Sentinel probe is active, NEVER flush probe
+    drafts into ``qc_records``; instead abandon and re-queue the probe cleanly.
     Under active gamification (Two-Stage Default-PASS Commit), never flush an
     unconfirmed page into ``qc_records``.
     """
+    active_probe = _get_active_sentinel_probe()
+    if active_probe is not None:
+        controller = SessionManager.get_sentinel_controller()
+        if isinstance(controller, ReviewStreamController):
+            controller.abandon_active_probe(reason="forced_navigation")
+            SessionManager.sync_sentinel_state_from_controller()
+        else:
+            state = SessionManager.get_sentinel_state()
+            if isinstance(state, dict):
+                state["active_probe"] = None
+                state["draft"] = {}
+        return
     if not kw:
         return
-    if SessionManager.is_gamification_active() and not SessionManager.is_page_confirmed():
+    if SessionManager.is_gamification_active() is True and SessionManager.is_page_confirmed() is not True:
         return
     from components.qc_viewer import _record_all_qc_tasks
 
@@ -306,21 +345,46 @@ def _render_subject_list(
     query: str,
     show_filter: bool = True,
     flush_kwargs: dict | None = None,
+    active_probe: ActiveSentinelProbe | None = None,
 ) -> None:
     """Render the subject buttons inside one fixed-height scroller panel."""
     current_page = SessionManager.get_current_page()
+    probe = active_probe if isinstance(active_probe, ActiveSentinelProbe) else _get_active_sentinel_probe()
+    strict_blind = _is_strict_blind_mode()
+
     with st.container(height=SIDEBAR_SUBJECT_LIST_HEIGHT, border=True):
         if show_filter:
             query = _render_subject_search()
-            snap_to = _page_after_filter_change(entries, query, session_id, SessionManager.get_current_page())
-            if snap_to is not None:
-                _flush_qc_before_forced_navigation(flush_kwargs)
-                SessionManager.set_current_page(snap_to)
-                st.rerun()
+            if not strict_blind:
+                snap_to = _page_after_filter_change(entries, query, session_id, SessionManager.get_current_page())
+                if snap_to is not None:
+                    _flush_qc_before_forced_navigation(flush_kwargs)
+                    SessionManager.set_current_page(snap_to)
+                    st.rerun()
+
         visible = _matching_subject_entries(entries, query, session_id)
+        hidden_unvisited = 0
+        if strict_blind:
+            filtered_visible: list[tuple[int, dict]] = []
+            for i, entry in visible:
+                page_num = i + 1
+                pid = str(entry.get("participant_id", ""))
+                sid = str(entry.get("session_id", session_id))
+                done = all(SessionManager.participant_has_decided_qc(pid, sid, t) for t in tasks_eff)
+                visited = done or (probe is None and page_num <= current_page) or (probe is not None and page_num < current_page)
+                if visited:
+                    filtered_visible.append((i, entry))
+                else:
+                    hidden_unvisited += 1
+            visible = filtered_visible
+
         if not visible:
-            st.caption(MESSAGES["sidebar_subjects_search_empty"])
+            if strict_blind and hidden_unvisited > 0:
+                st.caption(f"Strict blind mode: {hidden_unvisited} unvisited case(s) hidden.")
+            else:
+                st.caption(MESSAGES["sidebar_subjects_search_empty"])
             return
+
         for i, entry in visible:
             page_num = i + 1
             pid = str(entry.get("participant_id", ""))
@@ -329,10 +393,10 @@ def _render_subject_list(
             mark = "✅" if done else "⬜"
             display_pid = pid if len(pid) <= _MAX_PID_DISPLAY_LEN else f"{pid[:_MAX_PID_DISPLAY_LEN - 3]}..."
             label_core = f"{display_pid} · {sid}" if sid is not None else display_pid
-            suffix = " — current" if page_num == current_page else ""
+            suffix = "" if probe is not None else (" — current" if page_num == current_page else "")
             label = f"{mark} {label_core}{suffix}"
             if st.button(label, key=f"sidebar_cohort_nav_{i}", width="stretch"):
-                if page_num != current_page:
+                if page_num != current_page or probe is not None:
                     _flush_qc_before_forced_navigation(flush_kwargs)
                 SessionManager.set_current_page(page_num)
                 if SessionManager.is_autoplay_enabled():
@@ -341,3 +405,6 @@ def _render_subject_list(
                     st.switch_page(entrypoint_rel_path)
                 else:
                     request_navigation_rerun(st)
+
+        if strict_blind and hidden_unvisited > 0:
+            st.caption(f"Strict blind mode: {hidden_unvisited} unvisited case(s) hidden.")

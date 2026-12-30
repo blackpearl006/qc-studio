@@ -54,9 +54,27 @@ from gamification.events import (
     RuleReferenceRequestedEvent,
 )
 from gamification.protocol import PluginEffect, RenderContext, SlotId
+from gamification.profile_store import RaterProfileStore
 from gamification.targets import build_targets_for_task
+from gamification.transcription import DeferredTranscriptionBackend, TranscriptionBackend
+from gamification.voice_notes import (
+    PendingTranscriptionManager,
+    VoiceNoteRouteResult,
+    VoiceNoteRouter,
+    VoiceNoteValidationError,
+    VoiceSlotContext,
+    make_real_target_key,
+    merge_transcript_into_notes,
+    patch_qc_record_notes,
+    render_core_voice_note_input,
+)
 from input.dispatcher import ActionHandlers, HotkeyEvent
 from input.keymap import KeymapRegistry
+from models.sentinel_models import ActiveSentinelProbe, SentinelManifest
+from sentinel.engine import SentinelEngine
+from sentinel.reference_viewer import render_reference_rule_drawer, render_teaching_dialog
+from sentinel.stream_controller import ReviewStreamController
+from sentinel.telemetry import filter_out_sentinels
 
 AUTOPLAY_RUN_CTX_KEY = "_autoplay_run_ctx"
 PENDING_QC_SAVE_MSG_KEY = "pending_qc_save_msg"
@@ -144,9 +162,689 @@ def _iframe_supports_tab_index() -> bool:
 def _get_active_gamification_host():
     """Return the active ``GamificationHost`` when a non-null plugin is mounted, else ``None``."""
     host = SessionManager.get_gamification_runtime()
-    if host is not None and getattr(host, "is_active", False):
+    if host is not None and getattr(host, "is_active", False) is True:
         return host
     return None
+
+
+def _get_active_sentinel_probe() -> ActiveSentinelProbe | None:
+    """Return the active ``ActiveSentinelProbe`` safely (immune to mocked ``SessionManager``)."""
+    probe = SessionManager.get_active_sentinel_probe()
+    return probe if isinstance(probe, ActiveSentinelProbe) else None
+
+
+def _get_sentinel_controller() -> ReviewStreamController | None:
+    """Return the active ``ReviewStreamController`` safely."""
+    ctrl = SessionManager.get_sentinel_controller()
+    return ctrl if isinstance(ctrl, ReviewStreamController) else None
+
+
+def _get_sentinel_manifest() -> SentinelManifest | None:
+    """Return the active ``SentinelManifest`` safely."""
+    manifest = SessionManager.get_sentinel_manifest()
+    return manifest if isinstance(manifest, SentinelManifest) else None
+
+
+def _resolve_effective_out_dir(out_dir: str | None = None) -> str | None:
+    """Return explicit ``out_dir`` or the runtime output directory stored by ``main.py``."""
+    if out_dir and str(out_dir).strip():
+        return str(out_dir).strip()
+    runtime_dir = SessionManager.get_runtime_out_dir()
+    return runtime_dir if isinstance(runtime_dir, str) and runtime_dir.strip() else None
+
+
+def _get_or_load_rater_profile(out_dir: str | None = None) -> Any:
+    """Return the session's ``RaterProfile``, loading from ``RaterProfileStore`` when available."""
+    profile = SessionManager.get_gamification_profile()
+    if profile is not None:
+        return profile
+    rater_id = SessionManager.get_rater_id()
+    if not rater_id:
+        return None
+    profile_dir = SessionManager.get_gamification_profile_dir()
+    eff_out_dir = _resolve_effective_out_dir(out_dir)
+    if profile_dir:
+        store = RaterProfileStore(profile_dir)
+    elif eff_out_dir:
+        store = RaterProfileStore.for_output_dir(eff_out_dir)
+    else:
+        return None
+    try:
+        loaded = store.load(rater_id, rater_id_display=SessionManager.get_rater_id_display() or rater_id)
+        SessionManager.set_gamification_profile(loaded)
+        return loaded
+    except Exception:
+        return None
+
+
+def _persist_rater_profile(profile: Any, out_dir: str | None = None) -> Any:
+    """Atomically persist ``profile`` to ``RaterProfileStore`` when an output/profile dir is configured."""
+    if profile is None:
+        return None
+    profile_dir = SessionManager.get_gamification_profile_dir()
+    eff_out_dir = _resolve_effective_out_dir(out_dir)
+    if profile_dir:
+        store = RaterProfileStore(profile_dir)
+    elif eff_out_dir:
+        store = RaterProfileStore.for_output_dir(eff_out_dir)
+    else:
+        SessionManager.set_gamification_profile(profile)
+        return profile
+    try:
+        persisted = store.save(profile)
+        SessionManager.set_gamification_profile(persisted)
+        return persisted
+    except Exception:
+        SessionManager.set_gamification_profile(profile)
+        return profile
+
+
+def _normalize_sentinel_final_qc(rating: str | None, ratings: dict[str, str | None] | None) -> str | None:
+    """Normalize single or multi-facet verdict to canonical ``PASS``/``FAIL``/``UNCERTAIN`` for grading."""
+    if isinstance(ratings, dict) and ratings:
+        values = [str(v).strip().upper() for v in ratings.values() if v is not None and str(v).strip().lower() not in {"", "none", "nan"}]
+        if not values:
+            return None
+        if "FAIL" in values:
+            return "FAIL"
+        if "UNCERTAIN" in values:
+            return "UNCERTAIN"
+        if all(v == "PASS" for v in values):
+            return "PASS"
+        return values[0]
+    if rating is None:
+        return None
+    txt = str(rating).strip().upper()
+    if txt in {"", "NONE", "NAN"}:
+        return None
+    if txt == "ALL-PASS":
+        return "PASS"
+    if txt in {"ALL-FAIL", "MIXED"}:
+        return "FAIL"
+    if txt == "ALL-UNCERTAIN":
+        return "UNCERTAIN"
+    return txt
+
+
+def _record_sentinel_probe_draft_for_task(
+    qc_task: str,
+    rver: int,
+    nver: int,
+    rating_config: dict[str, Any] | None = None,
+    *,
+    weapon_class: str | None = None,
+    confidence: str | None = None,
+    target_scope: str | None = None,
+    flagged_regions: list[str] | None = None,
+    increment_shots: int = 0,
+    emit_event: bool = False,
+) -> dict[str, Any] | None:
+    """Divert in-flight Sentinel probe edits strictly to ``_sentinel_state['draft']`` (Seam 3)."""
+    probe = _get_active_sentinel_probe()
+    if probe is None:
+        return None
+
+    rating, ratings = _collect_task_rating_payload(qc_task, rver, rating_config)
+    latest_nver = _latest_widget_version_for_task(qc_task, "qc_notes_", nver)
+    notes = str(st.session_state.get(_notes_widget_key(qc_task, latest_nver), "") or "")
+    norm_final_qc = _normalize_sentinel_final_qc(rating, ratings)
+
+    controller = _get_sentinel_controller()
+    if controller is not None and controller.has_active_probe:
+        entry = controller.record_probe_draft(
+            qc_task,
+            final_qc=norm_final_qc,
+            ratings=ratings if isinstance(ratings, dict) else {},
+            notes=notes,
+            weapon_class=weapon_class,
+            confidence=confidence,
+            target_scope=target_scope,
+            flagged_regions=flagged_regions,
+            increment_shots=increment_shots,
+        )
+        SessionManager.sync_sentinel_state_from_controller()
+    else:
+        state = SessionManager.get_sentinel_state()
+        if not isinstance(state, dict):
+            return None
+        draft = state.setdefault("draft", {})
+        entry = draft.setdefault(
+            qc_task,
+            {
+                "final_qc": None,
+                "ratings": {},
+                "notes": "",
+                "weapon_classes_used": [],
+                "submitted_confidence": "high",
+                "target_scope": "single_task",
+                "flagged_regions": [],
+                "shot_count": 0,
+                "voice_note_attached": False,
+                "voice_note_relpath": None,
+                "voice_note_transcript": None,
+            },
+        )
+        if norm_final_qc is not None:
+            entry["final_qc"] = norm_final_qc
+        if isinstance(ratings, dict):
+            entry["ratings"] = dict(ratings)
+        entry["notes"] = notes
+        if weapon_class is not None and weapon_class not in entry["weapon_classes_used"]:
+            entry["weapon_classes_used"].append(weapon_class)
+        if confidence is not None:
+            entry["submitted_confidence"] = confidence
+        if target_scope is not None:
+            entry["target_scope"] = target_scope
+        if flagged_regions is not None:
+            entry["flagged_regions"] = list(flagged_regions)
+        if increment_shots > 0:
+            entry["shot_count"] = int(entry.get("shot_count", 0)) + int(increment_shots)
+
+    if SessionManager.is_gamification_active() is True:
+        has_single = norm_final_qc is not None
+        has_multi = isinstance(ratings, dict) and any(str(v).strip().lower() not in {"", "none", "nan"} for v in ratings.values())
+        if has_single or has_multi:
+            SessionManager.set_page_confirmed(True)
+            if emit_event:
+                entered_at = SessionManager.get_gamification_page_entered_at()
+                dwell_ms = int(max(0.0, time.time() - entered_at) * 1000) if entered_at > 0 else 0
+                _emit_gamification_event(
+                    RatingSubmittedEvent(
+                        session_id=SessionManager.get_qc_session_id() or "qc_session",
+                        item_token=probe.slot_token,
+                        qc_task=str(qc_task),
+                        final_qc=norm_final_qc,
+                        ratings=dict(ratings) if isinstance(ratings, dict) else {},
+                        dwell_ms=dwell_ms,
+                        source="core_ui",
+                    )
+                )
+    return entry
+
+
+def _award_real_scan_coins_and_persist(
+    *,
+    qc_pipeline: str,
+    qc_tasks: list[str],
+    participant_id: str | None,
+    session_id: str | None,
+    dwell_time_sec: float,
+    out_dir: str | None = None,
+) -> int:
+    """Credit verdict-neutral real-scan coins and persist ``RaterProfileStore``."""
+    if not participant_id or not qc_tasks:
+        return 0
+    profile = _get_or_load_rater_profile(out_dir)
+    if profile is None:
+        return 0
+
+    engine = SessionManager.get_sentinel_engine()
+    if not isinstance(engine, SentinelEngine):
+        engine = SentinelEngine(
+            SentinelManifest(pipeline=str(qc_pipeline or "")),
+            rater_id=SessionManager.get_rater_id() or "rater",
+            qc_session_id=SessionManager.get_qc_session_id() or "qc_session",
+            pipeline=str(qc_pipeline or ""),
+        )
+
+    total_awarded = 0
+    for task_name in qc_tasks:
+        total_awarded += engine.award_real_scan_coins(
+            profile=profile,
+            pipeline=str(qc_pipeline or ""),
+            qc_task=str(task_name),
+            participant_id=str(participant_id),
+            session_id=session_id,
+            dwell_time_sec=dwell_time_sec,
+        )
+    _persist_rater_profile(profile, out_dir)
+    return total_awarded
+
+
+def _commit_active_sentinel_probe(
+    *,
+    qc_tasks: list[str],
+    out_dir: str | None = None,
+    page_dwell_ms: int | None = None,
+    explicit_confirm: bool = False,
+) -> tuple[bool, Any]:
+    """Evaluate active Sentinel probe, log segregated telemetry, update profile, and reset widgets (Seam 4).
+
+    Returns ``(committed, eval_bundle_or_none)``. Returns ``(False, None)`` if blocked by the
+    gamification dwell gate on an unconfirmed explicit All-Clear.
+    """
+    probe = _get_active_sentinel_probe()
+    controller = _get_sentinel_controller()
+    if probe is None:
+        return (False, None)
+
+    gamification_active = SessionManager.is_gamification_active() is True
+    dwell_sec = _compute_dwell_seconds(page_dwell_ms)
+    if dwell_sec <= 0.0:
+        dwell_sec = max(0.0, time.monotonic() - probe.started_at_monotonic)
+
+    probe_tasks = list(probe.qc_tasks) if probe.qc_tasks else list(qc_tasks)
+    rver = SessionManager.get_rating_version()
+    nver = SessionManager.get_notes_version()
+
+    if gamification_active and SessionManager.is_page_confirmed() is not True:
+        has_any_draft_rating = False
+        draft_map = controller.draft if controller is not None else (SessionManager.get_sentinel_state() or {}).get("draft", {})
+        for tname in probe_tasks:
+            entry = draft_map.get(tname, {}) if isinstance(draft_map, dict) else {}
+            if entry.get("final_qc") or any(v for v in (entry.get("ratings") or {}).values()):
+                has_any_draft_rating = True
+                break
+        if not has_any_draft_rating:
+            min_dwell = SessionManager.get_gamification_min_dwell_sec()
+            if dwell_sec < min_dwell:
+                st.session_state["_pending_dwell_gate_msg"] = (
+                    f"⏳ Inspect scan for at least {min_dwell:.1f}s before confirming All-Clear ({dwell_sec:.1f}s elapsed)."
+                )
+                return (False, None)
+            # Explicit All-Clear on clean probe
+            for tname in probe_tasks:
+                cfg = _resolve_rating_cfg_for_task(probe.presentation_alias, probe.presentation_session_id or "", tname, rver)
+                pass_val = "PASS" if "PASS" in cfg["scale"] else cfg["scale"][0]
+                if cfg["type"] == "multi":
+                    pass_ratings = {f: pass_val for f in cfg["facets"]}
+                else:
+                    pass_ratings = {}
+                if controller is not None:
+                    controller.record_probe_draft(
+                        tname,
+                        final_qc=pass_val,
+                        ratings=pass_ratings,
+                        confidence="explicit_pass",
+                        target_scope="single_task",
+                    )
+
+    # Flush any live widget edits / notes into controller.draft before grading.
+    for tname in probe_tasks:
+        cfg = _resolve_rating_cfg_for_task(probe.presentation_alias, probe.presentation_session_id or "", tname, rver)
+        rating, ratings = _collect_task_rating_payload(tname, rver, cfg)
+        latest_nver = _latest_widget_version_for_task(tname, "qc_notes_", nver)
+        notes = str(st.session_state.get(_notes_widget_key(tname, latest_nver), "") or "")
+        norm_final = _normalize_sentinel_final_qc(rating, ratings)
+        if controller is not None and controller.has_active_probe:
+            existing_entry = controller.draft.get(tname, {})
+            merged_ratings = dict(existing_entry.get("ratings", {}))
+            if isinstance(ratings, dict):
+                for facet_name, facet_val in ratings.items():
+                    if facet_val is not None and str(facet_val).strip().lower() not in {"", "none", "nan"}:
+                        merged_ratings[facet_name] = facet_val
+            effective_final = norm_final if norm_final is not None else existing_entry.get("final_qc")
+            effective_notes = notes if notes else str(existing_entry.get("notes", ""))
+            controller.record_probe_draft(
+                tname,
+                final_qc=effective_final,
+                ratings=merged_ratings,
+                notes=effective_notes,
+            )
+
+    if controller is None:
+        state = SessionManager.get_sentinel_state()
+        if isinstance(state, dict):
+            state["active_probe"] = None
+            state["draft"] = {}
+        SessionManager.reset_for_new_participant()
+        return (True, None)
+
+    eff_out_dir = _resolve_effective_out_dir(out_dir)
+    profile = _get_or_load_rater_profile(eff_out_dir)
+    submissions = controller.build_submissions_from_draft(
+        dwell_time_sec=dwell_sec,
+        weapon_skin_policy=SessionManager.get_gamification_policy(),
+    )
+    eval_bundle = controller.submit_active_probe(
+        submissions,
+        profile=profile,
+        telemetry_writer=SessionManager.get_sentinel_telemetry_writer(),
+    )
+    _persist_rater_profile(profile, eff_out_dir)
+    SessionManager.sync_sentinel_state_from_controller()
+
+    if eval_bundle.teaching_payload is not None:
+        SessionManager.set_sentinel_pending_teaching(eval_bundle.teaching_payload)
+        if SessionManager.is_autoplay_enabled():
+            SessionManager.set_autoplay_enabled(False)
+            SessionManager.set_autoplay_start_time(0.0)
+    elif eval_bundle.toast_message:
+        SessionManager.set_sentinel_pending_toast(eval_bundle.toast_message)
+
+    # Preserve unchanged real cohort page and bump rating/notes widget versions so
+    # probe widgets and Walkie-Talkie audio never bleed onto the next real scan.
+    st.session_state[SESSION_KEYS["current_page"]] = eval_bundle.preserved_real_page
+    SessionManager.reset_for_new_participant()
+    return (True, eval_bundle)
+
+
+def _build_active_voice_slot_context(
+    *,
+    participant_id: str | None = None,
+    session_id: str | None = None,
+    qc_pipeline: str | None = None,
+    qc_task: str | None = None,
+) -> VoiceSlotContext:
+    """Build a server-side ``VoiceSlotContext`` strictly distinguishing real vs. Sentinel slots."""
+    probe = _get_active_sentinel_probe()
+    manifest = _get_sentinel_manifest()
+    rater_id = SessionManager.get_rater_id() or "rater"
+    qc_session_id = SessionManager.get_qc_session_id() or "qc_session"
+    voice_policy = manifest.sentinel_voice_policy if manifest is not None else "segregate_telemetry"
+
+    if probe is not None:
+        effective_task = str(qc_task or (probe.qc_tasks[0] if probe.qc_tasks else "qc"))
+        return VoiceSlotContext(
+            slot_token=probe.slot_token,
+            is_sentinel=True,
+            rater_id=rater_id,
+            qc_session_id=qc_session_id,
+            pipeline=str(qc_pipeline or (manifest.pipeline if manifest is not None else "qc") or "qc"),
+            qc_task=effective_task,
+            participant_id=None,
+            session_id=None,
+            sentinel_voice_policy=voice_policy,
+        )
+
+    real_ctx = SessionManager.get_active_real_slot_context()
+    eff_pid = participant_id if participant_id is not None else real_ctx.get("participant_id")
+    eff_sid = session_id if session_id is not None else real_ctx.get("session_id")
+    eff_pipe = qc_pipeline if qc_pipeline is not None else real_ctx.get("qc_pipeline")
+    eff_task = qc_task if qc_task is not None else (real_ctx.get("qc_task") or SessionManager.get_active_qc_task())
+    return VoiceSlotContext(
+        slot_token=SessionManager.get_active_slot_token(),
+        is_sentinel=False,
+        rater_id=rater_id,
+        qc_session_id=qc_session_id,
+        pipeline=str(eff_pipe or "qc"),
+        qc_task=str(eff_task or "qc"),
+        participant_id=str(eff_pid or ""),
+        session_id=str(eff_sid or ""),
+        sentinel_voice_policy=voice_policy,
+    )
+
+
+def _apply_routed_voice_note(
+    route_result: VoiceNoteRouteResult,
+    *,
+    context: VoiceSlotContext,
+    raw_audio_bytes: bytes | None = None,
+    backend: TranscriptionBackend | None = None,
+    pending_manager: PendingTranscriptionManager | None = None,
+    nver: int | None = None,
+) -> None:
+    """Apply routed voice-note metadata, submit async STT if needed, and emit event."""
+    active_backend = backend or SessionManager.get_transcription_backend() or DeferredTranscriptionBackend()
+    active_pending = pending_manager or SessionManager.get_pending_transcription_manager()
+    eff_nver = SessionManager.get_notes_version() if nver is None else int(nver)
+
+    if route_result.is_sentinel:
+        controller = _get_sentinel_controller()
+        relpath: str | None = None
+        if route_result.audio_path is not None:
+            eff_out_dir = _resolve_effective_out_dir(None)
+            try:
+                relpath = route_result.audio_path.relative_to(Path(eff_out_dir).resolve()).as_posix() if eff_out_dir else route_result.audio_path.name
+            except Exception:
+                relpath = route_result.audio_path.name
+        if controller is not None and controller.has_active_probe:
+            controller.record_probe_draft(
+                context.qc_task,
+                voice_note_attached=True,
+                voice_note_relpath=relpath,
+                voice_note_transcript=route_result.transcript,
+            )
+            SessionManager.sync_sentinel_state_from_controller()
+        else:
+            state = SessionManager.get_sentinel_state()
+            if isinstance(state, dict):
+                draft_entry = state.setdefault("draft", {}).setdefault(context.qc_task, {})
+                draft_entry["voice_note_attached"] = True
+                if relpath is not None:
+                    draft_entry["voice_note_relpath"] = relpath
+                if route_result.transcript:
+                    draft_entry["voice_note_transcript"] = route_result.transcript
+        if route_result.transcript:
+            notes_key = _notes_widget_key(context.qc_task, eff_nver)
+            st.session_state[notes_key] = merge_transcript_into_notes(st.session_state.get(notes_key, ""), route_result.transcript)
+    else:
+        if route_result.notes_addition:
+            notes_key = _notes_widget_key(context.qc_task, eff_nver)
+            merged = merge_transcript_into_notes(st.session_state.get(notes_key, ""), route_result.notes_addition)
+            st.session_state[notes_key] = merged
+            target_key = make_real_target_key(
+                context.participant_id or "",
+                context.session_id,
+                context.pipeline,
+                context.qc_task,
+            )
+            patch_qc_record_notes(SessionManager.get_qc_records(), target_key, route_result.notes_addition)
+
+    is_deferred = active_backend.backend_id == "deferred" or isinstance(active_backend, DeferredTranscriptionBackend)
+    if not is_deferred and active_pending is not None and route_result.status != "transcribed":
+        target_key = (
+            context.slot_token
+            if route_result.is_sentinel
+            else make_real_target_key(
+                context.participant_id or "",
+                context.session_id,
+                context.pipeline,
+                context.qc_task,
+            )
+        )
+        telemetry_writer = SessionManager.get_sentinel_telemetry_writer()
+        on_sentinel_patch = (
+            (lambda tok, res: telemetry_writer.update_attempt_transcript(tok, res.text))
+            if (route_result.is_sentinel and telemetry_writer is not None)
+            else None
+        )
+        active_pending.submit(
+            slot_token=context.slot_token,
+            is_sentinel=route_result.is_sentinel,
+            target_key=target_key,
+            audio_path=route_result.audio_path,
+            backend=active_backend,
+            audio_bytes=raw_audio_bytes if route_result.audio_path is None else None,
+            manifest_path=route_result.manifest_path,
+            note_id=route_result.record.note_id if route_result.record is not None else None,
+            on_sentinel_log_patch=on_sentinel_patch,
+        )
+
+    if SessionManager.is_gamification_active() is True:
+        notes_text = str(route_result.transcript or route_result.notes_addition or "")
+        _emit_gamification_event(
+            NoteEditedEvent(
+                session_id=SessionManager.get_qc_session_id() or "qc_session",
+                item_token=context.slot_token,
+                qc_task=str(context.qc_task),
+                note_length=len(notes_text),
+                has_text=bool(notes_text.strip()),
+                via_voice=True,
+            )
+        )
+
+
+def poll_pending_voice_transcriptions(
+    *,
+    participant_id: str | None = None,
+    session_id: str | None = None,
+    qc_pipeline: str | None = None,
+    qc_task: str | None = None,
+    pending_manager: PendingTranscriptionManager | None = None,
+) -> list[Any]:
+    """Drain completed background voice transcriptions with ``slot_token`` staleness protection."""
+    _ = (participant_id, session_id, qc_pipeline)
+    active_pending = pending_manager or SessionManager.get_pending_transcription_manager()
+    if active_pending is None:
+        return []
+
+    current_slot_token = SessionManager.get_active_slot_token()
+    nver = SessionManager.get_notes_version()
+    probe = _get_active_sentinel_probe()
+    active_task = str(qc_task or (probe.qc_tasks[0] if (probe is not None and probe.qc_tasks) else SessionManager.get_active_qc_task()) or "qc")
+    telemetry_writer = SessionManager.get_sentinel_telemetry_writer()
+
+    def _on_active_notes_update(target_key: str, result: Any) -> None:
+        text = str(getattr(result, "text", "") or "").strip()
+        if not text:
+            return
+        notes_key = _notes_widget_key(active_task, nver)
+        merged = merge_transcript_into_notes(st.session_state.get(notes_key, ""), text)
+        st.session_state[notes_key] = merged
+
+        if probe is not None:
+            controller = _get_sentinel_controller()
+            if controller is not None and controller.has_active_probe:
+                controller.record_probe_draft(active_task, notes=merged, voice_note_transcript=text)
+                SessionManager.sync_sentinel_state_from_controller()
+            else:
+                state = SessionManager.get_sentinel_state()
+                if isinstance(state, dict):
+                    entry = state.setdefault("draft", {}).setdefault(active_task, {})
+                    entry["notes"] = merged
+                    entry["voice_note_transcript"] = text
+                    entry["voice_note_attached"] = True
+        else:
+            patch_qc_record_notes(SessionManager.get_qc_records(), target_key, text)
+
+    def _on_real_record_patch(target_key: str, result: Any) -> None:
+        text = str(getattr(result, "text", "") or "").strip()
+        if text:
+            patch_qc_record_notes(SessionManager.get_qc_records(), target_key, text)
+
+    def _on_sentinel_log_patch(target_key: str, result: Any) -> None:
+        text = str(getattr(result, "text", "") or "").strip()
+        if text and telemetry_writer is not None:
+            telemetry_writer.update_attempt_transcript(target_key, text)
+
+    return active_pending.poll_completed(
+        current_slot_token=current_slot_token,
+        on_active_notes_update=_on_active_notes_update,
+        on_real_record_patch=_on_real_record_patch,
+        on_sentinel_log_patch=_on_sentinel_log_patch,
+    )
+
+
+def handle_voice_note_blob(
+    payload: dict[str, Any],
+    *,
+    participant_id: str | None = None,
+    session_id: str | None = None,
+    qc_pipeline: str | None = None,
+    qc_task: str | None = None,
+    out_dir: str | None = None,
+    router: VoiceNoteRouter | None = None,
+    pending_manager: PendingTranscriptionManager | None = None,
+    backend: TranscriptionBackend | None = None,
+) -> VoiceNoteRouteResult | None:
+    """Route a Walkie-Talkie ``voice_note_blob`` trigger payload with strict real vs. Sentinel isolation.
+
+    Callable directly by FPS plugins (such as Cortex Range Walkie-Talkie) or pre-widget
+    dispatch hooks. Validates ``slot_token``, segregates Sentinel audio into
+    ``<out_dir>/sentinel_telemetry/voice_notes/`` (or discards under ``discard_after_eval``),
+    submits non-deferred audio to :class:`PendingTranscriptionManager`, and polls completed
+    transcripts safely.
+    """
+    if not isinstance(payload, dict):
+        return None
+
+    active_backend = backend or SessionManager.get_transcription_backend() or DeferredTranscriptionBackend()
+    active_router = router or SessionManager.get_voice_note_router()
+    if active_router is None:
+        eff_out_dir = _resolve_effective_out_dir(out_dir)
+        if not eff_out_dir:
+            return None
+        active_router = VoiceNoteRouter(eff_out_dir, default_backend=active_backend)
+        SessionManager.set_voice_note_router(active_router)
+
+    active_pending = pending_manager or SessionManager.get_pending_transcription_manager()
+    if active_pending is None:
+        active_pending = PendingTranscriptionManager()
+        SessionManager.set_pending_transcription_manager(active_pending)
+
+    context = _build_active_voice_slot_context(
+        participant_id=participant_id,
+        session_id=session_id,
+        qc_pipeline=qc_pipeline,
+        qc_task=qc_task,
+    )
+    try:
+        route_result = active_router.route_base64_payload(
+            payload,
+            context=context,
+            backend=active_backend,
+            transcribe_now=False,
+        )
+    except VoiceNoteValidationError:
+        return None
+    raw_bytes: bytes | None = None
+    if route_result.audio_path is None and isinstance(payload.get("audio_b64"), str):
+        try:
+            raw_bytes = base64.b64decode(payload["audio_b64"].strip(), validate=True)
+        except Exception:
+            raw_bytes = None
+
+    _apply_routed_voice_note(
+        route_result,
+        context=context,
+        raw_audio_bytes=raw_bytes,
+        backend=active_backend,
+        pending_manager=active_pending,
+    )
+    poll_pending_voice_transcriptions(
+        participant_id=participant_id,
+        session_id=session_id,
+        qc_pipeline=qc_pipeline,
+        qc_task=context.qc_task,
+        pending_manager=active_pending,
+    )
+    return route_result
+
+
+def _render_task_core_voice_note(
+    *,
+    participant_id: str | None,
+    session_id: str | None,
+    qc_pipeline: str | None,
+    qc_task: str,
+    nver: int,
+    out_dir: str | None = None,
+    st_module: Any = None,
+) -> VoiceNoteRouteResult | None:
+    """Render the non-blocking ``st.audio_input`` fallback beside 'Add notes'."""
+    active_backend = SessionManager.get_transcription_backend() or DeferredTranscriptionBackend()
+    active_router = SessionManager.get_voice_note_router()
+    if active_router is None:
+        eff_out_dir = _resolve_effective_out_dir(out_dir)
+        if not eff_out_dir:
+            return None
+        active_router = VoiceNoteRouter(eff_out_dir, default_backend=active_backend)
+        SessionManager.set_voice_note_router(active_router)
+
+    context = _build_active_voice_slot_context(
+        participant_id=participant_id,
+        session_id=session_id,
+        qc_pipeline=qc_pipeline,
+        qc_task=qc_task,
+    )
+    route_result = render_core_voice_note_input(
+        context=context,
+        router=active_router,
+        backend=active_backend,
+        key=f"qc_voice_note_{qc_task}_{nver}_{context.slot_token}",
+        transcribe_now=False,
+        st_module=st_module,
+    )
+    if route_result is not None:
+        _apply_routed_voice_note(
+            route_result,
+            context=context,
+            backend=active_backend,
+            pending_manager=SessionManager.get_pending_transcription_manager(),
+            nver=nver,
+        )
+    return route_result
 
 
 def _emit_gamification_event(event) -> PluginEffect | None:
@@ -171,10 +869,13 @@ def _save_current_page_qc_state(
 ) -> None:
     """Flush the current page widgets into session records without changing navigation.
 
+    Seam 5 firewall: never flush while a blind Sentinel probe is active.
     Under active gamification (Two-Stage Default-PASS Commit), never flush
     unconfirmed defaults before the rater has explicitly confirmed or shot.
     """
-    if SessionManager.is_gamification_active() and not SessionManager.is_page_confirmed():
+    if _get_active_sentinel_probe() is not None:
+        return
+    if SessionManager.is_gamification_active() is True and SessionManager.is_page_confirmed() is not True:
         return
     _record_all_qc_tasks(participant_id, session_id, qc_pipeline, qc_tasks)
 
@@ -203,6 +904,7 @@ def try_autoplay_advance_if_due(
     total_participants: int | None,
     qc_cohort: list | None = None,
     participant_ids: list | None = None,
+    out_dir: str | None = None,
 ) -> None:
     """If autoplay interval elapsed, save ratings and go to next page (or stop at end).
 
@@ -224,11 +926,29 @@ def try_autoplay_advance_if_due(
     if not tasks:
         tasks = [qc_task] if qc_task else ["anat_wf_qc"]
 
+    # Seam 4: If an interstitial Sentinel probe is active, grade it cleanly without
+    # touching qc_records or advancing the real cohort page.
+    if _get_active_sentinel_probe() is not None:
+        committed, eval_bundle = _commit_active_sentinel_probe(
+            qc_tasks=tasks,
+            out_dir=out_dir,
+            explicit_confirm=False,
+        )
+        if committed:
+            if eval_bundle is not None and eval_bundle.teaching_payload is not None:
+                SessionManager.set_autoplay_enabled(False)
+                SessionManager.set_autoplay_start_time(0.0)
+            elif SessionManager.is_autoplay_enabled():
+                SessionManager.set_autoplay_start_time(time.time())
+            request_navigation_rerun(st)
+        return
+
     current_page = SessionManager.get_current_page()
     _, next_page = _filtered_adjacent_pages(
         current_page=current_page, total_participants=total_participants, participant_ids=participant_ids, qc_cohort=qc_cohort, session_id=session_id
     )
 
+    dest_page = next_page
     if next_page is not None:
         _record_all_qc_tasks(participant_id, session_id, qc_pipeline, tasks)
         SessionManager.set_current_page(next_page)
@@ -252,9 +972,40 @@ def try_autoplay_advance_if_due(
                 tasks, _cohort_entries_for_filter(qc_cohort, participant_ids, session_id, total_participants)
             )
         ):
-            SessionManager.set_current_page(total_participants + 1)
+            dest_page = total_participants + 1
+            SessionManager.set_current_page(dest_page)
         SessionManager.set_autoplay_enabled(False)
         SessionManager.set_autoplay_start_time(0.0)
+
+    controller = _get_sentinel_controller()
+    if controller is not None:
+        eff_out_dir = _resolve_effective_out_dir(out_dir)
+        profile = _get_or_load_rater_profile(eff_out_dir)
+        primary_rec = SessionManager.get_qc_record_for_participant(participant_id, session_id or "", tasks[0])
+        primary_fq = (primary_rec.final_qc if hasattr(primary_rec, "final_qc") else primary_rec.get("final_qc")) if primary_rec is not None else None
+        controller.on_real_scan_committed(
+            qc_task=tasks[0],
+            qc_tasks=tasks,
+            final_qc=_normalize_sentinel_final_qc(primary_fq, None),
+            dwell_time_sec=elapsed,
+            current_page=dest_page if dest_page is not None else SessionManager.get_current_page(),
+            participant_id=participant_id,
+            session_id=session_id,
+            profile=profile,
+        )
+        if len(tasks) > 1 and profile is not None:
+            for extra_task in tasks[1:]:
+                controller.engine.award_real_scan_coins(
+                    profile=profile,
+                    pipeline=str(qc_pipeline or ""),
+                    qc_task=str(extra_task),
+                    participant_id=participant_id,
+                    session_id=session_id,
+                    dwell_time_sec=elapsed,
+                )
+        SessionManager.sync_sentinel_state_from_controller()
+        _persist_rater_profile(profile, eff_out_dir)
+
     request_navigation_rerun(st)
 
 
@@ -315,6 +1066,7 @@ def _autoplay_fragment_advance_only() -> None:
         total_participants=ctx.get("total_participants"),
         qc_cohort=ctx.get("qc_cohort"),
         participant_ids=ctx.get("participant_ids"),
+        out_dir=ctx.get("out_dir"),
     )
 
 
@@ -328,9 +1080,9 @@ def _build_render_context(
     targets: list | None = None,
     extra: dict[str, Any] | None = None,
 ) -> RenderContext:
-    """Build a privacy-safe ``RenderContext`` (never containing participant_id or disk paths)."""
+    """Build a privacy-safe ``RenderContext`` (never containing participant_id, disk paths, or sentinel flags)."""
     current_page = SessionManager.get_current_page()
-    item_token = SessionManager.get_or_create_page_item_token(current_page)
+    item_token = SessionManager.get_active_slot_token(current_page)
     return RenderContext(
         slot=slot,
         session_id=SessionManager.get_qc_session_id() or "qc_session",
@@ -358,6 +1110,8 @@ def _collect_flagged_regions_for_tasks(
     """Collect ``(task, target_label, rating)`` entries currently flagged as FAIL/UNCERTAIN."""
     rver = SessionManager.get_rating_version()
     cfg_by_task = st.session_state.get("_qc_rating_cfg_by_task", {})
+    probe = _get_active_sentinel_probe()
+    probe_draft = (SessionManager.get_sentinel_state() or {}).get("draft", {}) if probe is not None else {}
     flagged: list[tuple[str, str, str]] = []
     for tname in qc_tasks:
         cfg = cfg_by_task.get(tname)
@@ -368,6 +1122,17 @@ def _collect_flagged_regions_for_tasks(
                     flagged.append((tname, facet, val.upper()))
         elif isinstance(rating, str) and rating.upper() in {"FAIL", "UNCERTAIN"}:
             flagged.append((tname, tname, rating.upper()))
+        elif probe is not None:
+            draft_entry = probe_draft.get(tname, {}) if isinstance(probe_draft, dict) else {}
+            draft_ratings = draft_entry.get("ratings")
+            if isinstance(draft_ratings, dict) and draft_ratings:
+                for facet, val in draft_ratings.items():
+                    if isinstance(val, str) and val.upper() in {"FAIL", "UNCERTAIN"}:
+                        flagged.append((tname, facet, val.upper()))
+            else:
+                draft_fq = draft_entry.get("final_qc")
+                if isinstance(draft_fq, str) and draft_fq.upper() in {"FAIL", "UNCERTAIN"}:
+                    flagged.append((tname, tname, draft_fq.upper()))
         else:
             existing = SessionManager.get_qc_record_for_participant(participant_id or "", session_id or "", tname)
             if existing is not None:
@@ -518,6 +1283,59 @@ def _render_hotkey_cheatsheet_dialog(active_game_id: str | None = None) -> None:
         _body()
 
 
+def _display_sanitized_montage_panel(
+    montage_data: dict[str, dict[str, Any]],
+    virtual_captions: dict[str, str] | None = None,
+    *,
+    display_label: str = "montage",
+) -> None:
+    """Render pre-sanitized Sentinel montage assets using virtual alias captions only."""
+    st.caption(MESSAGES["montage_header"])
+    if not montage_data:
+        st.info(ERROR_MESSAGES["montage_not_found"])
+        return
+
+    captions = virtual_captions or {}
+    toggle_slug = re.sub(r"[^A-Za-z0-9_]+", "_", str(display_label or "montage")).strip("_") or "montage"
+    _render_interactive_zoom_toggle(toggle_key=f"qc_interactive_zoom_{toggle_slug}")
+
+    ordered_items = list(montage_data.items())
+    if len(montage_data) > 1 and "montage" in montage_data:
+        ordered_items = [("montage", montage_data["montage"])] + [(k, v) for k, v in ordered_items if k != "montage"]
+
+    if len(ordered_items) > 1:
+        tab_names: list[str] = []
+        for idx, (key, _) in enumerate(ordered_items):
+            if key == "montage":
+                tab_names.append("Overview")
+            else:
+                tab_names.append(captions.get(key) or f"View {idx + 1}")
+        tabs = st.tabs(tab_names)
+        for tab, (key, data) in zip(tabs, ordered_items):
+            with tab:
+                _render_image(data, captions.get(key) or key)
+    else:
+        key, data = ordered_items[0]
+        _render_image(data, captions.get(key) or key)
+
+
+def _display_sanitized_iqm_panel(iqm_data: dict[str, Any] | None) -> None:
+    """Render pre-sanitized Sentinel IQM override metrics keyed by blind alias."""
+    st.caption(MESSAGES["metrics_header"])
+    if not isinstance(iqm_data, dict):
+        st.info(ERROR_MESSAGES["iqm_no_sources_configured"])
+        return
+    metrics = iqm_data.get("metrics") or {}
+    subject_alias = str(iqm_data.get("subject_alias") or "").strip()
+    if metrics:
+        if subject_alias:
+            st.caption(f"Subject: {subject_alias}")
+        rows = [{"Metric": str(k), "Value": v} for k, v in metrics.items()]
+        st.dataframe(pd.DataFrame(rows), width="stretch")
+    else:
+        st.info(ERROR_MESSAGES["iqm_no_sources_configured"])
+
+
 def _render_tasks_in_viewer(
     *,
     tasks: list[str],
@@ -534,10 +1352,12 @@ def _render_tasks_in_viewer(
     qc_pipeline: str | None,
     compact_split_ratio: float = 0.0,
     side_panel_active: bool = False,
+    active_probe: ActiveSentinelProbe | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     """Render all QC tasks and their rating forms, returning parsed configs and rating configs."""
     parsed_cfgs: dict[str, dict[str, Any]] = {}
     rating_cfgs: dict[str, dict[str, Any]] = {}
+    probe = active_probe if isinstance(active_probe, ActiveSentinelProbe) else _get_active_sentinel_probe()
 
     for i, tname in enumerate(tasks):
         qc_config = parse_qc_config(qc_config_path, tname, substitution_values)
@@ -545,70 +1365,115 @@ def _render_tasks_in_viewer(
         display_label = qc_config.get("display_name") or tname
         rating_cfg = _task_rating_config(qc_config.get("rating"))
         rating_cfgs[tname] = rating_cfg
-        task_has_data_sources = _task_has_data_sources(qc_config, dataset_dir)
         st.session_state.setdefault("_qc_rating_cfg_by_task", {})[tname] = rating_cfg
         if multi_task and i > 0:
             st.divider()
-        task_has_niivue = (
-            show_niivue
-            and bool(qc_config.get("base_mri_image_path"))
-            and _path_spec_has_existing_file(qc_config.get("base_mri_image_path"), dataset_dir)
+
+        probe_assets = (
+            probe.sanitized_assets.get(tname)
+            if (probe is not None and isinstance(probe.sanitized_assets, dict) and tname in probe.sanitized_assets)
+            else None
         )
-        if task_has_niivue and show_montage and show_iqm:
-            _display_niivue_with_secondary_panel(
-                dataset_dir,
-                selected_panels,
-                qc_config,
-                participant_id,
-                session_id,
-                tname,
-                qc_config_path=qc_config_path,
-                compact_split_ratio=compact_split_ratio,
+        if probe_assets is not None:
+            probe_mri = probe_assets.get("mri_data") or {}
+            probe_montage = probe_assets.get("montage_data") or {}
+            probe_captions = probe_assets.get("virtual_captions") or {}
+            probe_iqm = probe_assets.get("iqm_data") or {}
+            task_has_data_sources = bool(probe_mri or probe_montage or probe_iqm.get("metrics"))
+            task_has_niivue = show_niivue and ("base_mri_image_bytes" in probe_mri)
+            if task_has_niivue and (show_montage or show_iqm):
+                _display_niivue_with_secondary_panel(
+                    dataset_dir,
+                    selected_panels,
+                    qc_config,
+                    participant_id,
+                    session_id,
+                    tname,
+                    qc_config_path=qc_config_path,
+                    compact_split_ratio=compact_split_ratio,
+                    probe_assets=probe_assets,
+                    probe_slot_token=probe.slot_token,
+                )
+            elif task_has_niivue:
+                _display_niivue_full_width(
+                    dataset_dir,
+                    qc_config,
+                    participant_id,
+                    session_id,
+                    tname,
+                    probe_mri_data=probe_mri,
+                    probe_slot_token=probe.slot_token,
+                )
+            elif show_montage and show_iqm:
+                _display_sanitized_montage_panel(probe_montage, probe_captions, display_label=display_label)
+                st.divider()
+                _display_sanitized_iqm_panel(probe_iqm)
+            elif show_montage:
+                _display_sanitized_montage_panel(probe_montage, probe_captions, display_label=display_label)
+            elif show_iqm:
+                _display_sanitized_iqm_panel(probe_iqm)
+        else:
+            task_has_data_sources = _task_has_data_sources(qc_config, dataset_dir)
+            task_has_niivue = (
+                show_niivue
+                and bool(qc_config.get("base_mri_image_path"))
+                and _path_spec_has_existing_file(qc_config.get("base_mri_image_path"), dataset_dir)
             )
-        elif task_has_niivue and show_montage:
-            _display_niivue_with_secondary_panel(
-                dataset_dir,
-                selected_panels,
-                qc_config,
-                participant_id,
-                session_id,
-                tname,
-                qc_config_path=qc_config_path,
-                compact_split_ratio=compact_split_ratio,
-            )
-        elif task_has_niivue and show_iqm:
-            _display_niivue_with_secondary_panel(
-                dataset_dir,
-                selected_panels,
-                qc_config,
-                participant_id,
-                session_id,
-                tname,
-                qc_config_path=qc_config_path,
-                compact_split_ratio=compact_split_ratio,
-            )
-        elif task_has_niivue:
-            _display_niivue_full_width(dataset_dir, qc_config, participant_id, session_id, tname)
-        elif show_montage and show_iqm:
-            _display_montage_panel(dataset_dir, qc_config)
-            st.divider()
-            display_iqm_distribution_panel(
-                qc_config,
-                qc_config_path,
-                participant_id,
-                session_id,
-                dataset_dir,
-            )
-        elif show_montage:
-            _display_montage_panel(dataset_dir, qc_config)
-        elif show_iqm:
-            display_iqm_distribution_panel(
-                qc_config,
-                qc_config_path,
-                participant_id,
-                session_id,
-                dataset_dir,
-            )
+            if task_has_niivue and show_montage and show_iqm:
+                _display_niivue_with_secondary_panel(
+                    dataset_dir,
+                    selected_panels,
+                    qc_config,
+                    participant_id,
+                    session_id,
+                    tname,
+                    qc_config_path=qc_config_path,
+                    compact_split_ratio=compact_split_ratio,
+                )
+            elif task_has_niivue and show_montage:
+                _display_niivue_with_secondary_panel(
+                    dataset_dir,
+                    selected_panels,
+                    qc_config,
+                    participant_id,
+                    session_id,
+                    tname,
+                    qc_config_path=qc_config_path,
+                    compact_split_ratio=compact_split_ratio,
+                )
+            elif task_has_niivue and show_iqm:
+                _display_niivue_with_secondary_panel(
+                    dataset_dir,
+                    selected_panels,
+                    qc_config,
+                    participant_id,
+                    session_id,
+                    tname,
+                    qc_config_path=qc_config_path,
+                    compact_split_ratio=compact_split_ratio,
+                )
+            elif task_has_niivue:
+                _display_niivue_full_width(dataset_dir, qc_config, participant_id, session_id, tname)
+            elif show_montage and show_iqm:
+                _display_montage_panel(dataset_dir, qc_config)
+                st.divider()
+                display_iqm_distribution_panel(
+                    qc_config,
+                    qc_config_path,
+                    participant_id,
+                    session_id,
+                    dataset_dir,
+                )
+            elif show_montage:
+                _display_montage_panel(dataset_dir, qc_config)
+            elif show_iqm:
+                display_iqm_distribution_panel(
+                    qc_config,
+                    qc_config_path,
+                    participant_id,
+                    session_id,
+                    dataset_dir,
+                )
 
         _display_qc_rating_for_task(
             participant_id=participant_id,
@@ -670,8 +1535,30 @@ def display_qc_viewers(
     host = _get_active_gamification_host()
     gamification_active = host is not None
     has_side_panel = bool(gamification_active and SlotId.SIDE_PANEL_RIGHT in host.plugin.metadata.supported_slots)
+    active_probe = _get_active_sentinel_probe()
+    SessionManager.set_active_real_slot_context(
+        participant_id=None if active_probe is not None else participant_id,
+        session_id=None if active_probe is not None else session_id,
+        qc_pipeline=qc_pipeline,
+        qc_task=tasks[0] if tasks else qc_task,
+    )
+
+    if SessionManager.get_pending_transcription_manager() is not None:
+        poll_pending_voice_transcriptions(
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            qc_task=tasks[0] if tasks else qc_task,
+        )
 
     _render_autoplay_countdown_main_banner()
+
+    if pending_toast := SessionManager.pop_sentinel_pending_toast():
+        if _is_real_streamlit_widget(getattr(st, "toast", None)):
+            try:
+                st.toast(pending_toast)
+            except Exception:
+                pass
 
     if pending_dwell := st.session_state.pop("_pending_dwell_gate_msg", None):
         st.warning(pending_dwell)
@@ -687,11 +1574,15 @@ def display_qc_viewers(
         primary_targets = build_targets_for_task(primary_task, primary_rating_cfg, current_ratings_arg)
 
         current_page = SessionManager.get_current_page()
-        item_token = SessionManager.get_or_create_page_item_token(current_page)
+        item_token = SessionManager.get_active_slot_token(current_page)
         if item_token != SessionManager.get_gamification_last_loaded_token():
             SessionManager.set_gamification_last_loaded_token(item_token)
             SessionManager.set_gamification_page_entered_at(time.time())
-            existing_rec = SessionManager.get_qc_record_for_participant(participant_id or "", session_id or "", primary_task)
+            existing_rec = (
+                None
+                if active_probe is not None
+                else SessionManager.get_qc_record_for_participant(participant_id or "", session_id or "", primary_task)
+            )
             _emit_gamification_event(
                 ItemLoadedEvent(
                     session_id=SessionManager.get_qc_session_id() or "qc_session",
@@ -808,7 +1699,41 @@ def display_qc_viewers(
         if overlay_effect and (overlay_effect.request_rerun or overlay_effect.actions):
             st.rerun()
 
-    if SessionManager.get_show_hotkey_help():
+    if SessionManager.get_show_reference_guide() is True:
+        manifest = _get_sentinel_manifest()
+        if manifest is not None:
+            asset_root = SessionManager.get_sentinel_asset_root()
+            with st.expander("📖 QC Reference Guidelines & Rulebook (g)", expanded=True):
+                render_reference_rule_drawer(
+                    manifest,
+                    qc_task=primary_task,
+                    selected_rule_id=SessionManager.get_sentinel_reference_rule_id(),
+                    search_query=SessionManager.get_sentinel_reference_query(),
+                    asset_root=asset_root,
+                )
+                if _is_real_streamlit_widget(getattr(st, "button", None)):
+                    if st.button("Close Reference Guide", key="close_sentinel_reference_guide_btn"):
+                        SessionManager.set_show_reference_guide(False)
+                        SessionManager.set_sentinel_reference_rule_id(None)
+                        st.rerun()
+        else:
+            st.info("No Sentinel reference guidelines manifest configured for this session (`--sentinel_config`).")
+
+    pending_teaching = SessionManager.get_sentinel_pending_teaching()
+    if isinstance(pending_teaching, dict):
+        manifest = _get_sentinel_manifest()
+        attempt = pending_teaching.get("attempt")
+        sentinel_item = pending_teaching.get("sentinel")
+        if manifest is not None and attempt is not None and sentinel_item is not None:
+            render_teaching_dialog(
+                attempt,
+                sentinel_item,
+                manifest,
+                asset_root=SessionManager.get_sentinel_asset_root(),
+                dismiss_state_key="_sentinel_pending_teaching",
+            )
+
+    if SessionManager.get_show_hotkey_help() is True:
         _render_hotkey_cheatsheet_dialog(active_game_id=host.plugin.metadata.plugin_id if gamification_active else None)
 
 
@@ -822,6 +1747,8 @@ def _display_niivue_with_secondary_panel(
     qc_config_path: str = None,
     *,
     compact_split_ratio: float = 0.0,
+    probe_assets: dict[str, Any] | None = None,
+    probe_slot_token: str | None = None,
 ) -> None:
     """Display Niivue with secondary panel(s), switching to full-width tabs under >=30% split.
 
@@ -838,7 +1765,49 @@ def _display_niivue_with_secondary_panel(
         qc_config_path: Path to the QC configuration file (needed to resolve IQM source paths)
         compact_split_ratio: Right-side panel width ratio; when >= 0.30, switches from
             nested ``st.columns([0.3, 0.7])`` to full-width ``st.tabs`` so NiiVue is never crushed.
+        probe_assets: Optional pre-sanitized Sentinel asset payload for blind probe rendering.
+        probe_slot_token: Optional opaque slot token for blind NiiVue stealth keys.
     """
+    probe_mri = probe_assets.get("mri_data") if isinstance(probe_assets, dict) else None
+    probe_montage = probe_assets.get("montage_data") if isinstance(probe_assets, dict) else None
+    probe_captions = probe_assets.get("virtual_captions") if isinstance(probe_assets, dict) else None
+    probe_iqm = probe_assets.get("iqm_data") if isinstance(probe_assets, dict) else None
+    has_overlay = bool(probe_mri.get("overlay_mri_image_bytes")) if isinstance(probe_mri, dict) else bool(qc_config.get("overlay_mri_image_path"))
+
+    def _call_render_viewer(niivue_config) -> None:
+        if probe_mri is not None:
+            NiivueViewerManager.render_viewer(
+                dataset_dir,
+                qc_config,
+                niivue_config,
+                participant_id,
+                session_id,
+                task_suffix=task_suffix,
+                preloaded_mri_data=probe_mri,
+                slot_token=probe_slot_token,
+                filename_override=probe_mri.get("base_mri_virtual_name"),
+            )
+        else:
+            NiivueViewerManager.render_viewer(dataset_dir, qc_config, niivue_config, participant_id, session_id, task_suffix=task_suffix)
+
+    def _call_montage() -> None:
+        if probe_assets is not None:
+            _display_sanitized_montage_panel(probe_montage or {}, probe_captions, display_label=task_suffix or "montage")
+        else:
+            _display_montage_panel(dataset_dir, qc_config)
+
+    def _call_iqm() -> None:
+        if probe_assets is not None:
+            _display_sanitized_iqm_panel(probe_iqm)
+        else:
+            display_iqm_distribution_panel(
+                qc_config,
+                qc_config_path,
+                participant_id,
+                session_id,
+                dataset_dir,
+            )
+
     if compact_split_ratio >= 0.30:
         tab_labels = [MESSAGES["niivue_header"]]
         has_montage = bool(selected_panels.get("montage", False))
@@ -854,27 +1823,21 @@ def _display_niivue_with_secondary_panel(
             st.caption(MESSAGES["niivue_header"])
             niivue_config = _get_or_render_niivue_config(
                 task_suffix,
-                has_overlay=bool(qc_config.get("overlay_mri_image_path")),
+                has_overlay=has_overlay,
             )
-            NiivueViewerManager.render_viewer(dataset_dir, qc_config, niivue_config, participant_id, session_id, task_suffix=task_suffix)
+            _call_render_viewer(niivue_config)
             with st.expander("🎮 Niivue Controls", expanded=False):
                 NiivueViewerManager.render_controls_panel(state_suffix=task_suffix)
         tab_idx += 1
 
         if has_montage:
             with tabs[tab_idx]:
-                _display_montage_panel(dataset_dir, qc_config)
+                _call_montage()
             tab_idx += 1
 
         if has_iqm:
             with tabs[tab_idx]:
-                display_iqm_distribution_panel(
-                    qc_config,
-                    qc_config_path,
-                    participant_id,
-                    session_id,
-                    dataset_dir,
-                )
+                _call_iqm()
         return
 
     viewer_col, panel_col = st.columns([0.3, 0.7], gap="small")
@@ -885,11 +1848,11 @@ def _display_niivue_with_secondary_panel(
         # Get niivue config from session state or render_controls_panel
         niivue_config = _get_or_render_niivue_config(
             task_suffix,
-            has_overlay=bool(qc_config.get("overlay_mri_image_path")),
+            has_overlay=has_overlay,
         )
 
         # Render viewer at top
-        NiivueViewerManager.render_viewer(dataset_dir, qc_config, niivue_config, participant_id, session_id, task_suffix=task_suffix)
+        _call_render_viewer(niivue_config)
 
         # Render controls in expander at bottom
         with st.expander("🎮 Niivue Controls", expanded=False):
@@ -898,20 +1861,23 @@ def _display_niivue_with_secondary_panel(
     # Right column: Montage or IQM panel
     with panel_col:
         if selected_panels.get("montage", False):
-            _display_montage_panel(dataset_dir, qc_config)
+            _call_montage()
         if selected_panels.get("iqm", False):
             if selected_panels.get("montage", False):
                 st.divider()
-            display_iqm_distribution_panel(
-                qc_config,
-                qc_config_path,
-                participant_id,
-                session_id,
-                dataset_dir,
-            )
+            _call_iqm()
 
 
-def _display_niivue_full_width(dataset_dir, qc_config, participant_id: str = None, session_id: str = None, task_suffix: str = "") -> None:
+def _display_niivue_full_width(
+    dataset_dir,
+    qc_config,
+    participant_id: str = None,
+    session_id: str = None,
+    task_suffix: str = "",
+    *,
+    probe_mri_data: dict[str, Any] | None = None,
+    probe_slot_token: str | None = None,
+) -> None:
     """Display Niivue in full width with hidden controls in an expander at bottom.
 
     Args:
@@ -920,16 +1886,32 @@ def _display_niivue_full_width(dataset_dir, qc_config, participant_id: str = Non
             participant_id: Current participant ID
             session_id: Current session ID
     """
+    has_overlay = (
+        bool(probe_mri_data.get("overlay_mri_image_bytes")) if isinstance(probe_mri_data, dict) else bool(qc_config.get("overlay_mri_image_path"))
+    )
     # Get niivue config from session state or render_controls_panel
     niivue_config = _get_or_render_niivue_config(
         task_suffix,
-        has_overlay=bool(qc_config.get("overlay_mri_image_path")),
+        has_overlay=has_overlay,
     )
 
     st.subheader(MESSAGES["niivue_header"])
 
     # Render viewer at top
-    NiivueViewerManager.render_viewer(dataset_dir, qc_config, niivue_config, participant_id, session_id, task_suffix=task_suffix)
+    if probe_mri_data is not None:
+        NiivueViewerManager.render_viewer(
+            dataset_dir,
+            qc_config,
+            niivue_config,
+            participant_id,
+            session_id,
+            task_suffix=task_suffix,
+            preloaded_mri_data=probe_mri_data,
+            slot_token=probe_slot_token,
+            filename_override=probe_mri_data.get("base_mri_virtual_name"),
+        )
+    else:
+        NiivueViewerManager.render_viewer(dataset_dir, qc_config, niivue_config, participant_id, session_id, task_suffix=task_suffix)
 
     # Render controls in expander at bottom
     with st.expander("🎮 Niivue Controls", expanded=False):
@@ -1284,8 +2266,13 @@ def _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nv
 
     Used by both the rating radio and the notes box so a later forced page jump
     (sidebar search, autoplay, subject-list click) cannot drop unsaved notes.
+    Seam 3 firewall: diverts strictly to ``_sentinel_state['draft']`` while a
+    blind Sentinel probe is active.
     """
     if _is_stale_widget_callback(rver, nver):
+        return
+    if _get_active_sentinel_probe() is not None:
+        _record_sentinel_probe_draft_for_task(qc_task, rver, nver, rating_config, emit_event=emit_event)
         return
     rating, ratings = _collect_task_rating_payload(qc_task, rver, rating_config)
     notes = st.session_state.get(_notes_widget_key(qc_task, nver), "")
@@ -1303,7 +2290,7 @@ def _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nv
                 _emit_gamification_event(
                     RatingSubmittedEvent(
                         session_id=SessionManager.get_qc_session_id() or "qc_session",
-                        item_token=SessionManager.get_or_create_page_item_token(SessionManager.get_current_page()),
+                        item_token=SessionManager.get_active_slot_token(),
                         qc_task=str(qc_task),
                         final_qc=final_val,
                         ratings=dict(ratings) if isinstance(ratings, dict) else {},
@@ -1319,13 +2306,28 @@ def _on_notes_change(participant_id, session_id, qc_pipeline, qc_task, rver, nve
         return
     if SessionManager.is_autoplay_enabled():
         _pause_autoplay_for_notes_edit()
+    if _get_active_sentinel_probe() is not None:
+        _record_sentinel_probe_draft_for_task(qc_task, rver, nver, rating_config, emit_event=False)
+        if SessionManager.is_gamification_active():
+            notes_text = str(st.session_state.get(_notes_widget_key(qc_task, nver), "") or "")
+            _emit_gamification_event(
+                NoteEditedEvent(
+                    session_id=SessionManager.get_qc_session_id() or "qc_session",
+                    item_token=SessionManager.get_active_slot_token(),
+                    qc_task=str(qc_task),
+                    note_length=len(notes_text),
+                    has_text=bool(notes_text.strip()),
+                    via_voice=False,
+                )
+            )
+        return
     _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, rating_config)
     if SessionManager.is_gamification_active():
         notes_text = str(st.session_state.get(_notes_widget_key(qc_task, nver), "") or "")
         _emit_gamification_event(
             NoteEditedEvent(
                 session_id=SessionManager.get_qc_session_id() or "qc_session",
-                item_token=SessionManager.get_or_create_page_item_token(SessionManager.get_current_page()),
+                item_token=SessionManager.get_active_slot_token(),
                 qc_task=str(qc_task),
                 note_length=len(notes_text),
                 has_text=bool(notes_text.strip()),
@@ -1349,6 +2351,17 @@ def _on_multifacet_bulk_change(participant_id, session_id, qc_pipeline, qc_task,
 
     for facet in cfg["facets"]:
         st.session_state[_facet_rating_widget_key(qc_task, facet, rver)] = selected
+
+    if _get_active_sentinel_probe() is not None:
+        _record_sentinel_probe_draft_for_task(
+            qc_task,
+            rver,
+            nver,
+            cfg,
+            target_scope="whole_brain_bulk",
+            emit_event=True,
+        )
+        return
 
     _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg)
 
@@ -1377,23 +2390,41 @@ def _display_qc_rating_for_task(
     # Two-Stage Default-PASS Commit: under active gamification, unrated widgets
     # stay None so forced jumps/checkpoints can never silently flush All-Pass.
     default_is_unrated = gamification_active or (str(default_rating).strip().lower() == str(DEFAULT_QC_RATING_NONE).lower())
-    existing_record = SessionManager.get_qc_record_for_participant(participant_id, session_id, qc_task)
-    if existing_record:
-        existing_rating = existing_record.final_qc if hasattr(existing_record, "final_qc") else existing_record.get("final_qc")
-        initial_rating = existing_rating if existing_rating in cfg["scale"] else None
-        existing_ratings = existing_record.ratings if hasattr(existing_record, "ratings") else existing_record.get("ratings")
-        existing_ratings = existing_ratings if isinstance(existing_ratings, dict) else {}
-        initial_notes = existing_record.notes if hasattr(existing_record, "notes") else existing_record.get("notes", "")
-        initial_notes = initial_notes or ""
-    else:
-        if not task_has_data_sources:
-            initial_rating = None
-        elif default_is_unrated:
+    active_probe = _get_active_sentinel_probe()
+    if active_probe is not None:
+        probe_draft_entry = ((SessionManager.get_sentinel_state() or {}).get("draft") or {}).get(qc_task, {})
+        existing_record = None
+        draft_fq = probe_draft_entry.get("final_qc") if isinstance(probe_draft_entry, dict) else None
+        existing_ratings = (
+            dict(probe_draft_entry.get("ratings") or {})
+            if isinstance(probe_draft_entry, dict) and isinstance(probe_draft_entry.get("ratings"), dict)
+            else {}
+        )
+        initial_notes = str(probe_draft_entry.get("notes", "") or "") if isinstance(probe_draft_entry, dict) else ""
+        if draft_fq in cfg["scale"]:
+            initial_rating = draft_fq
+        elif not task_has_data_sources or default_is_unrated:
             initial_rating = None
         else:
             initial_rating = default_rating if default_rating in cfg["scale"] else cfg["scale"][0]
-        existing_ratings = {}
-        initial_notes = ""
+    else:
+        existing_record = SessionManager.get_qc_record_for_participant(participant_id, session_id, qc_task)
+        if existing_record:
+            existing_rating = existing_record.final_qc if hasattr(existing_record, "final_qc") else existing_record.get("final_qc")
+            initial_rating = existing_rating if existing_rating in cfg["scale"] else None
+            existing_ratings = existing_record.ratings if hasattr(existing_record, "ratings") else existing_record.get("ratings")
+            existing_ratings = existing_ratings if isinstance(existing_ratings, dict) else {}
+            initial_notes = existing_record.notes if hasattr(existing_record, "notes") else existing_record.get("notes", "")
+            initial_notes = initial_notes or ""
+        else:
+            if not task_has_data_sources:
+                initial_rating = None
+            elif default_is_unrated:
+                initial_rating = None
+            else:
+                initial_rating = default_rating if default_rating in cfg["scale"] else cfg["scale"][0]
+            existing_ratings = {}
+            initial_notes = ""
 
     if cfg["type"] == "single":
         options = cfg["scale"]
@@ -1486,6 +2517,14 @@ def _display_qc_rating_for_task(
         if st.button("Add notes" if not notes_editable else "Edit notes", key=f"_toggle_notes_{qc_task}_{nver}", use_container_width=True):
             _save_and_toggle_notes_editing_for_task(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg)
             st.rerun()
+        if SessionManager.is_voice_notes_enabled() is True and _is_real_streamlit_widget(getattr(st, "audio_input", None)):
+            _render_task_core_voice_note(
+                participant_id=participant_id,
+                session_id=session_id,
+                qc_pipeline=qc_pipeline,
+                qc_task=qc_task,
+                nver=nver,
+            )
 
     with notes_col:
         st.text_area(
@@ -1957,7 +2996,8 @@ def _apply_shot_or_flag(
     nver = SessionManager.get_notes_version()
     cfg = _resolve_rating_cfg_for_task(participant_id, session_id, qc_task, rver)
     pass_val = "PASS" if "PASS" in cfg["scale"] else cfg["scale"][0]
-    item_token = SessionManager.get_or_create_page_item_token(SessionManager.get_current_page())
+    probe = _get_active_sentinel_probe()
+    item_token = SessionManager.get_active_slot_token()
     qc_session_id = SessionManager.get_qc_session_id() or "qc_session"
 
     if cfg["type"] == "multi":
@@ -1974,9 +3014,15 @@ def _apply_shot_or_flag(
                     st.session_state[_facet_rating_widget_key(qc_task, facet, rver)] = None
                 st.session_state[_multifacet_bulk_widget_key(qc_task, rver)] = None
                 SessionManager.set_page_confirmed(False)
-                _remove_qc_record_for_task(participant_id, session_id, qc_pipeline, qc_task)
+                if probe is not None:
+                    _record_sentinel_probe_draft_for_task(qc_task, rver, nver, cfg, emit_event=False)
+                else:
+                    _remove_qc_record_for_task(participant_id, session_id, qc_pipeline, qc_task)
             else:
-                _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg, emit_event=False)
+                if probe is not None:
+                    _record_sentinel_probe_draft_for_task(qc_task, rver, nver, cfg, emit_event=False)
+                else:
+                    _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg, emit_event=False)
             _emit_gamification_event(
                 RegionFlaggedEvent(
                     session_id=qc_session_id,
@@ -2004,7 +3050,20 @@ def _apply_shot_or_flag(
                 st.session_state[other_key] = pass_val
 
         SessionManager.set_page_confirmed(True)
-        _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg, emit_event=False)
+        if probe is not None:
+            _record_sentinel_probe_draft_for_task(
+                qc_task,
+                rver,
+                nver,
+                cfg,
+                weapon_class=weapon_class,
+                confidence=confidence,
+                target_scope=target_scope or "region_or_facet",
+                increment_shots=1,
+                emit_event=False,
+            )
+        else:
+            _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg, emit_event=False)
         ratings_map = {f: st.session_state.get(_facet_rating_widget_key(qc_task, f, rver)) for f in cfg["facets"]}
         _emit_gamification_event(
             RegionFlaggedEvent(
@@ -2041,7 +3100,10 @@ def _apply_shot_or_flag(
     if undo or rating is None:
         st.session_state[skey] = None
         SessionManager.set_page_confirmed(False)
-        _remove_qc_record_for_task(participant_id, session_id, qc_pipeline, qc_task)
+        if probe is not None:
+            _record_sentinel_probe_draft_for_task(qc_task, rver, nver, cfg, emit_event=False)
+        else:
+            _remove_qc_record_for_task(participant_id, session_id, qc_pipeline, qc_task)
         return True
 
     if rating not in cfg["scale"]:
@@ -2049,7 +3111,22 @@ def _apply_shot_or_flag(
 
     st.session_state[skey] = rating
     SessionManager.set_page_confirmed(True)
-    _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg, emit_event=False)
+    if probe is not None:
+        flagged_list = [target_id] if target_id and target_id != qc_task else None
+        _record_sentinel_probe_draft_for_task(
+            qc_task,
+            rver,
+            nver,
+            cfg,
+            weapon_class=weapon_class,
+            confidence=confidence,
+            target_scope=target_scope or "single_task",
+            flagged_regions=flagged_list,
+            increment_shots=1,
+            emit_event=False,
+        )
+    else:
+        _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg, emit_event=False)
     _emit_gamification_event(
         RatingSubmittedEvent(
             session_id=qc_session_id,
@@ -2077,7 +3154,18 @@ def _trigger_previous_page(
     """Shared handler for navigating to the previous QC page (button or hotkey)."""
     if target_page is None:
         return False
-    prev_token = SessionManager.get_or_create_page_item_token(SessionManager.get_current_page()) if SessionManager.is_gamification_active() else None
+    probe = _get_active_sentinel_probe()
+    if probe is not None:
+        controller = _get_sentinel_controller()
+        if controller is not None:
+            controller.abandon_active_probe(reason="previous_navigation")
+            SessionManager.sync_sentinel_state_from_controller()
+        else:
+            state = SessionManager.get_sentinel_state()
+            if isinstance(state, dict):
+                state["active_probe"] = None
+                state["draft"] = {}
+    prev_token = SessionManager.get_active_slot_token() if SessionManager.is_gamification_active() else None
     if from_hotkey:
         SessionManager.set_hotkey_nav_triggered(True)
     SessionManager.set_current_page(target_page)
@@ -2113,9 +3201,43 @@ def _trigger_next_page(
     page_dwell_ms: int | None = None,
     explicit_confirm: bool = False,
     trigger_rerun: bool = True,
+    out_dir: str | None = None,
 ) -> bool:
     """Shared handler for saving and advancing to the next QC page (button, hotkey, or plugin)."""
-    gamification_active = SessionManager.is_gamification_active()
+    gamification_active = SessionManager.is_gamification_active() is True
+    active_probe = _get_active_sentinel_probe()
+
+    # Seam 4: Evaluate active blind Sentinel probe without writing to qc_records or advancing real page.
+    if active_probe is not None:
+        from_token = active_probe.slot_token
+        dwell_sec = _compute_dwell_seconds(page_dwell_ms)
+        committed, _ = _commit_active_sentinel_probe(
+            qc_tasks=list(qc_tasks or []),
+            out_dir=out_dir,
+            page_dwell_ms=page_dwell_ms,
+            explicit_confirm=explicit_confirm,
+        )
+        if not committed:
+            return False
+        if from_hotkey:
+            SessionManager.set_hotkey_nav_triggered(True)
+        if SessionManager.is_autoplay_enabled():
+            SessionManager.set_autoplay_start_time(time.time())
+        if gamification_active:
+            _emit_gamification_event(
+                NavigationEvent(
+                    session_id=SessionManager.get_qc_session_id() or "qc_session",
+                    from_item_token=from_token,
+                    to_item_token=SessionManager.get_active_slot_token(),
+                    direction="next",
+                    committed=True,
+                    dwell_ms=int(dwell_sec * 1000),
+                )
+            )
+        if trigger_rerun:
+            request_navigation_rerun(st)
+        return True
+
     from_token = SessionManager.get_or_create_page_item_token(SessionManager.get_current_page()) if gamification_active else None
     dwell_sec = _compute_dwell_seconds(page_dwell_ms)
 
@@ -2167,11 +3289,54 @@ def _trigger_next_page(
         msg = "⚠️ Some subjects remain unrated. Complete all required ratings before moving to the final page."
         st.session_state["_pending_incomplete_cohort_msg"] = msg
 
+    # Seam 4 (Real scan commit): Award verdict-neutral coins, persist RaterProfileStore,
+    # and check adaptive Sentinel injection cadence.
+    eff_out_dir = _resolve_effective_out_dir(out_dir)
+    controller = _get_sentinel_controller()
+    if controller is not None and qc_tasks:
+        profile = _get_or_load_rater_profile(eff_out_dir)
+        primary_task = str(qc_tasks[0])
+        primary_rec = SessionManager.get_qc_record_for_participant(participant_id, session_id, primary_task)
+        primary_fq = (primary_rec.final_qc if hasattr(primary_rec, "final_qc") else primary_rec.get("final_qc")) if primary_rec is not None else None
+        probe, _ = controller.on_real_scan_committed(
+            qc_task=primary_task,
+            qc_tasks=[str(t) for t in qc_tasks],
+            final_qc=_normalize_sentinel_final_qc(primary_fq, None),
+            dwell_time_sec=dwell_sec,
+            current_page=dest_page if dest_page is not None else SessionManager.get_current_page(),
+            participant_id=participant_id,
+            session_id=session_id,
+            profile=profile,
+        )
+        if len(qc_tasks) > 1 and profile is not None:
+            for extra_task in qc_tasks[1:]:
+                controller.engine.award_real_scan_coins(
+                    profile=profile,
+                    pipeline=str(qc_pipeline or ""),
+                    qc_task=str(extra_task),
+                    participant_id=participant_id,
+                    session_id=session_id,
+                    dwell_time_sec=dwell_sec,
+                )
+        SessionManager.sync_sentinel_state_from_controller()
+        if probe is not None and dest_page is None:
+            SessionManager.reset_for_new_participant()
+        _persist_rater_profile(profile, eff_out_dir)
+    elif gamification_active and qc_tasks:
+        _award_real_scan_coins_and_persist(
+            qc_pipeline=qc_pipeline,
+            qc_tasks=[str(t) for t in qc_tasks],
+            participant_id=participant_id,
+            session_id=session_id,
+            dwell_time_sec=dwell_sec,
+            out_dir=eff_out_dir,
+        )
+
     if SessionManager.is_autoplay_enabled():
         SessionManager.set_autoplay_start_time(time.time())
 
     if gamification_active:
-        to_token = SessionManager.get_or_create_page_item_token(dest_page) if dest_page is not None else None
+        to_token = SessionManager.get_active_slot_token(dest_page) if (dest_page is not None or _get_active_sentinel_probe() is not None) else None
         _emit_gamification_event(
             NavigationEvent(
                 session_id=SessionManager.get_qc_session_id() or "qc_session",
@@ -2219,10 +3384,18 @@ def _trigger_create_checkpoint(
     qc_tasks: list,
     out_dir: str | None,
 ) -> bool:
-    """Shared handler to create a timestamped QC checkpoint snapshot."""
+    """Shared handler to create a timestamped QC checkpoint snapshot.
+
+    Seam 5 firewall: skips ``_save_current_page_qc_state()`` while a Sentinel
+    probe is active so checkpoint snapshots contain real ``qc_records`` only.
+    """
     active_task_label = "all" if len(qc_tasks) > 1 else (qc_tasks[0] if qc_tasks else qc_pipeline)
-    _save_current_page_qc_state(participant_id, session_id, qc_pipeline, qc_tasks)
-    records = SessionManager.get_latest_qc_records_for_task_set(qc_tasks)
+    if _get_active_sentinel_probe() is None:
+        _save_current_page_qc_state(participant_id, session_id, qc_pipeline, qc_tasks)
+    records = filter_out_sentinels(
+        SessionManager.get_latest_qc_records_for_task_set(qc_tasks),
+        sentinel_aliases=SessionManager.get_sentinel_issued_aliases() or None,
+    )
     if not records:
         st.session_state["_pending_checkpoint_msg"] = ("info", INFO_MESSAGES["no_export_records"])
     elif _checkpoint_contents_match_records(records, out_dir, qc_pipeline=qc_pipeline, qc_task=active_task_label):
@@ -2386,12 +3559,25 @@ def apply_plugin_action(
             st.session_state[_multifacet_bulk_widget_key(action.qc_task, rver)] = action.rating
 
         SessionManager.set_page_confirmed(True)
-        _on_rating_change(participant_id, session_id, qc_pipeline, action.qc_task, rver, nver, cfg, emit_event=False)
+        if _get_active_sentinel_probe() is not None:
+            _record_sentinel_probe_draft_for_task(
+                action.qc_task,
+                rver,
+                nver,
+                cfg,
+                weapon_class=action.weapon_class,
+                confidence=action.confidence,
+                target_scope=action.target_scope or ("whole_brain_bulk" if not action.facet_ids else "region_or_facet"),
+                increment_shots=1,
+                emit_event=False,
+            )
+        else:
+            _on_rating_change(participant_id, session_id, qc_pipeline, action.qc_task, rver, nver, cfg, emit_event=False)
         ratings_map = {f: st.session_state.get(_facet_rating_widget_key(action.qc_task, f, rver)) for f in cfg["facets"]}
         _emit_gamification_event(
             RatingSubmittedEvent(
                 session_id=SessionManager.get_qc_session_id() or "qc_session",
-                item_token=SessionManager.get_or_create_page_item_token(current_page),
+                item_token=SessionManager.get_active_slot_token(current_page),
                 qc_task=str(action.qc_task),
                 final_qc=SessionManager.derive_multifacet_final_qc(ratings_map),
                 ratings=ratings_map,
@@ -2428,14 +3614,17 @@ def apply_plugin_action(
             page_dwell_ms=action.page_dwell_ms,
             explicit_confirm=action.explicit_all_clear,
             trigger_rerun=False,
+            out_dir=out_dir,
         )
 
     if isinstance(action, OpenReferenceRuleAction):
         SessionManager.set_show_reference_guide(True)
+        SessionManager.set_sentinel_reference_rule_id(action.rule_id)
+        SessionManager.set_sentinel_reference_query(action.query or "")
         _emit_gamification_event(
             RuleReferenceRequestedEvent(
                 session_id=SessionManager.get_qc_session_id() or "qc_session",
-                item_token=SessionManager.get_or_create_page_item_token(current_page),
+                item_token=SessionManager.get_active_slot_token(current_page),
                 qc_task=action.qc_task or (qc_tasks[0] if qc_tasks else ""),
                 rule_id=action.rule_id,
                 query=action.query,
@@ -2560,6 +3749,7 @@ def build_hotkey_action_handlers(
             page_dwell_ms=event.page_dwell_ms,
             explicit_confirm=False,
             trigger_rerun=False,
+            out_dir=out_dir,
         )
 
     def _on_commit_and_next(event: HotkeyEvent) -> None:
@@ -2576,6 +3766,7 @@ def build_hotkey_action_handlers(
             page_dwell_ms=event.page_dwell_ms,
             explicit_confirm=True,
             trigger_rerun=False,
+            out_dir=out_dir,
         )
 
     def _on_facet_step(delta: int, _event: HotkeyEvent) -> None:
@@ -2683,6 +3874,7 @@ def _render_next_page_button(
     participant_ids: list | None = None,
     qc_cohort: list | None = None,
     total_participants: int | None = None,
+    out_dir: str | None = None,
 ) -> None:
     """Sidebar Next control: save current page, then advance only when the page transition is allowed."""
     if st.button(
@@ -2703,6 +3895,7 @@ def _render_next_page_button(
             from_hotkey=False,
             explicit_confirm=True,
             trigger_rerun=True,
+            out_dir=out_dir,
         )
 
 
@@ -2772,6 +3965,7 @@ def _display_qc_pagination_controls(
         participant_ids=participant_ids,
         qc_cohort=qc_cohort,
         total_participants=total_participants,
+        out_dir=out_dir,
     )
 
     if prev_page is not None:
