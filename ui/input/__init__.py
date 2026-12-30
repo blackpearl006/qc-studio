@@ -1,0 +1,77 @@
+"""QC-Studio Two-Tier keyboard input package.
+
+Exports the canonical keymap registry, frameless Streamlit v2 hotkey router,
+and pure-Python Tier-2 event dispatcher.
+"""
+
+from .dispatcher import (
+    ActionHandlers,
+    DispatchResult,
+    HotkeyDispatcher,
+    HotkeyEvent,
+    should_mount_hotkey_router,
+)
+from .hotkey_router import (
+    HOTKEY_ROUTER_COMPONENT_NAME,
+    HOTKEY_ROUTER_CSS,
+    HOTKEY_ROUTER_HTML,
+    HOTKEY_ROUTER_JS,
+    FocusDirective,
+    extract_hotkey_event_payload,
+    get_hotkey_router_component,
+    mount_hotkey_router,
+    reset_hotkey_router_component_cache,
+)
+from .keymap import (
+    BROWSER_RESERVED_FUNCTION_KEYS,
+    BROWSER_RESERVED_MOD_KEYS,
+    CORTEX_RANGE_KEYMAP_SPEC,
+    INPUT_MODE_PRIORITY_ORDER,
+    NEURO_RUNNER_KEYMAP_SPEC,
+    NIIVUE_RESERVED_KEYS,
+    STREAMLIT_RESERVED_KEYS,
+    GameKeymapSpec,
+    InputMode,
+    KeyBinding,
+    KeymapRegistry,
+    KeymapValidationError,
+    build_client_keymap_payload,
+    build_core_bindings,
+    format_canonical_combo,
+    normalize_combo,
+    validate_binding,
+)
+
+__all__ = [
+    "ActionHandlers",
+    "BROWSER_RESERVED_FUNCTION_KEYS",
+    "BROWSER_RESERVED_MOD_KEYS",
+    "CORTEX_RANGE_KEYMAP_SPEC",
+    "DispatchResult",
+    "FocusDirective",
+    "GameKeymapSpec",
+    "HOTKEY_ROUTER_COMPONENT_NAME",
+    "HOTKEY_ROUTER_CSS",
+    "HOTKEY_ROUTER_HTML",
+    "HOTKEY_ROUTER_JS",
+    "HotkeyDispatcher",
+    "HotkeyEvent",
+    "INPUT_MODE_PRIORITY_ORDER",
+    "InputMode",
+    "KeyBinding",
+    "KeymapRegistry",
+    "KeymapValidationError",
+    "NEURO_RUNNER_KEYMAP_SPEC",
+    "NIIVUE_RESERVED_KEYS",
+    "STREAMLIT_RESERVED_KEYS",
+    "build_client_keymap_payload",
+    "build_core_bindings",
+    "extract_hotkey_event_payload",
+    "format_canonical_combo",
+    "get_hotkey_router_component",
+    "mount_hotkey_router",
+    "normalize_combo",
+    "reset_hotkey_router_component_cache",
+    "should_mount_hotkey_router",
+    "validate_binding",
+]
