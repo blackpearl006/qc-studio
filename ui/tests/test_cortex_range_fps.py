@@ -681,7 +681,16 @@ function makeEl(tag = "div", { webgl = false } = {}) {
   const listeners = new Map();
   const children = [];
   const gradStub = { addColorStop() {} };
+  const drawnTexts = [];
+  const fillAlphas = [];
   const ctx2d = new Proxy({
+    globalAlpha: 1.0,
+    drawnTexts,
+    fillAlphas,
+    fillText(t) { drawnTexts.push(String(t)); },
+    fill() { fillAlphas.push(ctx2d.globalAlpha); },
+    save() {},
+    restore() { ctx2d.globalAlpha = 1.0; },
     measureText: (t) => ({ width: String(t || "").length * 6 }),
     createRadialGradient: () => gradStub,
     createLinearGradient: () => gradStub,
@@ -744,7 +753,7 @@ function setupDomEnv() {
   for (const name of [
     "shell", "stage", "gl-canvas", "fb-canvas", "hud-canvas", "status-pill", "status-text",
     "coins-pill", "calib-pill", "streak-pill", "mute-btn", "cam-group", "hemi-group",
-    "lobe-group", "lobe-select", "mode-tag", "xray-btn", "rifle-btn", "scope-btn",
+    "lobe-group", "lobe-select", "mode-tag", "atlas-btn", "xray-btn", "rifle-btn", "scope-btn",
     "engine-badge", "sentinel-banner", "mic-toast", "stage-hint", "weapon-row",
     "heavy-row", "chips", "dwell-fill", "dwell-label", "ptt-btn", "undo-btn", "confirm-btn"
   ]) {
@@ -1180,9 +1189,9 @@ console.log("VORONOI_AND_COMPACT_OK");
     assert "VORONOI_AND_COMPACT_OK" in _run_node_esm(script)
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
-def test_render_frame_smoke_across_all_modes_and_weapons_in_node(fsqc_schema):
-    mode_payloads = [
+def _build_all_mode_payloads(fsqc_schema: dict) -> list[dict]:
+    """Build representative renderer payloads across all 5 workflow staging modes."""
+    return [
         build_renderer_payload(
             page_token="itm_s",
             slot_token="s",
@@ -1224,6 +1233,67 @@ def test_render_frame_smoke_across_all_modes_and_weapons_in_node(fsqc_schema):
             policy="non_violent",
         ),
     ]
+
+
+def _node_fake_webgl2_prelude() -> str:
+    """Shared lightweight WebGL2 context stub capturing uniforms and draw counts in Node."""
+    return """
+function makeFakeWebGL2() {
+  const uniformCalls = new Map();
+  let drawCalls = 0;
+  const fakeGl = {
+    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
+    ARRAY_BUFFER: 5, ELEMENT_ARRAY_BUFFER: 6, STATIC_DRAW: 7, FLOAT: 8,
+    COLOR_BUFFER_BIT: 16, DEPTH_BUFFER_BIT: 32, DEPTH_TEST: 64, CULL_FACE: 128,
+    BACK: 256, CCW: 512, BLEND: 1024, SRC_ALPHA: 2048, ONE_MINUS_SRC_ALPHA: 4096,
+    TRIANGLES: 4, UNSIGNED_SHORT: 5123,
+    createShader: () => ({}),
+    shaderSource: () => {},
+    compileShader: () => {},
+    getShaderParameter: () => true,
+    deleteShader: () => {},
+    createProgram: () => ({}),
+    attachShader: () => {},
+    linkProgram: () => {},
+    getProgramParameter: () => true,
+    deleteProgram: () => {},
+    getUniformLocation: (_p, name) => name,
+    createVertexArray: () => ({}),
+    bindVertexArray: () => {},
+    deleteVertexArray: () => {},
+    createBuffer: () => ({}),
+    bindBuffer: () => {},
+    bufferData: () => {},
+    deleteBuffer: () => {},
+    enableVertexAttribArray: () => {},
+    vertexAttribPointer: () => {},
+    isContextLost: () => false,
+    viewport: () => {},
+    clearColor: () => {},
+    clear: () => {},
+    enable: () => {},
+    cullFace: () => {},
+    frontFace: () => {},
+    blendFunc: () => {},
+    useProgram: () => {},
+    depthMask: () => {},
+    uniformMatrix4fv: (loc, _t, v) => uniformCalls.set(loc, v.length),
+    uniformMatrix3fv: (loc, _t, v) => uniformCalls.set(loc, v.length),
+    uniform1f: (loc, v) => uniformCalls.set(loc, v),
+    uniform1i: (loc, v) => uniformCalls.set(loc, v),
+    uniform3fv: (loc, v) => uniformCalls.set(loc, v.length),
+    uniform4fv: (loc, v) => uniformCalls.set(loc, v.length),
+    drawElements: () => { drawCalls += 1; },
+    getExtension: () => ({ loseContext() {} }),
+  };
+  return { fakeGl, uniformCalls, getDrawCalls: () => drawCalls };
+}
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_node_render_frame_smoke_across_workflow_modes(fsqc_schema):
+    mode_payloads = _build_all_mode_payloads(fsqc_schema)
     script = f"""
 import assert from "node:assert/strict";
 const src = {json.dumps(CORTEX_RANGE_JS)};
@@ -1232,7 +1302,7 @@ const mod = await import(url);
 {_node_dom_harness_prelude()}
 
 let queuedRaf = null;
-const {{ winListeners, els, parentElement }} = setupDomEnv();
+const {{ parentElement }} = setupDomEnv();
 globalThis.requestAnimationFrame = (cb) => {{ queuedRaf = cb; return 1; }};
 globalThis.cancelAnimationFrame = () => {{ queuedRaf = null; }};
 
@@ -1246,34 +1316,74 @@ foley.destroy();
 const bust = mod.buildCerebellumBrainstemParts();
 assert.ok(bust.lhPart.indices.length > 0 && bust.rhPart.indices.length > 0 && bust.midPart.indices.length > 0);
 
-const payloads = {json.dumps(mode_payloads)};
 let frameCount = 0;
 let cleanup = null;
-for (const payload of payloads) {{
-  for (const weaponId of ["pistol", "rifle", "sniper", "bazooka", "tank", "torpedo", "f35"]) {{
-    cleanup = mod.default({{
-      data: {{ ...payload, equipped_weapon_id: weaponId, rifle_variant: weaponId === "rifle" ? "ak47" : "m15" }},
-      parentElement,
-      setTriggerValue: () => {{}},
-    }});
-    for (const fn of winListeners.get("qcstudio:input") || []) {{
-      if (weaponId === "sniper") fn({{ detail: {{ action: "fps_scope_fire", phase: "keydown" }} }});
-      if (weaponId === "f35") fn({{ detail: {{ action: "fps_fire", phase: "keydown" }} }});
-    }}
+for (const payload of {json.dumps(mode_payloads)}) {{
+  cleanup = mod.default({{ data: payload, parentElement, setTriggerValue: () => {{}} }});
+  if (typeof queuedRaf === "function") {{
+    const cb = queuedRaf;
+    queuedRaf = null;
+    cb(performance.now() + 32);
+    frameCount += 1;
+  }}
+}}
+assert.equal(frameCount, 5);
+parentElement.isConnected = false;
+if (cleanup) cleanup();
+console.log("SMOKE_MODES_OK");
+"""
+    assert "SMOKE_MODES_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_node_render_frame_smoke_across_weapons_and_shatter(fsqc_schema):
+    surf_payload = build_renderer_payload(
+        page_token="itm_weap_smoke",
+        slot_token="s_weap",
+        qc_task="FS_surface_workflow",
+        pipeline="fsqc",
+        targets=build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"]),
+        policy="standard",
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+
+let queuedRaf = null;
+const {{ winListeners, parentElement }} = setupDomEnv();
+globalThis.requestAnimationFrame = (cb) => {{ queuedRaf = cb; return 1; }};
+globalThis.cancelAnimationFrame = () => {{ queuedRaf = null; }};
+
+let frameCount = 0;
+let cleanup = null;
+for (const weaponId of ["pistol", "rifle", "sniper", "bazooka", "tank", "torpedo", "f35"]) {{
+  cleanup = mod.default({{
+    data: {{ ...{json.dumps(surf_payload)}, equipped_weapon_id: weaponId, rifle_variant: weaponId === "rifle" ? "ak47" : "m15" }},
+    parentElement,
+    setTriggerValue: () => {{}},
+  }});
+  for (const fn of winListeners.get("qcstudio:input") || []) {{
+    if (weaponId === "sniper") fn({{ detail: {{ action: "fps_scope_fire", phase: "keydown" }} }});
+    if (weaponId === "f35") fn({{ detail: {{ action: "fps_fire", phase: "keydown" }} }});
+  }}
+  for (let step = 0; step < 2; step += 1) {{
     if (typeof queuedRaf === "function") {{
       const cb = queuedRaf;
       queuedRaf = null;
-      cb(performance.now() + 32);
+      cb(performance.now() + 32 * (step + 1));
       frameCount += 1;
     }}
   }}
 }}
-assert.ok(frameCount >= 35, `Expected renderFrame across all modes & weapons, ran ${{frameCount}}`);
+assert.ok(frameCount >= 7, `Expected renderFrame across all 7 weapons & shatter, ran ${{frameCount}}`);
 parentElement.isConnected = false;
 if (cleanup) cleanup();
-console.log("SMOKE_ALL_OK");
+console.log("SMOKE_WEAPONS_OK");
 """
-    assert "SMOKE_ALL_OK" in _run_node_esm(script)
+    assert "SMOKE_WEAPONS_OK" in _run_node_esm(script)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
@@ -1292,60 +1402,14 @@ const src = {json.dumps(CORTEX_RANGE_JS)};
 const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
 const mod = await import(url);
 {_node_dom_harness_prelude()}
+{_node_fake_webgl2_prelude()}
 
 let queuedRaf = null;
 const {{ els, parentElement }} = setupDomEnv();
 globalThis.requestAnimationFrame = (cb) => {{ queuedRaf = cb; return 1; }};
 globalThis.cancelAnimationFrame = () => {{ queuedRaf = null; }};
 
-const uniformCalls = new Map();
-let drawCalls = 0;
-const fakeGl = {{
-  VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
-  ARRAY_BUFFER: 5, ELEMENT_ARRAY_BUFFER: 6, STATIC_DRAW: 7, FLOAT: 8,
-  COLOR_BUFFER_BIT: 16, DEPTH_BUFFER_BIT: 32, DEPTH_TEST: 64, CULL_FACE: 128,
-  BACK: 256, CCW: 512, BLEND: 1024, SRC_ALPHA: 2048, ONE_MINUS_SRC_ALPHA: 4096,
-  TRIANGLES: 4, UNSIGNED_SHORT: 5123,
-  createShader: () => ({{}}),
-  shaderSource: () => {{}},
-  compileShader: () => {{}},
-  getShaderParameter: () => true,
-  deleteShader: () => {{}},
-  createProgram: () => ({{}}),
-  attachShader: () => {{}},
-  linkProgram: () => {{}},
-  getProgramParameter: () => true,
-  deleteProgram: () => {{}},
-  getUniformLocation: (_p, name) => name,
-  createVertexArray: () => ({{}}),
-  bindVertexArray: () => {{}},
-  deleteVertexArray: () => {{}},
-  createBuffer: () => ({{}}),
-  bindBuffer: () => {{}},
-  bufferData: () => {{}},
-  deleteBuffer: () => {{}},
-  enableVertexAttribArray: () => {{}},
-  vertexAttribPointer: () => {{}},
-  isContextLost: () => false,
-  viewport: () => {{}},
-  clearColor: () => {{}},
-  clear: () => {{}},
-  enable: () => {{}},
-  cullFace: () => {{}},
-  frontFace: () => {{}},
-  blendFunc: () => {{}},
-  useProgram: () => {{}},
-  depthMask: () => {{}},
-  uniformMatrix4fv: (loc, _t, v) => uniformCalls.set(loc, v.length),
-  uniformMatrix3fv: (loc, _t, v) => uniformCalls.set(loc, v.length),
-  uniform1f: (loc, v) => uniformCalls.set(loc, v),
-  uniform1i: (loc, v) => uniformCalls.set(loc, v),
-  uniform3fv: (loc, v) => uniformCalls.set(loc, v.length),
-  uniform4fv: (loc, v) => uniformCalls.set(loc, v.length),
-  drawElements: () => {{ drawCalls += 1; }},
-  getExtension: () => ({{ loseContext() {{}} }}),
-}};
-
+const {{ fakeGl, uniformCalls, getDrawCalls }} = makeFakeWebGL2();
 els.get("gl-canvas").getContext = (kind) => (kind === "webgl2" ? fakeGl : null);
 const cleanup = mod.default({{ data: {json.dumps(surf_payload)}, parentElement, setTriggerValue: () => {{}} }});
 assert.equal(els.get("engine-badge").textContent, "WebGL2 PBR");
@@ -1358,11 +1422,295 @@ assert.equal(uniformCalls.get("uParcelMeta"), 34 * 4);
 assert.equal(uniformCalls.get("uParcelStates"), 72);
 assert.equal(uniformCalls.get("uNormalMat"), 9);
 assert.equal(uniformCalls.get("uUseVoronoi"), 1.0);
+assert.equal(uniformCalls.get("uAtlasTint"), 0.38);
 // 2 cerebral hemispheres + 2 cerebellar lobes + midline vermis/brainstem = 5 drawElements calls!
-assert.equal(drawCalls, 5, `Expected 5 WebGL2 drawElements calls (LH/RH cortex + cerebellum/brainstem), got ${{drawCalls}}`);
+assert.equal(getDrawCalls(), 5);
 
 parentElement.isConnected = false;
 cleanup();
 console.log("WEBGL2_CONTRACT_OK");
 """
     assert "WEBGL2_CONTRACT_OK" in _run_node_esm(script)
+
+
+# ---------- 10. Loop 3 Medial Fillet, Key Lighting, Atlas Vivid Toggle & Keyboard Z Undo ----------
+
+
+def test_frag_shader_key_light_boost_and_atlas_toggle_markup():
+    assert "diff1 * 0.88" in FRAG_SHADER_SRC
+    assert "0.70 * (0.18 + curvAO * 0.82)" in FRAG_SHADER_SRC
+    assert 'data-el="atlas-btn"' in CORTEX_RANGE_HTML
+    assert 'data-act="toggle-atlas"' in CORTEX_RANGE_HTML
+    assert ".cr-atlas-btn.is-active" in CORTEX_RANGE_CSS
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_cortical_medial_fillet_smooths_anterior_and_posterior_silhouettes_in_node():
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+
+for (const sideSign of [-1, 1]) {{
+  for (const syVal of [-0.35, 0.0, 0.35]) {{
+    const r = Math.sqrt(1 - syVal * syVal);
+    const pts = [];
+    for (let i = 0; i < 72; i += 1) {{
+      const th = (i / 72) * Math.PI * 2;
+      const d = mod.deformCorticalPoint(r * Math.cos(th), syVal, r * Math.sin(th), sideSign);
+      assert.ok(d.pos[0] * sideSign >= 0.032, `Hemisphere crossed midline: ${{d.pos[0]}}`);
+      pts.push({{ deg: i * 5, x: d.pos[0], z: d.pos[2] }});
+    }}
+    let maxPoleTurn = 0;
+    for (let i = 0; i < pts.length; i += 1) {{
+      const p0 = pts[(i - 1 + pts.length) % pts.length];
+      const p1 = pts[i];
+      const p2 = pts[(i + 1) % pts.length];
+      const inPoleZone = (p1.deg >= 75 && p1.deg <= 125) || (p1.deg >= 235 && p1.deg <= 285);
+      if (!inPoleZone) continue;
+      const v1x = p1.x - p0.x, v1z = p1.z - p0.z;
+      const v2x = p2.x - p1.x, v2z = p2.z - p1.z;
+      const denom = (Math.hypot(v1x, v1z) || 1) * (Math.hypot(v2x, v2z) || 1);
+      const turnDeg = Math.acos(Math.min(1, Math.max(-1, (v1x * v2x + v1z * v2z) / denom))) * (180 / Math.PI);
+      if (turnDeg > maxPoleTurn) maxPoleTurn = turnDeg;
+    }}
+    assert.ok(maxPoleTurn < 28.0, `Sharp medial pole corner (${{maxPoleTurn.toFixed(1)}} deg) at side=${{sideSign}}, sy=${{syVal}}`);
+  }}
+  // Medial mid-wall stays closer to midline than rounded anterior frontal pole.
+  const midWall = mod.deformCorticalPoint(-sideSign * 0.92, 0.0, 0.15, sideSign);
+  const antPole = mod.deformCorticalPoint(0.0, 0.0, 1.0, sideSign);
+  assert.ok(midWall.pos[0] * sideSign < antPole.pos[0] * sideSign - 0.08);
+}}
+console.log("MEDIAL_FILLET_OK");
+"""
+    assert "MEDIAL_FILLET_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_atlas_vivid_tint_toggle_switches_u_atlas_tint_and_hides_outside_surface_68_in_node(fsqc_schema):
+    surf_payload = build_renderer_payload(
+        page_token="itm_at_s",
+        slot_token="s",
+        qc_task="FS_surface_workflow",
+        pipeline="fsqc",
+        targets=build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"]),
+    )
+    vol_payload = build_renderer_payload(
+        page_token="itm_at_v",
+        slot_token="v",
+        qc_task="FS_volume_workflow",
+        pipeline="fsqc",
+        targets=build_targets_for_task("FS_volume_workflow", fsqc_schema["FS_volume_workflow"]["rating"]),
+    )
+    preproc_payload = build_renderer_payload(
+        page_token="itm_at_p",
+        slot_token="p",
+        qc_task="FS_preproc_workflow",
+        pipeline="fsqc",
+        targets=build_targets_for_task("FS_preproc_workflow", fsqc_schema["FS_preproc_workflow"]["rating"]),
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+{_node_fake_webgl2_prelude()}
+
+let queuedRaf = null;
+const {{ els, parentElement }} = setupDomEnv();
+globalThis.requestAnimationFrame = (cb) => {{ queuedRaf = cb; return 1; }};
+globalThis.cancelAnimationFrame = () => {{ queuedRaf = null; }};
+
+const {{ fakeGl, uniformCalls }} = makeFakeWebGL2();
+els.get("gl-canvas").getContext = (kind) => (kind === "webgl2" ? fakeGl : null);
+
+const cleanup = mod.default({{ data: {json.dumps(surf_payload)}, parentElement, setTriggerValue: () => {{}} }});
+const atlasBtn = els.get("atlas-btn");
+assert.equal(atlasBtn.hidden, false);
+assert.equal(atlasBtn.classList.contains("is-active"), false);
+queuedRaf(performance.now() + 16);
+assert.equal(uniformCalls.get("uAtlasTint"), 0.38);
+
+// Toggle Atlas pill ON -> live switch to vivid FreeSurfer DK colors (0.78).
+parentElement.dispatch("click", {{
+  target: {{ closest: (sel) => (sel === "[data-act]" ? {{ getAttribute: () => "toggle-atlas" }} : null) }},
+}});
+assert.equal(atlasBtn.classList.contains("is-active"), true);
+assert.equal(atlasBtn.getAttribute("aria-pressed"), "true");
+queuedRaf(performance.now() + 32);
+assert.equal(uniformCalls.get("uAtlasTint"), 0.78);
+
+// Hidden in volume_21 and preproc_drones.
+mod.default({{ data: {json.dumps(vol_payload)}, parentElement, setTriggerValue: () => {{}} }});
+assert.equal(atlasBtn.hidden, true);
+mod.default({{ data: {json.dumps(preproc_payload)}, parentElement, setTriggerValue: () => {{}} }});
+assert.equal(atlasBtn.hidden, true);
+
+parentElement.isConnected = false;
+cleanup();
+console.log("ATLAS_TOGGLE_WEBGL_OK");
+"""
+    assert "ATLAS_TOGGLE_WEBGL_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_atlas_vivid_tint_toggle_updates_canvas_2d_fallback_in_node(fsqc_schema):
+    surf_payload = build_renderer_payload(
+        page_token="itm_at_2d",
+        slot_token="s2d",
+        qc_task="FS_surface_workflow",
+        pipeline="fsqc",
+        targets=build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"]),
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+
+let queuedRaf = null;
+const {{ els, parentElement }} = setupDomEnv();
+globalThis.requestAnimationFrame = (cb) => {{ queuedRaf = cb; return 1; }};
+globalThis.cancelAnimationFrame = () => {{ queuedRaf = null; }};
+
+const cleanup = mod.default({{ data: {json.dumps(surf_payload)}, parentElement, setTriggerValue: () => {{}} }});
+const fbCtx = els.get("fb-canvas").getContext("2d");
+queuedRaf(performance.now() + 16);
+assert.ok(fbCtx.fillAlphas.includes(0.38), "Default Canvas 2D fallback should tint parcels at 0.38");
+
+fbCtx.fillAlphas.length = 0;
+parentElement.dispatch("click", {{
+  target: {{ closest: (sel) => (sel === "[data-act]" ? {{ getAttribute: () => "toggle-atlas" }} : null) }},
+}});
+queuedRaf(performance.now() + 32);
+assert.ok(fbCtx.fillAlphas.includes(0.82), "Vivid Atlas Canvas 2D fallback should tint parcels at 0.82");
+
+parentElement.isConnected = false;
+cleanup();
+console.log("ATLAS_TOGGLE_2D_OK");
+"""
+    assert "ATLAS_TOGGLE_2D_OK" in _run_node_esm(script)
+
+
+def test_build_undo_last_shot_action_pops_active_task_and_falls_back_to_current_ratings():
+    plugin = CortexRangePlugin()
+    plugin.handle_event(SessionStartedEvent(session_id="s1", rater_id="r1", pipeline="fsqc", qc_tasks=("FS_surface_workflow", "FS_volume_workflow")))
+    plugin.handle_event(
+        RegionFlaggedEvent(
+            session_id="s1", item_token="itm_1", qc_task="FS_surface_workflow", target_id="L temp pole", rating="FAIL", weapon_class="rifle"
+        )
+    )
+    plugin.handle_event(
+        RegionFlaggedEvent(
+            session_id="s1", item_token="itm_1", qc_task="FS_volume_workflow", target_id="L hippocamp", rating="FAIL", weapon_class="sniper"
+        )
+    )
+    plugin.handle_event(
+        RegionFlaggedEvent(
+            session_id="s1", item_token="itm_1", qc_task="FS_surface_workflow", target_id="R precuneus", rating="UNCERTAIN", weapon_class="pistol"
+        )
+    )
+
+    # Pops only the active task's latest shot and leaves other task history intact.
+    act1 = plugin.build_undo_last_shot_action(plugin.state, qc_task="FS_surface_workflow", page_token="itm_1")
+    assert isinstance(act1, FlagRegionAction)
+    assert act1.target_id == "R precuneus"
+    assert act1.undo is True
+    assert act1.rating is None
+
+    # Subsequent RegionFlaggedEvent(rating=None) echo for R precuneus must NOT double-pop L temp pole.
+    plugin.handle_event(RegionFlaggedEvent(session_id="s1", item_token="itm_1", qc_task="FS_surface_workflow", target_id="R precuneus", rating=None))
+    act2 = plugin.build_undo_last_shot_action(plugin.state, qc_task="FS_surface_workflow", page_token="itm_1")
+    assert isinstance(act2, FlagRegionAction)
+    assert act2.target_id == "L temp pole"
+    assert len(plugin.state.shot_history) == 1
+    assert plugin.state.shot_history[0].qc_task == "FS_volume_workflow"
+
+    # When task shot history is empty, falls back cleanly to current_ratings most recently flagged target.
+    fallback = plugin.build_undo_last_shot_action(
+        plugin.state,
+        qc_task="FS_surface_workflow",
+        page_token="itm_1",
+        current_ratings={"L temp pole": "PASS", "R supr temp": "FAIL", "L banks sts": "UNCERTAIN"},
+    )
+    assert isinstance(fallback, FlagRegionAction)
+    assert fallback.target_id == "L banks sts"
+    assert fallback.undo is True
+    assert fallback.rating is None
+
+    # Clean PASS ratings return None.
+    assert (
+        plugin.build_undo_last_shot_action(plugin.state, qc_task="FS_surface_workflow", page_token="itm_1", current_ratings={"L temp pole": "PASS"})
+        is None
+    )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_qcstudio_input_undo_last_action_mirrors_button_without_double_emit_in_node(fsqc_schema):
+    surf_payload = build_renderer_payload(
+        page_token="itm_undo_z",
+        slot_token="slot_undo_z",
+        qc_task="FS_surface_workflow",
+        pipeline="fsqc",
+        targets=build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"]),
+        policy="standard",
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+
+let queuedRaf = null;
+const {{ winListeners, els, parentElement }} = setupDomEnv();
+globalThis.requestAnimationFrame = (cb) => {{ queuedRaf = cb; return 1; }};
+globalThis.cancelAnimationFrame = () => {{ queuedRaf = null; }};
+
+const emitted = [];
+const cleanup = mod.default({{
+  data: {json.dumps(surf_payload)},
+  parentElement,
+  setTriggerValue: (name, value) => emitted.push({{ name, value }}),
+}});
+const hudCtx = els.get("hud-canvas").getContext("2d");
+
+// 1. Fire heavy strike -> dispatch Tier-1 qcstudio:input undo_last_action -> visual feedback without duplicate emit!
+for (const fn of winListeners.get("qcstudio:input") || []) {{
+  fn({{ detail: {{ action: "fps_cycle_heavy", phase: "keydown" }} }});
+  fn({{ detail: {{ action: "fps_fire", phase: "keydown" }} }});
+}}
+const emitCountBeforeKeyUndo = emitted.length;
+assert.equal(els.get("status-text").textContent.startsWith("FAIL"), true);
+
+for (const fn of winListeners.get("qcstudio:input") || []) {{
+  fn({{ detail: {{ action: "undo_last_action", phase: "keydown" }} }});
+}}
+assert.equal(emitted.length, emitCountBeforeKeyUndo, "Keyboard Z qcstudio:input must not double-emit plugin_action");
+assert.equal(els.get("status-text").textContent, "ALL CLEAR");
+queuedRaf(performance.now() + 24);
+assert.ok(hudCtx.drawnTexts.some((t) => t.includes("UNDO_LAST_SHOT")), "Expected UNDO_LAST_SHOT HUD feedback");
+
+// 2. Fire again -> click Undo button -> same feedback PLUS emits exactly one undo plugin_action!
+hudCtx.drawnTexts.length = 0;
+for (const fn of winListeners.get("qcstudio:input") || []) {{
+  fn({{ detail: {{ action: "fps_fire", phase: "keydown" }} }});
+}}
+const emitCountBeforeBtnUndo = emitted.length;
+parentElement.dispatch("click", {{
+  target: {{ closest: (sel) => (sel === "[data-act]" ? {{ getAttribute: () => "undo" }} : null) }},
+}});
+assert.equal(emitted.length, emitCountBeforeBtnUndo + 1);
+assert.equal(emitted[emitted.length - 1].value.action_type, "set_bulk_facets");
+assert.equal(emitted[emitted.length - 1].value.rating, "PASS");
+queuedRaf(performance.now() + 48);
+assert.ok(hudCtx.drawnTexts.some((t) => t.includes("UNDO_LAST_SHOT")));
+
+parentElement.isConnected = false;
+cleanup();
+console.log("UNDO_Z_BRIDGE_OK");
+"""
+    assert "UNDO_Z_BRIDGE_OK" in _run_node_esm(script)

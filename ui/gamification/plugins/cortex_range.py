@@ -20,7 +20,7 @@ import logging
 import time
 import uuid
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -626,6 +626,19 @@ class CortexRangePlugin(BaseGamificationPlugin):
                                 is_bulk=True,
                             )
                         )
+                    elif event.target_scope == "single_task" and event.confidence != "explicit_pass":
+                        self._state.shot_history.append(
+                            ShotHistoryEntry(
+                                item_token=event.item_token,
+                                qc_task=event.qc_task,
+                                target_id=event.qc_task,
+                                target_mode="single_core",
+                                weapon_id=self._weapon_id_for_class(w_cls),
+                                weapon_class=w_cls,
+                                rating=str(event.final_qc or "FAIL"),
+                                is_bulk=False,
+                            )
+                        )
             else:
                 self._last_region_flag_sig = None
             if event.confidence == "explicit_pass":
@@ -766,7 +779,7 @@ class CortexRangePlugin(BaseGamificationPlugin):
         for idx in range(len(self._state.shot_history) - 1, -1, -1):
             if self._state.shot_history[idx].target_id == target_id:
                 return self._state.shot_history.pop(idx)
-        return self._state.shot_history.pop() if self._state.shot_history else None
+        return None
 
     def _mark_action_seen(self, action_id: str) -> bool:
         """Return ``True`` if ``action_id`` is new, else ``False`` (duplicate)."""
@@ -910,15 +923,68 @@ class CortexRangePlugin(BaseGamificationPlugin):
 
     def build_undo_last_shot_action(
         self,
+        state: Optional[CortexRangeState] = None,
         *,
+        qc_task: Optional[str] = None,
         page_token: Optional[str] = None,
         scale: Sequence[str] = ("PASS", "FAIL", "UNCERTAIN"),
+        current_ratings: Optional[Mapping[str, Any]] = None,
     ) -> Optional[PluginAction]:
-        """Pop the most recent local shot and return its canonical undo ``PluginAction``."""
-        if not self._state.shot_history:
-            return None
-        last_shot = self._state.shot_history.pop()
-        return build_undo_action(last_shot, page_token=page_token, scale=scale)
+        """Pop the most recent shot for the active task and return its undo ``PluginAction``.
+
+        Supports both zero-argument calls and ``qc_viewer`` keyboard-``Z`` invocations
+        passing ``state``, ``qc_task``, ``page_token``, and optional ``current_ratings``
+        fallback clearing the most recently flagged target when shot history is empty.
+        """
+        target_state = state if isinstance(state, CortexRangeState) else self._state
+        resolved_task = str(qc_task or target_state.active_qc_task or "").strip()
+        resolved_token = page_token if page_token is not None else target_state.active_item_token
+        options = [str(s).strip() for s in scale if str(s).strip()] or ["PASS", "FAIL", "UNCERTAIN"]
+        pass_val = "PASS" if "PASS" in options else options[0]
+
+        if target_state.shot_history:
+            for idx in range(len(target_state.shot_history) - 1, -1, -1):
+                entry = target_state.shot_history[idx]
+                if qc_task and entry.qc_task != resolved_task:
+                    continue
+                if page_token and entry.item_token and entry.item_token != page_token:
+                    continue
+                if (
+                    isinstance(current_ratings, Mapping)
+                    and not entry.is_bulk
+                    and entry.target_id in current_ratings
+                    and (current_ratings[entry.target_id] is None or str(current_ratings[entry.target_id]).strip() in ("", pass_val))
+                ):
+                    target_state.shot_history.pop(idx)
+                    continue
+                last_shot = target_state.shot_history.pop(idx)
+                return build_undo_action(last_shot, page_token=page_token, scale=scale)
+
+        if isinstance(current_ratings, Mapping):
+            flagged_targets = [
+                (str(tid).strip(), str(val).strip())
+                for tid, val in current_ratings.items()
+                if str(tid).strip() and val is not None and str(val).strip() and str(val).strip() != pass_val
+            ]
+            if flagged_targets:
+                last_tid, _ = flagged_targets[-1]
+                is_single = (target_state.active_target_mode == "single_core") or (
+                    len(current_ratings) == 1 and bool(resolved_task) and last_tid == resolved_task
+                )
+                return FlagRegionAction(
+                    action_id=f"cr_undo_{uuid.uuid4().hex[:12]}",
+                    source="cortex_range",
+                    page_token=str(resolved_token or ""),
+                    qc_task=resolved_task or last_tid,
+                    target_id=last_tid,
+                    rating=None,
+                    undo=True,
+                    confidence="high",
+                    precision="standard",
+                    target_scope="single_task" if is_single else "region_or_facet",
+                )
+
+        return None
 
     # ---------- Slot Renderers ----------
 

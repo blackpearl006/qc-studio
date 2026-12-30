@@ -64,6 +64,7 @@ function createController(parentElement, setTriggerValue) {
   const lobeGroup = q("lobe-group");
   const lobeSelect = q("lobe-select");
   const modeTag = q("mode-tag");
+  const atlasBtn = q("atlas-btn");
   const xrayBtn = q("xray-btn");
   const rifleBtn = q("rifle-btn");
   const scopeBtn = q("scope-btn");
@@ -120,6 +121,7 @@ function createController(parentElement, setTriggerValue) {
     cam: { yaw: -1.35, pitch: 0.10, zoom: 1.0, panX: 0, panY: 0 },
     targetCam: { yaw: -1.35, pitch: 0.10, zoom: 1.0, panX: 0, panY: 0 },
     scoped: false,
+    atlasVivid: false,
     xrayManual: false,
     xrayActive: false,
     cursorX: 200,
@@ -157,6 +159,7 @@ function createController(parentElement, setTriggerValue) {
     vuHistory: new Float32Array(14),
     timeSec: 0,
     lastSentinelSeq: 0,
+    lastUndoSyncMs: 0,
     bannerTimer: null,
     micToastTimer: null,
   };
@@ -391,6 +394,14 @@ function createController(parentElement, setTriggerValue) {
     if (modeTag) {
       modeTag.hidden = !isDroneMode;
       modeTag.textContent = `${state.targets.length} Artifact Drones · Orbit`;
+    }
+    if (atlasBtn) {
+      atlasBtn.hidden = state.targetMode !== "surface_68";
+      atlasBtn.classList.toggle("is-active", Boolean(state.atlasVivid));
+      atlasBtn.setAttribute("aria-pressed", state.atlasVivid ? "true" : "false");
+      atlasBtn.title = state.atlasVivid
+        ? "Atlas: Vivid FreeSurfer Desikan-Killiany colors (click for realistic wet pial)"
+        : "Atlas: Realistic wet pial cortex (click for vivid FreeSurfer DK colors)";
     }
     if (xrayBtn) {
       xrayBtn.hidden = state.targetMode !== "volume_21";
@@ -871,12 +882,30 @@ function createController(parentElement, setTriggerValue) {
     wakeRender();
   }
 
-  function clearSingleTarget(targetId) {
-    delete state.ratingsMap[targetId];
+  function triggerUndoVisualFeedback(undoneLabel = "", isBulk = false) {
+    // Reverse-gravity magnetic reassembly: stop outward expansion and smoothly pull fragments back to 0.
     state.shatterImpulse.active = false;
-    state.shatter = 0.0;
+    if (state.reducedMotion) {
+      state.shatter = 0.0;
+    } else if (state.shatter > 0.02) {
+      state.shatter = Math.min(state.shatter, 0.65);
+    } else if (isBulk) {
+      state.shatter = 0.34;
+    }
     if (state.decals.length > 0) state.decals.pop();
     foley.play("undo", state.policy === "non_violent");
+    const rect = stage ? stage.getBoundingClientRect() : { width: 420, height: 375 };
+    const w = Math.max(1, rect.width || 420);
+    const h = Math.max(1, rect.height || 375);
+    const label = undoneLabel ? `↩ UNDO_LAST_SHOT · ${undoneLabel}` : "↩ UNDO_LAST_SHOT";
+    spawnFloatingText(w * 0.5, h * 0.42, label, "#7dd3fc");
+    state.lastUndoSyncMs = Date.now();
+  }
+
+  function clearSingleTarget(targetId) {
+    delete state.ratingsMap[targetId];
+    if (flaggedEntries().length === 0) state.pageConfirmed = false;
+    triggerUndoVisualFeedback(targetId, false);
     emitPluginAction({
       action_type: "flag_region",
       qc_task: state.qcTask,
@@ -892,55 +921,79 @@ function createController(parentElement, setTriggerValue) {
     wakeRender();
   }
 
-  function undoLastShot() {
-    state.shatterImpulse.active = false;
-    state.shatter = 0.0;
-    if (state.decals.length > 0) state.decals.pop();
-    foley.play("undo", state.policy === "non_violent");
+  function undoLastShot({ emitAction = true } = {}) {
+    const flaggedBefore = flaggedEntries();
+    const hasUndo =
+      state.localUndoStack.length > 0 ||
+      flaggedBefore.length > 0 ||
+      state.decals.length > 0 ||
+      state.undoDepth > 0;
+    if (!hasUndo) return false;
 
     const entry = state.localUndoStack.pop();
     if (entry && entry.type === "bulk") {
       state.ratingsMap = { ...entry.prevMap };
-      const passVal = state.scale.includes("PASS") ? "PASS" : state.scale[0] || "PASS";
-      if (state.targetMode === "single_core") {
-        emitPluginAction({
-          action_type: "flag_region",
-          qc_task: state.qcTask,
-          target_id: state.qcTask,
-          rating: null,
-          undo: true,
-          target_scope: "single_task",
-        });
-      } else {
-        emitPluginAction({
-          action_type: "set_bulk_facets",
-          qc_task: state.qcTask,
-          rating: passVal,
-          facet_ids: [],
-          target_scope: "whole_brain_bulk",
-        });
+      triggerUndoVisualFeedback("ALL REGIONS", true);
+      if (emitAction) {
+        const passVal = state.scale.includes("PASS") ? "PASS" : state.scale[0] || "PASS";
+        if (state.targetMode === "single_core") {
+          emitPluginAction({
+            action_type: "flag_region",
+            qc_task: state.qcTask,
+            target_id: state.qcTask,
+            rating: null,
+            undo: true,
+            target_scope: "single_task",
+          });
+        } else {
+          emitPluginAction({
+            action_type: "set_bulk_facets",
+            qc_task: state.qcTask,
+            rating: passVal,
+            facet_ids: [],
+            target_scope: "whole_brain_bulk",
+          });
+        }
       }
     } else if (entry && entry.type === "single") {
       if (entry.prevVal) state.ratingsMap[entry.targetId] = entry.prevVal;
       else delete state.ratingsMap[entry.targetId];
-      emitPluginAction({
-        action_type: "flag_region",
-        qc_task: state.qcTask,
-        target_id: entry.targetId,
-        rating: entry.prevVal,
-        undo: !entry.prevVal,
-        target_scope: state.targetMode === "single_core" ? "single_task" : "region_or_facet",
-      });
-    } else {
-      const flagged = flaggedEntries();
-      if (flagged.length > 0) {
-        clearSingleTarget(flagged[flagged.length - 1].target.target_id);
-        return;
+      triggerUndoVisualFeedback(entry.targetId, false);
+      if (emitAction) {
+        emitPluginAction({
+          action_type: "flag_region",
+          qc_task: state.qcTask,
+          target_id: entry.targetId,
+          rating: entry.prevVal,
+          undo: !entry.prevVal,
+          target_scope: state.targetMode === "single_core" ? "single_task" : "region_or_facet",
+        });
       }
+    } else if (flaggedBefore.length > 0) {
+      const targetId = flaggedBefore[flaggedBefore.length - 1].target.target_id;
+      delete state.ratingsMap[targetId];
+      triggerUndoVisualFeedback(targetId, false);
+      if (emitAction) {
+        emitPluginAction({
+          action_type: "flag_region",
+          qc_task: state.qcTask,
+          target_id: targetId,
+          rating: null,
+          undo: true,
+          confidence: "high",
+          precision: "standard",
+          target_scope: state.targetMode === "single_core" ? "single_task" : "region_or_facet",
+        });
+      }
+    } else {
+      triggerUndoVisualFeedback("", false);
     }
+
+    if (flaggedEntries().length === 0) state.pageConfirmed = false;
     syncParcelUniforms();
     syncControlsDom();
     wakeRender();
+    return true;
   }
 
   function triggerConfirmNext() {
@@ -1365,6 +1418,10 @@ function createController(parentElement, setTriggerValue) {
       foley.setMuted(state.muted);
       emitPluginAction({ action_type: "update_plugin_pref", key: "muted", value: state.muted });
       syncControlsDom();
+    } else if (act === "toggle-atlas") {
+      state.atlasVivid = !state.atlasVivid;
+      syncControlsDom();
+      wakeRender();
     } else if (act === "toggle-xray") {
       state.xrayManual = !state.xrayManual;
       updateXrayState();
@@ -1380,7 +1437,7 @@ function createController(parentElement, setTriggerValue) {
     } else if (act === "toggle-ptt") {
       toggleWalkieTalkie();
     } else if (act === "undo") {
-      undoLastShot();
+      undoLastShot({ emitAction: true });
     } else if (act === "confirm-next") {
       triggerConfirmNext();
     }
@@ -1437,6 +1494,10 @@ function createController(parentElement, setTriggerValue) {
     } else if (act === "fps_pause_motion") {
       state.motionPaused = !state.motionPaused;
       wakeRender();
+    } else if (act === "undo_last_action") {
+      // Trigger identical client-side reverse-gravity magnetic reassembly + decal removal + UNDO_LAST_SHOT
+      // feedback; emitAction defaults false so Tier-2 Python on_undo_last_action never double-undoes.
+      undoLastShot({ emitAction: Boolean(detail.emit_action) });
     } else if (act === "reset_zoom") {
       setCameraPreset("lateral");
     }
@@ -1566,13 +1627,25 @@ function createController(parentElement, setTriggerValue) {
       if (state.isRecording) recorder.cancel();
     }
 
+    const prevFlaggedIds = Object.keys(state.ratingsMap);
     const nextRatings = {};
     for (const t of state.targets) {
       if (t.current_rating === "FAIL" || t.current_rating === "UNCERTAIN") {
         nextRatings[t.target_id] = t.current_rating;
       }
     }
+    const clearedIds = !tokenChanged ? prevFlaggedIds.filter((id) => !(id in nextRatings)) : [];
     state.ratingsMap = nextRatings;
+
+    // Mirror reverse-gravity magnetic reassembly + decal pop + UNDO_LAST_SHOT feedback when Tier-2 Python
+    // on_undo_last_action reverts a target without a prior client undo (no duplicate emit).
+    if (clearedIds.length > 0 && Date.now() - state.lastUndoSyncMs > 800) {
+      const wasBulkClear = clearedIds.length > 1;
+      state.localUndoStack = wasBulkClear
+        ? []
+        : state.localUndoStack.filter((item) => !(item.type === "single" && clearedIds.includes(item.targetId)));
+      triggerUndoVisualFeedback(wasBulkClear ? "ALL REGIONS" : clearedIds[clearedIds.length - 1], wasBulkClear);
+    }
 
     const meshKey = `${state.targetMode}:${state.targets.map((t) => t.target_id).join(",")}`;
     if (meshKey !== lastMeshKey) {

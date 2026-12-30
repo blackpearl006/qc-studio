@@ -47,6 +47,7 @@ CORTEX_RANGE_HTML = """\
       <span class="cr-mode-tag" data-el="mode-tag" hidden>6 Artifact Drones · Orbit</span>
     </div>
     <div class="cr-cam-right">
+      <button type="button" class="cr-cam-btn cr-atlas-btn" data-act="toggle-atlas" data-el="atlas-btn" title="Toggle vivid FreeSurfer Desikan-Killiany atlas colors" aria-pressed="false" hidden>Atlas</button>
       <button type="button" class="cr-cam-btn cr-xray-btn" data-act="toggle-xray" data-el="xray-btn" hidden>X-Ray</button>
       <button type="button" class="cr-cam-btn" data-act="toggle-rifle-variant" data-el="rifle-btn" title="Switch M15 / AK-47 silhouette" hidden>M15</button>
       <button type="button" class="cr-cam-btn" data-act="toggle-scope" data-el="scope-btn" title="Optical Sniper Scope (RMB / Shift)">Scope</button>
@@ -254,6 +255,17 @@ CORTEX_RANGE_CSS = """\
   color: #7dd3fc;
   letter-spacing: 0.02em;
   white-space: nowrap;
+}
+.cr-atlas-btn {
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+  padding: 2px 6px;
+}
+.cr-atlas-btn.is-active {
+  background: rgba(168, 85, 247, 0.34);
+  border-color: rgba(192, 132, 252, 0.72);
+  color: #f3e8ff;
+  box-shadow: 0 0 8px rgba(168, 85, 247, 0.28);
 }
 .cr-xray-btn.is-active {
   background: rgba(56, 189, 248, 0.35);

@@ -403,9 +403,10 @@ void main() {
     ? mix(parcelColor * 0.90, vec3(0.97), 0.12)
     : mix(tissueAlbedo, parcelColor, effectiveAtlas);
 
-  // Crisp anti-aliased dark Voronoi parcel contour lines on cortical atlas.
+  // Crisp anti-aliased dark Voronoi parcel contour lines on cortical atlas (stronger in vivid Atlas mode).
   if (uAtlasTint > 0.15 && uIsNucleus < 0.5 && uIsBrainstem < 0.5) {
-    baseAlbedo *= (1.0 - parcelBorder * 0.30);
+    float borderDarken = mix(0.28, 0.44, smoothstep(0.38, 0.78, uAtlasTint));
+    baseAlbedo *= (1.0 - parcelBorder * borderDarken);
   }
 
   // Localized per-parcel hover / UNCERTAIN / FAIL highlight with razor-smooth Voronoi borders.
@@ -429,7 +430,7 @@ void main() {
     emissive += vec3(0.06, 0.40, 0.26) * (0.12 + fresnel * 0.42);
   }
 
-  // Bright clinical 3-point studio lighting (0.36 hemisphere ambient + strong warm key + crisp cool rim).
+  // Bright clinical 3-point studio lighting (hemisphere ambient + +10% boosted warm key + crisp cool rim).
   vec3 L1 = normalize(vec3(0.52, 0.70, 0.82));
   vec3 L2 = normalize(vec3(-0.76, 0.18, 0.54));
   vec3 L3 = normalize(vec3(-0.14, 0.48, -0.86));
@@ -442,13 +443,13 @@ void main() {
 
   vec3 H1 = normalize(L1 + V);
   vec3 H2 = normalize(L2 + V);
-  float specBroad = pow(max(dot(N, H1), 0.0), 20.0) * 0.22;
-  float specWet = pow(max(dot(N, H1), 0.0), 96.0) * (uIsNucleus > 0.5 ? 0.56 : 0.64 * (0.18 + curvAO * 0.82));
+  float specBroad = pow(max(dot(N, H1), 0.0), 20.0) * 0.24;
+  float specWet = pow(max(dot(N, H1), 0.0), 96.0) * (uIsNucleus > 0.5 ? 0.58 : 0.70 * (0.18 + curvAO * 0.82));
   float specRim = pow(max(dot(N, H2), 0.0), 34.0) * 0.22;
 
   float aoFactor = uIsNucleus > 0.5 ? 1.0 : (0.64 + 0.36 * curvAO);
   vec3 hemiAmb = mix(vec3(0.30, 0.33, 0.40), vec3(0.42, 0.39, 0.38), N.y * 0.5 + 0.5);
-  vec3 diffuseTerm = hemiAmb + vec3(1.04, 0.99, 0.94) * (diff1 * 0.80) + vec3(0.84, 0.94, 1.06) * (diff2 * 0.28);
+  vec3 diffuseTerm = hemiAmb + vec3(1.04, 0.99, 0.94) * (diff1 * 0.88) + vec3(0.84, 0.94, 1.06) * (diff2 * 0.28);
 
   vec3 lit = baseAlbedo * diffuseTerm * aoFactor
            + sssTint * (wrapSSS * (1.0 - diff1 * 0.45)) * (0.50 + 0.50 * curvAO)
@@ -496,7 +497,7 @@ void main() {
   float outAlpha = uAlpha < 0.99
     ? clamp(uAlpha * 0.52 + glassRim * (uAlpha < 0.10 ? 0.24 : 0.48), 0.02, 0.68)
     : 1.0;
-  lit = pow(clamp(lit, 0.0, 1.38), vec3(0.94));
+  lit = pow(clamp(lit, 0.0, 1.40), vec3(0.94));
   fragColor = vec4(lit, outAlpha);
 }
 """
@@ -775,32 +776,52 @@ function evaluateCorticalVoronoi(pos, medialVal, parcelTable) {
 }
 
 // ---------- Procedural 3D Anatomical Geometry Builders ----------
+function smoothMaxFillet(a, b, k) {
+  const h = clamp(0.5 + (0.5 * (b - a)) / k, 0, 1);
+  return lerp(a, b, h) + k * h * (1.0 - h);
+}
+
 function deformCorticalPoint(sx, sy, sz, sideSign) {
   // Sculpt unmistakably human cerebral hemisphere: deep Sylvian fissure notch, prominent
-  // forward-inferior temporal pole, tentorial arch for cerebellum, central & STS sulci, flat medial wall.
+  // forward-inferior temporal pole, tentorial arch for cerebellum, central & STS sulci,
+  // and a C2-smooth interhemispheric medial wall with organic anterior/posterior pole fillets.
   const lateralSide = sx * sideSign;
-  let x = sx * 0.60;
   let y = sy * 0.78;
   let z = sz * 1.18;
 
-  // Flatten medial wall cleanly against interhemispheric longitudinal fissure (strictly zero L/R overlap).
+  // Unified C2-smooth medial plane fillet across lateralSide = 0 eliminates sharp anterior/posterior
+  // corners in Inferior & Superior silhouettes while keeping the mid-medial wall flat along the fissure.
+  const poleFactor = Math.pow(Math.abs(sz), 2.2);
+  const rawOvoid = 0.27 + lateralSide * 0.51;
+  const xWall = 0.052 + 0.048 * poleFactor;
+  const filletRad = lerp(0.18, 0.34, poleFactor);
+  let xAbs = smoothMaxFillet(rawOvoid, xWall, filletRad);
+
   if (lateralSide < 0) {
-    x = sx * 0.12;
+    // Organic anterior/posterior medial corner recess (m^2 preserves C1 horizontal tangent at poles).
+    const medialDepth = -lateralSide;
+    z -= sz * (0.12 * poleFactor) * (medialDepth * medialDepth);
+    // Medial hilum (corpus callosum / brainstem notch), smoothly tapered into lateralSide = 0.
+    const hilumFade = clamp(medialDepth / 0.25, 0, 1);
     const hilum = Math.exp(-((y + 0.08) * (y + 0.08) * 9.0 + (z - 0.04) * (z - 0.04) * 5.0));
-    x += sideSign * hilum * 0.08;
+    xAbs += hilum * hilumFade * 0.072;
   }
 
-  // Frontal pole curvature + orbital floor flattening.
+  let x = sideSign * xAbs;
+
+  // Frontal pole curvature + orbital floor flattening (preserving midline clearance).
   if (z > 0.22) {
     const frontT = clamp((z - 0.22) / 0.96, 0, 1);
-    x *= 1.0 - 0.15 * frontT * frontT;
+    const localW = Math.max(0, x * sideSign - 0.052);
+    x = sideSign * (0.052 + localW * (1.0 - 0.14 * frontT * frontT));
     if (y < -0.18) y = lerp(y, -0.18, 0.42 * frontT);
   }
 
   // Occipital pole taper + generous tentorial arch carving space for cerebellum underneath.
   if (z < -0.22) {
     const occT = clamp((-z - 0.22) / 0.96, 0, 1);
-    x *= 1.0 - 0.24 * occT * occT;
+    const localW = Math.max(0, x * sideSign - 0.052);
+    x = sideSign * (0.052 + localW * (1.0 - 0.22 * occT * occT));
     if (y < -0.12) y += 0.30 * occT * clamp((-y - 0.12) / 0.62, 0, 1);
   }
 
@@ -849,10 +870,10 @@ function deformCorticalPoint(sx, sy, sz, sideSign) {
 
   const gyrus = gyralRidgeField(x * 1.18, y * 1.18, z * 1.18);
   const sulcusCarve = sylvianMask * 0.132 + centralMask * 0.056 + stsMask * 0.048 + calcarineMask * 0.048;
-  const medialScale = lateralSide < 0 ? 0.48 : 1.0;
+  const medialScale = lerp(0.48, 1.0, clamp((lateralSide + 0.18) / 0.36, 0, 1));
   const disp = ((gyrus - 0.44) * 0.072 - sulcusCarve) * medialScale;
 
-  x += sx * disp + sideSign * 0.19;
+  x += sx * disp;
   // Strictly preserve hemisphere sign across medial fissure so vLocalPos.x always identifies L/R cleanly.
   if (x * sideSign < 0.032) {
     x = sideSign * 0.032;
@@ -1429,7 +1450,8 @@ function createWebGLBrainRenderer(canvas) {
       gl.uniform1f(loc.uIsBrainstem, 0.0);
       gl.uniform1f(loc.uUseParcelStates, state.targetMode === "generic_multi" ? 0.0 : 1.0);
       gl.uniform1f(loc.uUseVoronoi, state.targetMode === "surface_68" ? 1.0 : 0.0);
-      gl.uniform1f(loc.uAtlasTint, state.targetMode === "surface_68" ? 0.36 : 0.06);
+      const surfaceAtlasTint = state.atlasVivid ? 0.78 : 0.38;
+      gl.uniform1f(loc.uAtlasTint, state.targetMode === "surface_68" ? surfaceAtlasTint : 0.06);
       if (showLH) drawMesh(lhMesh);
       if (showRH) drawMesh(rhMesh);
     }
@@ -1582,7 +1604,10 @@ function renderFallback2DBrain(ctx, state, mats, width, height) {
       const { t, i, pr } = item;
       const rating = state.ratingsMap[t.target_id];
       const hovered = state.hoveredIdx === i;
-      const rPx = state.targetMode === "volume_21" ? clamp(pr.scalePx * 0.14, 7, 22) : clamp(pr.scalePx * 0.085, 5, 14);
+      const vividSurface = state.targetMode === "surface_68" && Boolean(state.atlasVivid);
+      const rPx = state.targetMode === "volume_21"
+        ? clamp(pr.scalePx * 0.14, 7, 22)
+        : clamp(pr.scalePx * (vividSurface ? 0.112 : 0.085), 5, vividSurface ? 18 : 14);
       ctx.save();
       ctx.beginPath();
       ctx.arc(pr.sx, pr.sy, rPx, 0, Math.PI * 2);
@@ -1594,11 +1619,11 @@ function renderFallback2DBrain(ctx, state, mats, width, height) {
         ctx.fillStyle = "rgba(125, 211, 252, 0.92)";
       } else {
         ctx.fillStyle = t.color || "#38bdf8";
-        ctx.globalAlpha = state.targetMode === "volume_21" ? 0.88 : 0.42;
+        ctx.globalAlpha = state.targetMode === "volume_21" ? 0.88 : vividSurface ? 0.82 : 0.38;
       }
       ctx.fill();
-      ctx.lineWidth = rating || hovered ? 2.2 : 1.0;
-      ctx.strokeStyle = rating || hovered ? "#ffffff" : "rgba(255,255,255,0.35)";
+      ctx.lineWidth = rating || hovered ? 2.2 : vividSurface ? 1.5 : 1.0;
+      ctx.strokeStyle = rating || hovered ? "#ffffff" : vividSurface ? "rgba(15,23,42,0.72)" : "rgba(255,255,255,0.35)";
       ctx.stroke();
       ctx.restore();
     }
