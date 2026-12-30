@@ -1,3 +1,4 @@
+import importlib
 import streamlit as st
 from constants import ERROR_MESSAGES
 from utils.config import build_substitution_values, list_qc_tasks_from_json
@@ -5,6 +6,24 @@ from managers.session_manager import SessionManager
 from views.landing_page import show_landing_page
 from views.congratulations_page import show_congratulations_page
 from components.qc_viewer import display_qc_viewers
+
+
+def _render_arcade_view(out_dir, qc_pipeline, qc_task) -> None:
+    """Dynamically load ``views.arcade_page.show_arcade_page`` with a clean fallback."""
+    try:
+        arcade_module = importlib.import_module("views.arcade_page")
+        show_arcade_page = getattr(arcade_module, "show_arcade_page", None)
+    except ImportError:
+        show_arcade_page = None
+
+    if callable(show_arcade_page):
+        show_arcade_page(out_dir=out_dir, qc_pipeline=qc_pipeline, qc_task=qc_task)
+        return
+
+    st.info("🎮 Standalone Arcade mode is not installed yet (`views/arcade_page.py` arrives in Milestone 3).")
+    if st.button("⬅️ Return to QC", key="arcade_fallback_return_to_qc"):
+        SessionManager.set_gamification_view_mode("qc")
+        st.rerun()
 
 
 def _legacy_qc_cohort(participant_ids: list | None, session_id: str | None) -> list[dict]:
@@ -46,6 +65,12 @@ def app(
 
     SessionManager.init_session_state()
     SessionManager.compact_duplicate_qc_records_if_needed()
+
+    if SessionManager.get_gamification_view_mode() == "arcade" and (
+        SessionManager.is_gamification_active() or str(qc_pipeline or "") == "arcade" or bool(st.session_state.get("_arcade_only_mode", False))
+    ):
+        _render_arcade_view(out_dir=out_dir, qc_pipeline=qc_pipeline, qc_task=qc_task)
+        return
 
     if SessionManager.is_all_tasks_mode_locked():
         qc_task = "all"

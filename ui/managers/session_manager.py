@@ -1,8 +1,18 @@
 """Session state management for QC-Studio UI."""
 
+import secrets
+import time
+from typing import Any
+
 import streamlit as st
 from constants import (
+    DEFAULT_GAMIFICATION_MIN_DWELL_SEC,
+    DEFAULT_GAMIFICATION_PANEL_RATIO,
     DEFAULT_PANELS,
+    GAMIFICATION_POLICIES,
+    MAX_GAMIFICATION_PANEL_RATIO,
+    MIN_GAMIFICATION_PANEL_RATIO,
+    SCREEN_SIZE_DEFAULT_PANEL_RATIOS,
     SESSION_KEYS,
     DEFAULT_MONTAGE_MAX_ROWS,
     DEFAULT_MONTAGE_MAX_COLS,
@@ -52,6 +62,40 @@ class SessionManager:
             "qc_session_started_at": "",
             "qc_session_active_path": "",
             "qc_session_checkpoint_dir": "",
+            # Hotkeys & two-tier input defaults
+            SESSION_KEYS["hotkeys_enabled"]: True,
+            SESSION_KEYS["hotkey_last_seq"]: 0,
+            SESSION_KEYS["hotkey_mode"]: "QC_NORMAL",
+            SESSION_KEYS["active_qc_task"]: "",
+            SESSION_KEYS["active_qc_facet"]: 0,
+            SESSION_KEYS["hotkey_nav_triggered"]: False,
+            SESSION_KEYS["show_hotkey_help"]: False,
+            SESSION_KEYS["show_reference_guide"]: False,
+            SESSION_KEYS["hotkey_focus_directive"]: None,
+            SESSION_KEYS["hotkey_focus_directive_seq"]: 0,
+            SESSION_KEYS["hotkey_gamification_keys_enabled"]: True,
+            # Visualization auto-cropping & interactive viewer defaults
+            SESSION_KEYS["montage_auto_crop"]: False,
+            SESSION_KEYS["interactive_zoom_enabled"]: False,
+            # Opt-in gamification defaults
+            SESSION_KEYS["gamification_plugin_id"]: "none",
+            SESSION_KEYS["gamification_config"]: {},
+            SESSION_KEYS["gamification_policy"]: "standard",
+            SESSION_KEYS["gamification_panel_ratio"]: DEFAULT_GAMIFICATION_PANEL_RATIO,
+            SESSION_KEYS["gamification_state"]: {},
+            SESSION_KEYS["gamification_runtime"]: None,
+            SESSION_KEYS["gamification_view_mode"]: "qc",
+            SESSION_KEYS["gamification_pending_actions"]: [],
+            SESSION_KEYS["gamification_last_loaded_token"]: "",
+            SESSION_KEYS["gamification_profile"]: None,
+            SESSION_KEYS["page_confirmed"]: False,
+            SESSION_KEYS["gamification_item_salt"]: "",
+            SESSION_KEYS["gamification_page_entered_at"]: 0.0,
+            SESSION_KEYS["gamification_profile_dir"]: "",
+            SESSION_KEYS["gamification_session_started"]: False,
+            SESSION_KEYS["gamification_session_completed"]: False,
+            SESSION_KEYS["gamification_muted"]: False,
+            SESSION_KEYS["gamification_min_dwell_sec"]: DEFAULT_GAMIFICATION_MIN_DWELL_SEC,
         }
 
         for key, value in defaults.items():
@@ -542,6 +586,9 @@ class SessionManager:
         st.session_state[SESSION_KEYS["notes"]] = ""
         st.session_state[SESSION_KEYS["notes_version"]] = SessionManager.get_notes_version() + 1
         st.session_state[SESSION_KEYS["rating_version"]] = SessionManager.get_rating_version() + 1
+        st.session_state[SESSION_KEYS["active_qc_facet"]] = 0
+        st.session_state[SESSION_KEYS["page_confirmed"]] = False
+        st.session_state[SESSION_KEYS["gamification_page_entered_at"]] = time.time()
 
     # Montage Grid Settings Methods
     @staticmethod
@@ -623,3 +670,368 @@ class SessionManager:
     def set_iqm_display_mode_selection(mode: str):
         """Remember the IQM Dataset/Dataset+reference selection."""
         st.session_state[SESSION_KEYS["iqm_display_mode_selection"]] = mode
+
+    # Hotkeys & Two-Tier Input Methods
+    @staticmethod
+    def is_hotkeys_enabled() -> bool:
+        """Whether keyboard hotkeys are globally enabled."""
+        value = st.session_state.get(SESSION_KEYS["hotkeys_enabled"], True)
+        return value if isinstance(value, bool) else True
+
+    @staticmethod
+    def set_hotkeys_enabled(enabled: bool):
+        """Enable or disable keyboard hotkeys globally."""
+        st.session_state[SESSION_KEYS["hotkeys_enabled"]] = bool(enabled)
+
+    @staticmethod
+    def get_hotkey_last_seq() -> int:
+        """Return the highest Tier-2 client hotkey sequence number processed."""
+        value = st.session_state.get(SESSION_KEYS["hotkey_last_seq"], 0)
+        return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    @staticmethod
+    def set_hotkey_last_seq(seq: int):
+        """Update the highest Tier-2 client hotkey sequence number processed."""
+        st.session_state[SESSION_KEYS["hotkey_last_seq"]] = max(0, int(seq))
+
+    @staticmethod
+    def get_hotkey_mode() -> str:
+        """Return the active hotkey input priority mode name."""
+        value = st.session_state.get(SESSION_KEYS["hotkey_mode"], "QC_NORMAL")
+        return value.strip() if isinstance(value, str) and value.strip() else "QC_NORMAL"
+
+    @staticmethod
+    def set_hotkey_mode(mode: str):
+        """Set the active hotkey input priority mode name."""
+        st.session_state[SESSION_KEYS["hotkey_mode"]] = str(mode or "QC_NORMAL").strip() or "QC_NORMAL"
+
+    @staticmethod
+    def get_active_qc_task() -> str:
+        """Return the currently focused QC task key for keyboard rating."""
+        value = st.session_state.get(SESSION_KEYS["active_qc_task"], "")
+        return value.strip() if isinstance(value, str) else ""
+
+    @staticmethod
+    def set_active_qc_task(qc_task: str):
+        """Set the currently focused QC task key for keyboard rating."""
+        st.session_state[SESSION_KEYS["active_qc_task"]] = str(qc_task or "").strip()
+
+    @staticmethod
+    def get_active_qc_facet() -> int:
+        """Return the currently focused 0-based facet index for keyboard rating."""
+        value = st.session_state.get(SESSION_KEYS["active_qc_facet"], 0)
+        return max(0, value) if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    @staticmethod
+    def set_active_qc_facet(facet_idx: int):
+        """Set the currently focused 0-based facet index for keyboard rating."""
+        st.session_state[SESSION_KEYS["active_qc_facet"]] = max(0, int(facet_idx))
+
+    @staticmethod
+    def is_hotkey_nav_triggered() -> bool:
+        """Whether a hotkey triggered page navigation on this rerun."""
+        value = st.session_state.get(SESSION_KEYS["hotkey_nav_triggered"], False)
+        return value if isinstance(value, bool) else False
+
+    @staticmethod
+    def set_hotkey_nav_triggered(triggered: bool):
+        """Record whether a hotkey triggered page navigation."""
+        st.session_state[SESSION_KEYS["hotkey_nav_triggered"]] = bool(triggered)
+
+    @staticmethod
+    def get_show_hotkey_help() -> bool:
+        """Whether the keyboard shortcut cheat-sheet dialog should be displayed."""
+        value = st.session_state.get(SESSION_KEYS["show_hotkey_help"], False)
+        return value if isinstance(value, bool) else False
+
+    @staticmethod
+    def set_show_hotkey_help(show: bool):
+        """Toggle visibility of the keyboard shortcut cheat-sheet dialog."""
+        st.session_state[SESSION_KEYS["show_hotkey_help"]] = bool(show)
+
+    @staticmethod
+    def get_show_reference_guide() -> bool:
+        """Whether the QC reference rule drawer is currently open."""
+        value = st.session_state.get(SESSION_KEYS["show_reference_guide"], False)
+        return value if isinstance(value, bool) else False
+
+    @staticmethod
+    def set_show_reference_guide(show: bool):
+        """Toggle visibility of the QC reference rule drawer."""
+        st.session_state[SESSION_KEYS["show_reference_guide"]] = bool(show)
+
+    @staticmethod
+    def get_hotkey_focus_directive() -> dict[str, Any] | None:
+        """Return the latest pending focus directive for the client hotkey router."""
+        value = st.session_state.get(SESSION_KEYS["hotkey_focus_directive"])
+        return dict(value) if isinstance(value, dict) else None
+
+    @staticmethod
+    def set_hotkey_focus_directive(directive: dict[str, Any] | None):
+        """Store a one-shot focus directive for the client hotkey router."""
+        st.session_state[SESSION_KEYS["hotkey_focus_directive"]] = dict(directive) if isinstance(directive, dict) else None
+
+    @staticmethod
+    def get_hotkey_focus_directive_seq() -> int:
+        """Return the monotonic focus-directive sequence counter."""
+        value = st.session_state.get(SESSION_KEYS["hotkey_focus_directive_seq"], 0)
+        return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    @staticmethod
+    def set_hotkey_focus_directive_seq(seq: int):
+        """Update the monotonic focus-directive sequence counter."""
+        st.session_state[SESSION_KEYS["hotkey_focus_directive_seq"]] = max(0, int(seq))
+
+    @staticmethod
+    def is_gamification_keys_enabled() -> bool:
+        """Whether GAMIFICATION_MODE key bindings are enabled (toggled by Alt+G)."""
+        value = st.session_state.get(SESSION_KEYS["hotkey_gamification_keys_enabled"], True)
+        return value if isinstance(value, bool) else True
+
+    @staticmethod
+    def set_gamification_keys_enabled(enabled: bool):
+        """Enable or disable GAMIFICATION_MODE key bindings."""
+        st.session_state[SESSION_KEYS["hotkey_gamification_keys_enabled"]] = bool(enabled)
+
+    # Visualization Auto-Cropping & Interactive Viewer Methods
+    @staticmethod
+    def get_montage_auto_crop() -> bool:
+        """Whether visualization-only montage empty-border auto-cropping is enabled."""
+        value = st.session_state.get(SESSION_KEYS["montage_auto_crop"], False)
+        return value if isinstance(value, bool) else False
+
+    @staticmethod
+    def set_montage_auto_crop(enabled: bool):
+        """Enable or disable visualization-only montage empty-border auto-cropping."""
+        st.session_state[SESSION_KEYS["montage_auto_crop"]] = bool(enabled)
+
+    @staticmethod
+    def is_interactive_zoom_enabled() -> bool:
+        """Whether the interactive pan/zoom/box-crop montage viewer is active."""
+        value = st.session_state.get(SESSION_KEYS["interactive_zoom_enabled"], False)
+        return value if isinstance(value, bool) else False
+
+    @staticmethod
+    def set_interactive_zoom_enabled(enabled: bool):
+        """Enable or disable the interactive pan/zoom/box-crop montage viewer."""
+        st.session_state[SESSION_KEYS["interactive_zoom_enabled"]] = bool(enabled)
+
+    # Gamification Runtime & Two-Stage Commit Methods
+    @staticmethod
+    def get_gamification_plugin_id() -> str:
+        """Return the active gamification plugin ID ('none' when disabled)."""
+        value = st.session_state.get(SESSION_KEYS["gamification_plugin_id"], "none")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return "none"
+
+    @staticmethod
+    def set_gamification_plugin_id(plugin_id: str | None):
+        """Set the active gamification plugin ID."""
+        cleaned = str(plugin_id or "none").strip() or "none"
+        st.session_state[SESSION_KEYS["gamification_plugin_id"]] = cleaned
+
+    @staticmethod
+    def get_gamification_runtime() -> Any:
+        """Return the active GamificationHost instance, or None when inactive/unset."""
+        value = st.session_state.get(SESSION_KEYS["gamification_runtime"], None)
+        if value is None:
+            return None
+        # Guard against MagicMock attribute returns in unit tests that stub st.session_state.
+        is_active_attr = getattr(value, "is_active", None)
+        if not isinstance(is_active_attr, bool):
+            return None
+        return value
+
+    @staticmethod
+    def set_gamification_runtime(runtime: Any):
+        """Store the active GamificationHost runtime instance."""
+        st.session_state[SESSION_KEYS["gamification_runtime"]] = runtime
+
+    @staticmethod
+    def is_gamification_active() -> bool:
+        """True when a non-null gamification plugin is actively mounted."""
+        runtime = SessionManager.get_gamification_runtime()
+        if runtime is not None:
+            return bool(runtime.is_active)
+        return SessionManager.get_gamification_plugin_id() != "none"
+
+    @staticmethod
+    def get_gamification_config() -> dict[str, Any]:
+        """Return the active gamification plugin configuration dict."""
+        value = st.session_state.get(SESSION_KEYS["gamification_config"], {})
+        return dict(value) if isinstance(value, dict) else {}
+
+    @staticmethod
+    def set_gamification_config(config: dict[str, Any] | None):
+        """Set the active gamification plugin configuration dict."""
+        st.session_state[SESSION_KEYS["gamification_config"]] = dict(config) if isinstance(config, dict) else {}
+
+    @staticmethod
+    def get_gamification_policy() -> str:
+        """Return the active gamification policy ('standard' or 'non_violent')."""
+        value = st.session_state.get(SESSION_KEYS["gamification_policy"], "standard")
+        if isinstance(value, str) and value.strip() in GAMIFICATION_POLICIES:
+            return value.strip()
+        return "standard"
+
+    @staticmethod
+    def set_gamification_policy(policy: str | None):
+        """Set the active gamification policy ('standard' or 'non_violent')."""
+        cleaned = str(policy or "standard").strip()
+        st.session_state[SESSION_KEYS["gamification_policy"]] = cleaned if cleaned in GAMIFICATION_POLICIES else "standard"
+
+    @staticmethod
+    def get_gamification_panel_ratio() -> float:
+        """Return the right-hand gamification panel width fraction clamped to [0.33, 0.50]."""
+        value = st.session_state.get(SESSION_KEYS["gamification_panel_ratio"], DEFAULT_GAMIFICATION_PANEL_RATIO)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return max(MIN_GAMIFICATION_PANEL_RATIO, min(MAX_GAMIFICATION_PANEL_RATIO, float(value)))
+        return DEFAULT_GAMIFICATION_PANEL_RATIO
+
+    @staticmethod
+    def set_gamification_panel_ratio(ratio: float):
+        """Set the right-hand gamification panel width fraction clamped to [0.33, 0.50]."""
+        clamped = max(MIN_GAMIFICATION_PANEL_RATIO, min(MAX_GAMIFICATION_PANEL_RATIO, float(ratio)))
+        st.session_state[SESSION_KEYS["gamification_panel_ratio"]] = clamped
+
+    @staticmethod
+    def seed_gamification_panel_ratio_for_screen_size(screen_size: str | None) -> float:
+        """Smart-seed right-panel ratio from the rater's reported monitor screen size."""
+        key = str(screen_size or "").strip()
+        ratio = SCREEN_SIZE_DEFAULT_PANEL_RATIOS.get(key, DEFAULT_GAMIFICATION_PANEL_RATIO)
+        SessionManager.set_gamification_panel_ratio(ratio)
+        return ratio
+
+    @staticmethod
+    def get_gamification_state() -> dict[str, Any]:
+        """Return the mutable per-session gamification plugin state dictionary."""
+        value = st.session_state.get(SESSION_KEYS["gamification_state"])
+        if not isinstance(value, dict):
+            value = {}
+            st.session_state[SESSION_KEYS["gamification_state"]] = value
+        return value
+
+    @staticmethod
+    def set_gamification_state(state: dict[str, Any] | None):
+        """Replace the per-session gamification plugin state dictionary."""
+        st.session_state[SESSION_KEYS["gamification_state"]] = dict(state) if isinstance(state, dict) else {}
+
+    @staticmethod
+    def get_gamification_view_mode() -> str:
+        """Return the active view mode: 'qc' (default) or 'arcade'."""
+        value = st.session_state.get(SESSION_KEYS["gamification_view_mode"], "qc")
+        if isinstance(value, str) and value.strip().lower() == "arcade":
+            return "arcade"
+        return "qc"
+
+    @staticmethod
+    def set_gamification_view_mode(mode: str | None):
+        """Switch between 'qc' and 'arcade' view modes."""
+        normalized = str(mode or "qc").strip().lower()
+        st.session_state[SESSION_KEYS["gamification_view_mode"]] = "arcade" if normalized == "arcade" else "qc"
+
+    @staticmethod
+    def get_gamification_pending_actions() -> list[Any]:
+        """Return queued Tier-2 gamification actions awaiting pre-widget execution."""
+        value = st.session_state.get(SESSION_KEYS["gamification_pending_actions"], [])
+        return list(value) if isinstance(value, list) else []
+
+    @staticmethod
+    def set_gamification_pending_actions(actions: list[Any]):
+        """Set queued Tier-2 gamification actions."""
+        st.session_state[SESSION_KEYS["gamification_pending_actions"]] = list(actions or [])
+
+    @staticmethod
+    def get_gamification_last_loaded_token() -> str:
+        """Return the opaque item_token for which ItemLoadedEvent was most recently emitted."""
+        value = st.session_state.get(SESSION_KEYS["gamification_last_loaded_token"], "")
+        return value.strip() if isinstance(value, str) else ""
+
+    @staticmethod
+    def set_gamification_last_loaded_token(token: str | None):
+        """Record the opaque item_token for which ItemLoadedEvent was emitted."""
+        st.session_state[SESSION_KEYS["gamification_last_loaded_token"]] = str(token or "").strip()
+
+    @staticmethod
+    def get_gamification_profile() -> Any:
+        """Return the hydrated RaterProfile instance, or None if not loaded."""
+        value = st.session_state.get(SESSION_KEYS["gamification_profile"], None)
+        if value is None or not hasattr(value, "rater_id") or not isinstance(getattr(value, "rater_id", None), str):
+            return None
+        return value
+
+    @staticmethod
+    def set_gamification_profile(profile: Any):
+        """Store the hydrated RaterProfile instance."""
+        st.session_state[SESSION_KEYS["gamification_profile"]] = profile
+
+    @staticmethod
+    def is_page_confirmed() -> bool:
+        """Whether the current page has been explicitly confirmed or shot under gamification."""
+        value = st.session_state.get(SESSION_KEYS["page_confirmed"], False)
+        return value if isinstance(value, bool) else False
+
+    @staticmethod
+    def set_page_confirmed(confirmed: bool):
+        """Mark whether the current page has been explicitly confirmed or shot."""
+        st.session_state[SESSION_KEYS["page_confirmed"]] = bool(confirmed)
+
+    @staticmethod
+    def get_gamification_page_entered_at() -> float:
+        """Return epoch seconds when the current review page was entered."""
+        value = st.session_state.get(SESSION_KEYS["gamification_page_entered_at"], 0.0)
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+    @staticmethod
+    def set_gamification_page_entered_at(timestamp: float):
+        """Set epoch seconds when the current review page was entered."""
+        st.session_state[SESSION_KEYS["gamification_page_entered_at"]] = float(timestamp)
+
+    @staticmethod
+    def get_gamification_profile_dir() -> str:
+        """Return the optional shared cross-study gamification profile directory."""
+        value = st.session_state.get(SESSION_KEYS["gamification_profile_dir"], "")
+        return value.strip() if isinstance(value, str) else ""
+
+    @staticmethod
+    def set_gamification_profile_dir(path: str | None):
+        """Set the optional shared cross-study gamification profile directory."""
+        st.session_state[SESSION_KEYS["gamification_profile_dir"]] = str(path or "").strip()
+
+    @staticmethod
+    def is_gamification_muted() -> bool:
+        """Whether gamification audio cues are muted."""
+        value = st.session_state.get(SESSION_KEYS["gamification_muted"], False)
+        return value if isinstance(value, bool) else False
+
+    @staticmethod
+    def set_gamification_muted(muted: bool):
+        """Mute or unmute gamification audio cues."""
+        st.session_state[SESSION_KEYS["gamification_muted"]] = bool(muted)
+
+    @staticmethod
+    def get_gamification_min_dwell_sec() -> float:
+        """Minimum dwell time (seconds) before explicit All-Clear confirmation under gamification."""
+        value = st.session_state.get(SESSION_KEYS["gamification_min_dwell_sec"], DEFAULT_GAMIFICATION_MIN_DWELL_SEC)
+        return max(0.0, float(value)) if isinstance(value, (int, float)) and not isinstance(value, bool) else DEFAULT_GAMIFICATION_MIN_DWELL_SEC
+
+    @staticmethod
+    def set_gamification_min_dwell_sec(seconds: float):
+        """Set minimum dwell time (seconds) before explicit All-Clear confirmation."""
+        st.session_state[SESSION_KEYS["gamification_min_dwell_sec"]] = max(0.0, float(seconds))
+
+    @staticmethod
+    def get_or_create_page_item_token(page: int) -> str:
+        """Return a stable, opaque HMAC item token for ``page`` within this QC session.
+
+        Never embeds ``participant_id``, ``session_id``, or sentinel flags.
+        """
+        from gamification.events import make_opaque_item_token
+
+        salt = st.session_state.get(SESSION_KEYS["gamification_item_salt"], "")
+        if not isinstance(salt, str) or not salt.strip():
+            salt = secrets.token_hex(16)
+            st.session_state[SESSION_KEYS["gamification_item_salt"]] = salt
+        qc_session_id = SessionManager.get_qc_session_id() or "qc_session"
+        return make_opaque_item_token(qc_session_id, salt, max(0, int(page)))

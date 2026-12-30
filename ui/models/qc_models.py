@@ -4,7 +4,7 @@ Defines all Pydantic models used throughout QC-Studio.
 """
 
 from datetime import date
-from typing import List, Optional, Dict
+from typing import Any, List, Optional, Dict
 from pathlib import Path
 
 try:
@@ -129,6 +129,22 @@ class QCTask(BaseModel):
         Field(
             default=None,
             description="Optional task-level rating schema. If omitted, defaults to legacy single PASS/FAIL/UNCERTAIN.",
+        ),
+    ] = None
+
+    gamification: Annotated[
+        Optional[Dict[str, Any]],
+        Field(
+            default=None,
+            description="Optional per-task gamification plugin overrides/configuration.",
+        ),
+    ] = None
+
+    sentinel_manifest: Annotated[
+        Optional[Path],
+        Field(
+            default=None,
+            description="Optional path to a Sentinel calibration manifest JSON for this task.",
         ),
     ] = None
 

@@ -3,6 +3,7 @@
 import base64
 import binascii
 import glob
+import inspect
 import math
 import re
 from typing import Any
@@ -19,6 +20,7 @@ from constants import (
     SUCCESS_MESSAGES,
     INFO_MESSAGES,
     QC_RATINGS,
+    SESSION_KEYS,
     VIEW_MODES,
     OVERLAY_COLORMAPS,
     RATING_FACET_COLUMNS,
@@ -32,7 +34,29 @@ from utils.export import build_qc_results_dataframe, save_qc_results_to_csv, nor
 from managers.niivue_viewer_manager import NiivueViewerManager, NiivueViewerConfig
 from managers.session_manager import SessionManager
 from models import QCRecord
+from components.interactive_image_viewer import prepare_image_data_uri, render_interactive_image
 from components.iqm_viewer import _display_iqm_panel as display_iqm_distribution_panel
+from gamification.actions import (
+    CommitAndNavigateAction,
+    FlagRegionAction,
+    OpenReferenceRuleAction,
+    PluginAction,
+    SetBulkFacetsAction,
+    SetRatingAction,
+    UpdatePluginPrefAction,
+)
+from gamification.events import (
+    ItemLoadedEvent,
+    NavigationEvent,
+    NoteEditedEvent,
+    RatingSubmittedEvent,
+    RegionFlaggedEvent,
+    RuleReferenceRequestedEvent,
+)
+from gamification.protocol import PluginEffect, RenderContext, SlotId
+from gamification.targets import build_targets_for_task
+from input.dispatcher import ActionHandlers, HotkeyEvent
+from input.keymap import KeymapRegistry
 
 AUTOPLAY_RUN_CTX_KEY = "_autoplay_run_ctx"
 PENDING_QC_SAVE_MSG_KEY = "pending_qc_save_msg"
@@ -103,13 +127,55 @@ def _save_and_start_autoplay(
     SessionManager.set_autoplay_start_time(time.time())
 
 
+def _is_real_streamlit_widget(widget: Any) -> bool:
+    """True when ``widget`` belongs to the real Streamlit module rather than a test MagicMock."""
+    return callable(widget) and "streamlit" in str(getattr(widget, "__module__", ""))
+
+
+def _iframe_supports_tab_index() -> bool:
+    """True when ``st.iframe`` explicitly declares a ``tab_index`` keyword parameter."""
+    try:
+        sig = inspect.signature(st.iframe)
+    except (TypeError, ValueError):
+        return False
+    return "tab_index" in sig.parameters
+
+
+def _get_active_gamification_host():
+    """Return the active ``GamificationHost`` when a non-null plugin is mounted, else ``None``."""
+    host = SessionManager.get_gamification_runtime()
+    if host is not None and getattr(host, "is_active", False):
+        return host
+    return None
+
+
+def _emit_gamification_event(event) -> PluginEffect | None:
+    """Safely dispatch a lifecycle event to the active gamification host, if any."""
+    host = _get_active_gamification_host()
+    if host is None:
+        return None
+    effect = host.dispatch_event(event)
+    if effect and effect.toast and _is_real_streamlit_widget(getattr(st, "toast", None)):
+        try:
+            st.toast(effect.toast)
+        except Exception:
+            pass
+    return effect
+
+
 def _save_current_page_qc_state(
     participant_id: str | None,
     session_id: str | None,
     qc_pipeline: str | None,
     qc_tasks: list,
 ) -> None:
-    """Flush the current page widgets into session records without changing navigation."""
+    """Flush the current page widgets into session records without changing navigation.
+
+    Under active gamification (Two-Stage Default-PASS Commit), never flush
+    unconfirmed defaults before the rater has explicitly confirmed or shot.
+    """
+    if SessionManager.is_gamification_active() and not SessionManager.is_page_confirmed():
+        return
     _record_all_qc_tasks(participant_id, session_id, qc_pipeline, qc_tasks)
 
 
@@ -194,6 +260,8 @@ def try_autoplay_advance_if_due(
 
 def _render_autoplay_countdown_main_banner() -> None:
     """Large, visible countdown above the QC viewer (client-side ticks; no fragment redraw)."""
+    if SessionManager.is_gamification_active():
+        return
     if not SessionManager.is_autoplay_enabled():
         return
     t0 = SessionManager.get_autoplay_start_time()
@@ -202,8 +270,7 @@ def _render_autoplay_countdown_main_banner() -> None:
     duration = float(SessionManager.get_autoplay_duration())
     deadline_ms = int((t0 + duration) * 1000)
     secs_now = max(0, int(math.ceil(duration - (time.time() - t0) - 1e-9)))
-    st.iframe(
-        f"""
+    banner_html = f"""
 		<div style="font-family:system-ui,sans-serif;padding:10px 14px;background:#153448;
 		  color:#f8fafc;border-radius:10px;margin:0 0 12px 0;display:flex;align-items:center;
 		  gap:10px;flex-wrap:wrap;">
@@ -226,9 +293,11 @@ def _render_autoplay_countdown_main_banner() -> None:
 		  setInterval(tick, 150);
 		}})();
 		</script>
-		""",
-        height=76,
-    )
+		"""
+    if _iframe_supports_tab_index():
+        st.iframe(banner_html, height=76, tab_index=-1)
+    else:
+        st.iframe(banner_html, height=76)
 
 
 @st.fragment(run_every=timedelta(milliseconds=400))
@@ -247,6 +316,314 @@ def _autoplay_fragment_advance_only() -> None:
         qc_cohort=ctx.get("qc_cohort"),
         participant_ids=ctx.get("participant_ids"),
     )
+
+
+def _build_render_context(
+    slot: SlotId,
+    *,
+    qc_pipeline: str | None,
+    qc_task: str,
+    qc_tasks: list[str],
+    total_participants: int | None,
+    targets: list | None = None,
+    extra: dict[str, Any] | None = None,
+) -> RenderContext:
+    """Build a privacy-safe ``RenderContext`` (never containing participant_id or disk paths)."""
+    current_page = SessionManager.get_current_page()
+    item_token = SessionManager.get_or_create_page_item_token(current_page)
+    return RenderContext(
+        slot=slot,
+        session_id=SessionManager.get_qc_session_id() or "qc_session",
+        item_token=item_token,
+        qc_task=str(qc_task or ""),
+        qc_tasks=tuple(str(t) for t in qc_tasks),
+        pipeline=str(qc_pipeline or ""),
+        page_index=max(0, int(current_page)),
+        total_items=max(0, int(total_participants or 0)),
+        targets=tuple(targets or ()),
+        policy=SessionManager.get_gamification_policy(),
+        panel_ratio=SessionManager.get_gamification_panel_ratio(),
+        mode="standalone_arcade" if SessionManager.get_gamification_view_mode() == "arcade" else "qc",
+        profile=SessionManager.get_gamification_profile(),
+        plugin_config=SessionManager.get_gamification_config(),
+        extra=dict(extra or {}),
+    )
+
+
+def _collect_flagged_regions_for_tasks(
+    participant_id: str | None,
+    session_id: str | None,
+    qc_tasks: list[str],
+) -> list[tuple[str, str, str]]:
+    """Collect ``(task, target_label, rating)`` entries currently flagged as FAIL/UNCERTAIN."""
+    rver = SessionManager.get_rating_version()
+    cfg_by_task = st.session_state.get("_qc_rating_cfg_by_task", {})
+    flagged: list[tuple[str, str, str]] = []
+    for tname in qc_tasks:
+        cfg = cfg_by_task.get(tname)
+        rating, ratings_map = _collect_task_rating_payload(tname, rver, cfg)
+        if isinstance(ratings_map, dict) and ratings_map:
+            for facet, val in ratings_map.items():
+                if isinstance(val, str) and val.upper() in {"FAIL", "UNCERTAIN"}:
+                    flagged.append((tname, facet, val.upper()))
+        elif isinstance(rating, str) and rating.upper() in {"FAIL", "UNCERTAIN"}:
+            flagged.append((tname, tname, rating.upper()))
+        else:
+            existing = SessionManager.get_qc_record_for_participant(participant_id or "", session_id or "", tname)
+            if existing is not None:
+                ex_ratings = existing.ratings if hasattr(existing, "ratings") else existing.get("ratings")
+                if isinstance(ex_ratings, dict) and ex_ratings:
+                    for facet, val in ex_ratings.items():
+                        if isinstance(val, str) and val.upper() in {"FAIL", "UNCERTAIN"}:
+                            flagged.append((tname, facet, val.upper()))
+                else:
+                    ex_fq = existing.final_qc if hasattr(existing, "final_qc") else existing.get("final_qc")
+                    if isinstance(ex_fq, str) and ex_fq.upper() in {"FAIL", "UNCERTAIN"}:
+                        flagged.append((tname, tname, ex_fq.upper()))
+    return flagged
+
+
+def _render_gamification_side_panel_body(
+    *,
+    host,
+    side_ctx: RenderContext,
+    participant_id: str | None,
+    session_id: str | None,
+    qc_pipeline: str | None,
+    qc_tasks: list[str],
+    total_participants: int | None,
+    participant_ids: list | None,
+    qc_cohort: list | None,
+) -> None:
+    """Render the right-side gamification arena, panel ratio controls, and synced Flagged Regions strip."""
+    effect = host.render_slot(side_ctx)
+    if effect and effect.toast and _is_real_streamlit_widget(getattr(st, "toast", None)):
+        try:
+            st.toast(effect.toast)
+        except Exception:
+            pass
+
+    # Live synced Flagged Regions chip tray + Two-Stage Confirm status
+    flagged = _collect_flagged_regions_for_tasks(participant_id, session_id, qc_tasks)
+    if flagged:
+        chips = " ".join(f"`{target} ({val})`" for _, target, val in flagged[:16])
+        more = f" +{len(flagged) - 16} more" if len(flagged) > 16 else ""
+        st.markdown(f"**Flagged Regions ({len(flagged)}):** {chips}{more}")
+    elif SessionManager.is_page_confirmed():
+        st.success("✅ CONFIRMED ALL CLEAR (PASS)")
+    else:
+        st.info("🟢 STATUS: ALL CLEAR (PASS) — Pending Confirm")
+
+    # Dwell-gated explicit Confirm All-Clear & Next control
+    current_page = SessionManager.get_current_page()
+    _, next_page = _filtered_adjacent_pages(
+        current_page=current_page,
+        total_participants=total_participants or 0,
+        participant_ids=participant_ids,
+        qc_cohort=qc_cohort,
+        session_id=session_id or "ses-01",
+    )
+    confirm_label = "✅ Confirm & Next ↵" if flagged or SessionManager.is_page_confirmed() else "✅ Confirm All-Clear & Next ↵"
+    if st.button(confirm_label, key=f"gamification_confirm_next_{current_page}", width="stretch"):
+        ok = _trigger_next_page(
+            next_page,
+            participant_id=participant_id or "",
+            session_id=session_id or "ses-01",
+            qc_pipeline=qc_pipeline or "",
+            qc_tasks=qc_tasks,
+            participant_ids=participant_ids,
+            qc_cohort=qc_cohort,
+            total_participants=total_participants,
+            explicit_confirm=True,
+        )
+        if not ok and (pending_dwell := st.session_state.pop("_pending_dwell_gate_msg", None)):
+            st.warning(pending_dwell)
+
+    # Compact panel split ratio selector (35% | 42% | 50%)
+    ratio_presets = [0.35, 0.42, 0.50]
+    current_ratio = SessionManager.get_gamification_panel_ratio()
+    ratio_cols = st.columns(len(ratio_presets))
+    for col, preset in zip(ratio_cols, ratio_presets):
+        with col:
+            pct = int(round(preset * 100))
+            marker = f"● {pct}%" if abs(current_ratio - preset) < 0.025 else f"{pct}%"
+            if st.button(marker, key=f"gamification_panel_ratio_{pct}", width="stretch"):
+                SessionManager.set_gamification_panel_ratio(preset)
+                st.rerun()
+
+    if effect and (effect.request_rerun or effect.actions):
+        st.rerun()
+
+
+@st.fragment
+def _render_gamification_side_panel_fragment(
+    *,
+    host,
+    side_ctx: RenderContext,
+    participant_id: str | None,
+    session_id: str | None,
+    qc_pipeline: str | None,
+    qc_tasks: list[str],
+    total_participants: int | None,
+    participant_ids: list | None,
+    qc_cohort: list | None,
+) -> None:
+    """Shared ``@st.fragment`` hosting ``SlotId.SIDE_PANEL_RIGHT`` + synced Flagged Regions strip."""
+    _render_gamification_side_panel_body(
+        host=host,
+        side_ctx=side_ctx,
+        participant_id=participant_id,
+        session_id=session_id,
+        qc_pipeline=qc_pipeline,
+        qc_tasks=qc_tasks,
+        total_participants=total_participants,
+        participant_ids=participant_ids,
+        qc_cohort=qc_cohort,
+    )
+
+
+def _render_hotkey_cheatsheet_dialog(active_game_id: str | None = None) -> None:
+    """Display the ``?`` keyboard shortcuts cheat-sheet dialog."""
+    registry = KeymapRegistry.default()
+
+    def _body() -> None:
+        st.markdown("#### Global Shortcuts")
+        global_rows = [{"Key": b.combo, "Action": b.description or b.action} for b in registry.global_bindings]
+        st.table(pd.DataFrame(global_rows))
+
+        st.markdown("#### Core QC Shortcuts")
+        qc_rows = [{"Key": b.combo, "Action": b.description or b.action} for b in registry.qc_bindings]
+        st.table(pd.DataFrame(qc_rows))
+
+        game_spec = registry.get_game_spec(active_game_id)
+        if game_spec is not None:
+            st.markdown(f"#### {game_spec.display_name} Shortcuts")
+            game_rows = [{"Key": b.combo, "Action": b.description or b.action} for b in game_spec.bindings]
+            st.table(pd.DataFrame(game_rows))
+
+        if st.button("Close", key="close_hotkey_cheatsheet_dialog", width="stretch"):
+            SessionManager.set_show_hotkey_help(False)
+            st.rerun()
+
+    dialog_fn = getattr(st, "dialog", None)
+    can_use_dialog = callable(dialog_fn) and "streamlit" in str(getattr(dialog_fn, "__module__", ""))
+    if can_use_dialog:
+
+        @st.dialog("⌨️ Keyboard Shortcuts", width="large")
+        def _hotkey_dialog() -> None:
+            _body()
+
+        _hotkey_dialog()
+    else:
+        _body()
+
+
+def _render_tasks_in_viewer(
+    *,
+    tasks: list[str],
+    multi_task: bool,
+    dataset_dir,
+    qc_config_path: str,
+    substitution_values: dict,
+    selected_panels: dict,
+    show_niivue: bool,
+    show_montage: bool,
+    show_iqm: bool,
+    participant_id: str | None,
+    session_id: str | None,
+    qc_pipeline: str | None,
+    compact_split_ratio: float = 0.0,
+    side_panel_active: bool = False,
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Render all QC tasks and their rating forms, returning parsed configs and rating configs."""
+    parsed_cfgs: dict[str, dict[str, Any]] = {}
+    rating_cfgs: dict[str, dict[str, Any]] = {}
+
+    for i, tname in enumerate(tasks):
+        qc_config = parse_qc_config(qc_config_path, tname, substitution_values)
+        parsed_cfgs[tname] = qc_config
+        display_label = qc_config.get("display_name") or tname
+        rating_cfg = _task_rating_config(qc_config.get("rating"))
+        rating_cfgs[tname] = rating_cfg
+        task_has_data_sources = _task_has_data_sources(qc_config, dataset_dir)
+        st.session_state.setdefault("_qc_rating_cfg_by_task", {})[tname] = rating_cfg
+        if multi_task and i > 0:
+            st.divider()
+        task_has_niivue = (
+            show_niivue
+            and bool(qc_config.get("base_mri_image_path"))
+            and _path_spec_has_existing_file(qc_config.get("base_mri_image_path"), dataset_dir)
+        )
+        if task_has_niivue and show_montage and show_iqm:
+            _display_niivue_with_secondary_panel(
+                dataset_dir,
+                selected_panels,
+                qc_config,
+                participant_id,
+                session_id,
+                tname,
+                qc_config_path=qc_config_path,
+                compact_split_ratio=compact_split_ratio,
+            )
+        elif task_has_niivue and show_montage:
+            _display_niivue_with_secondary_panel(
+                dataset_dir,
+                selected_panels,
+                qc_config,
+                participant_id,
+                session_id,
+                tname,
+                qc_config_path=qc_config_path,
+                compact_split_ratio=compact_split_ratio,
+            )
+        elif task_has_niivue and show_iqm:
+            _display_niivue_with_secondary_panel(
+                dataset_dir,
+                selected_panels,
+                qc_config,
+                participant_id,
+                session_id,
+                tname,
+                qc_config_path=qc_config_path,
+                compact_split_ratio=compact_split_ratio,
+            )
+        elif task_has_niivue:
+            _display_niivue_full_width(dataset_dir, qc_config, participant_id, session_id, tname)
+        elif show_montage and show_iqm:
+            _display_montage_panel(dataset_dir, qc_config)
+            st.divider()
+            display_iqm_distribution_panel(
+                qc_config,
+                qc_config_path,
+                participant_id,
+                session_id,
+                dataset_dir,
+            )
+        elif show_montage:
+            _display_montage_panel(dataset_dir, qc_config)
+        elif show_iqm:
+            display_iqm_distribution_panel(
+                qc_config,
+                qc_config_path,
+                participant_id,
+                session_id,
+                dataset_dir,
+            )
+
+        _display_qc_rating_for_task(
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            qc_task=tname,
+            display_label=display_label,
+            notes_height=88 if multi_task else 120,
+            rating_config=rating_cfg,
+            task_has_data_sources=task_has_data_sources,
+            side_panel_active=side_panel_active,
+            side_panel_ratio=compact_split_ratio,
+        )
+
+    return parsed_cfgs, rating_cfgs
 
 
 def display_qc_viewers(
@@ -290,74 +667,149 @@ def display_qc_viewers(
     show_montage = selected_panels.get("montage", True)
     show_iqm = selected_panels.get("iqm", False)
 
+    host = _get_active_gamification_host()
+    gamification_active = host is not None
+    has_side_panel = bool(gamification_active and SlotId.SIDE_PANEL_RIGHT in host.plugin.metadata.supported_slots)
+
     _render_autoplay_countdown_main_banner()
 
-    # st.markdown(f"**{compact_session_label(participant_id, session_id)}**")
+    if pending_dwell := st.session_state.pop("_pending_dwell_gate_msg", None):
+        st.warning(pending_dwell)
 
-    for i, tname in enumerate(tasks):
-        qc_config = parse_qc_config(qc_config_path, tname, substitution_values)
-        display_label = qc_config.get("display_name") or tname
-        rating_cfg = _task_rating_config(qc_config.get("rating"))
-        task_has_data_sources = _task_has_data_sources(qc_config, dataset_dir)
-        st.session_state.setdefault("_qc_rating_cfg_by_task", {})[tname] = rating_cfg
-        if multi_task and i > 0:
-            st.divider()
-        task_has_niivue = (
-            show_niivue
-            and bool(qc_config.get("base_mri_image_path"))
-            and _path_spec_has_existing_file(qc_config.get("base_mri_image_path"), dataset_dir)
-        )
-        if task_has_niivue and show_montage and show_iqm:
-            _display_niivue_with_secondary_panel(
-                dataset_dir,
-                selected_panels,
-                qc_config,
-                participant_id,
-                session_id,
-                tname,
+    primary_task = tasks[0]
+    primary_targets: list = []
+    if gamification_active:
+        primary_cfg_raw = parse_qc_config(qc_config_path, primary_task, substitution_values)
+        primary_rating_cfg = _task_rating_config(primary_cfg_raw.get("rating"))
+        rver = SessionManager.get_rating_version()
+        cur_single, cur_multi = _collect_task_rating_payload(primary_task, rver, primary_rating_cfg)
+        current_ratings_arg = cur_multi if primary_rating_cfg["type"] == "multi" else cur_single
+        primary_targets = build_targets_for_task(primary_task, primary_rating_cfg, current_ratings_arg)
+
+        current_page = SessionManager.get_current_page()
+        item_token = SessionManager.get_or_create_page_item_token(current_page)
+        if item_token != SessionManager.get_gamification_last_loaded_token():
+            SessionManager.set_gamification_last_loaded_token(item_token)
+            SessionManager.set_gamification_page_entered_at(time.time())
+            existing_rec = SessionManager.get_qc_record_for_participant(participant_id or "", session_id or "", primary_task)
+            _emit_gamification_event(
+                ItemLoadedEvent(
+                    session_id=SessionManager.get_qc_session_id() or "qc_session",
+                    item_token=item_token,
+                    page_index=max(0, int(current_page)),
+                    total_items=max(0, int(total_participants or 0)),
+                    qc_task=primary_task,
+                    rating_type=primary_rating_cfg["type"],
+                    scale=tuple(primary_rating_cfg["scale"]),
+                    target_count=len(primary_targets),
+                    has_existing_rating=existing_rec is not None,
+                )
+            )
+
+        if SlotId.HUD_TOP in host.plugin.metadata.supported_slots:
+            hud_ctx = _build_render_context(
+                SlotId.HUD_TOP,
+                qc_pipeline=qc_pipeline,
+                qc_task=primary_task,
+                qc_tasks=tasks,
+                total_participants=total_participants,
+                targets=primary_targets,
+                extra={"gamification_keys_enabled": SessionManager.is_gamification_keys_enabled()},
+            )
+            hud_effect = host.render_slot(hud_ctx)
+            if hud_effect and hud_effect.toast and _is_real_streamlit_widget(getattr(st, "toast", None)):
+                try:
+                    st.toast(hud_effect.toast)
+                except Exception:
+                    pass
+
+    if has_side_panel:
+        ratio = SessionManager.get_gamification_panel_ratio()
+        main_col, side_col = st.columns([round(1.0 - ratio, 4), round(ratio, 4)], gap="medium")
+        with main_col:
+            _render_tasks_in_viewer(
+                tasks=tasks,
+                multi_task=multi_task,
+                dataset_dir=dataset_dir,
                 qc_config_path=qc_config_path,
+                substitution_values=substitution_values,
+                selected_panels=selected_panels,
+                show_niivue=show_niivue,
+                show_montage=show_montage,
+                show_iqm=show_iqm,
+                participant_id=participant_id,
+                session_id=session_id,
+                qc_pipeline=qc_pipeline,
+                compact_split_ratio=ratio,
+                side_panel_active=True,
             )
-        elif task_has_niivue and show_montage:
-            _display_niivue_with_secondary_panel(
-                dataset_dir, selected_panels, qc_config, participant_id, session_id, tname, qc_config_path=qc_config_path
+        with side_col:
+            side_ctx = _build_render_context(
+                SlotId.SIDE_PANEL_RIGHT,
+                qc_pipeline=qc_pipeline,
+                qc_task=primary_task,
+                qc_tasks=tasks,
+                total_participants=total_participants,
+                targets=primary_targets,
+                extra={"page_confirmed": SessionManager.is_page_confirmed()},
             )
-        elif task_has_niivue and show_iqm:
-            _display_niivue_with_secondary_panel(
-                dataset_dir, selected_panels, qc_config, participant_id, session_id, tname, qc_config_path=qc_config_path
-            )
-        elif task_has_niivue:
-            _display_niivue_full_width(dataset_dir, qc_config, participant_id, session_id, tname)
-        elif show_montage and show_iqm:
-            _display_montage_panel(dataset_dir, qc_config)
-            st.divider()
-            display_iqm_distribution_panel(
-                qc_config,
-                qc_config_path,
-                participant_id,
-                session_id,
-                dataset_dir,
-            )
-        elif show_montage:
-            _display_montage_panel(dataset_dir, qc_config)
-        elif show_iqm:
-            display_iqm_distribution_panel(
-                qc_config,
-                qc_config_path,
-                participant_id,
-                session_id,
-                dataset_dir,
-            )
-
-        _display_qc_rating_for_task(
+            if _is_real_streamlit_widget(getattr(st, "fragment", None)):
+                _render_gamification_side_panel_fragment(
+                    host=host,
+                    side_ctx=side_ctx,
+                    participant_id=participant_id,
+                    session_id=session_id,
+                    qc_pipeline=qc_pipeline,
+                    qc_tasks=tasks,
+                    total_participants=total_participants,
+                    participant_ids=participant_ids,
+                    qc_cohort=cohort_eff,
+                )
+            else:
+                _render_gamification_side_panel_body(
+                    host=host,
+                    side_ctx=side_ctx,
+                    participant_id=participant_id,
+                    session_id=session_id,
+                    qc_pipeline=qc_pipeline,
+                    qc_tasks=tasks,
+                    total_participants=total_participants,
+                    participant_ids=participant_ids,
+                    qc_cohort=cohort_eff,
+                )
+    else:
+        _render_tasks_in_viewer(
+            tasks=tasks,
+            multi_task=multi_task,
+            dataset_dir=dataset_dir,
+            qc_config_path=qc_config_path,
+            substitution_values=substitution_values,
+            selected_panels=selected_panels,
+            show_niivue=show_niivue,
+            show_montage=show_montage,
+            show_iqm=show_iqm,
             participant_id=participant_id,
             session_id=session_id,
             qc_pipeline=qc_pipeline,
-            qc_task=tname,
-            display_label=display_label,
-            notes_height=88 if multi_task else 120,
-            rating_config=rating_cfg,
-            task_has_data_sources=task_has_data_sources,
+            compact_split_ratio=0.0,
+            side_panel_active=False,
         )
+
+    if gamification_active and SlotId.OVERLAY_MODAL in host.plugin.metadata.supported_slots:
+        overlay_ctx = _build_render_context(
+            SlotId.OVERLAY_MODAL,
+            qc_pipeline=qc_pipeline,
+            qc_task=primary_task,
+            qc_tasks=tasks,
+            total_participants=total_participants,
+            targets=primary_targets,
+        )
+        overlay_effect = host.render_slot(overlay_ctx)
+        if overlay_effect and (overlay_effect.request_rerun or overlay_effect.actions):
+            st.rerun()
+
+    if SessionManager.get_show_hotkey_help():
+        _render_hotkey_cheatsheet_dialog(active_game_id=host.plugin.metadata.plugin_id if gamification_active else None)
 
 
 def _display_niivue_with_secondary_panel(
@@ -368,10 +820,12 @@ def _display_niivue_with_secondary_panel(
     session_id: str = None,
     task_suffix: str = "",
     qc_config_path: str = None,
+    *,
+    compact_split_ratio: float = 0.0,
 ) -> None:
-    """Display 3-column layout: Niivue with hidden controls | Secondary panel.
+    """Display Niivue with secondary panel(s), switching to full-width tabs under >=30% split.
 
-    Niivue controls are hidden in an expander attached to the Niivue viewer column.
+    Niivue controls are hidden in an expander attached to the Niivue viewer.
     Used when Niivue is selected with either montage or IQM panel.
 
     Args:
@@ -380,8 +834,49 @@ def _display_niivue_with_secondary_panel(
         qc_config: QC configuration object
         participant_id: Current participant ID
         session_id: Current session ID
+        task_suffix: Task key suffix for per-task state isolation
         qc_config_path: Path to the QC configuration file (needed to resolve IQM source paths)
+        compact_split_ratio: Right-side panel width ratio; when >= 0.30, switches from
+            nested ``st.columns([0.3, 0.7])`` to full-width ``st.tabs`` so NiiVue is never crushed.
     """
+    if compact_split_ratio >= 0.30:
+        tab_labels = [MESSAGES["niivue_header"]]
+        has_montage = bool(selected_panels.get("montage", False))
+        has_iqm = bool(selected_panels.get("iqm", False))
+        if has_montage:
+            tab_labels.append(MESSAGES["montage_header"])
+        if has_iqm:
+            tab_labels.append(MESSAGES["metrics_header"])
+
+        tabs = st.tabs(tab_labels)
+        tab_idx = 0
+        with tabs[tab_idx]:
+            st.caption(MESSAGES["niivue_header"])
+            niivue_config = _get_or_render_niivue_config(
+                task_suffix,
+                has_overlay=bool(qc_config.get("overlay_mri_image_path")),
+            )
+            NiivueViewerManager.render_viewer(dataset_dir, qc_config, niivue_config, participant_id, session_id, task_suffix=task_suffix)
+            with st.expander("🎮 Niivue Controls", expanded=False):
+                NiivueViewerManager.render_controls_panel(state_suffix=task_suffix)
+        tab_idx += 1
+
+        if has_montage:
+            with tabs[tab_idx]:
+                _display_montage_panel(dataset_dir, qc_config)
+            tab_idx += 1
+
+        if has_iqm:
+            with tabs[tab_idx]:
+                display_iqm_distribution_panel(
+                    qc_config,
+                    qc_config_path,
+                    participant_id,
+                    session_id,
+                    dataset_dir,
+                )
+        return
+
     viewer_col, panel_col = st.columns([0.3, 0.7], gap="small")
 
     # Left column: Niivue viewer with hidden controls at bottom
@@ -460,9 +955,26 @@ def _get_or_render_niivue_config(state_suffix: str = "", has_overlay: bool = Fal
 
 
 @st.cache_data(show_spinner=False, max_entries=128)
-def _load_montage_data_cached(dataset_dir, qc_config, max_montage_rows, max_montage_cols):
+def _load_montage_data_cached(dataset_dir, qc_config, max_montage_rows, max_montage_cols, auto_crop: bool = False):
     """Cached wrapper around ``data_loaders.load_montage_data``."""
-    return _load_montage_data_uncached(dataset_dir, qc_config, max_montage_rows, max_montage_cols)
+    return _load_montage_data_uncached(dataset_dir, qc_config, max_montage_rows, max_montage_cols, auto_crop=auto_crop)
+
+
+def _render_interactive_zoom_toggle(toggle_key: str = "qc_interactive_zoom_toggle") -> bool:
+    """Render an optional interactive pan/zoom/box-crop toggle safely under mocked ``st``."""
+    if not _is_real_streamlit_widget(getattr(st, "checkbox", None)):
+        return SessionManager.is_interactive_zoom_enabled()
+    try:
+        enabled = st.checkbox(
+            "🔍 Interactive Zoom/Crop",
+            value=SessionManager.is_interactive_zoom_enabled(),
+            key=toggle_key,
+            help="Scroll to zoom (1x-8x), drag to pan, Shift+drag to box-zoom, 0 to reset.",
+        )
+        SessionManager.set_interactive_zoom_enabled(bool(enabled))
+        return bool(enabled)
+    except Exception:
+        return SessionManager.is_interactive_zoom_enabled()
 
 
 def _display_montage_panel(dataset_dir, qc_config) -> None:
@@ -472,8 +984,8 @@ def _display_montage_panel(dataset_dir, qc_config) -> None:
     If only one image file is available, displays it directly.
 
     Supports:
-    - SVG: Rendered as HTML
-    - PNG/JPEG: Displayed as images using st.image()
+    - SVG: Rendered safely as base64 ``<img src="data:image/svg+xml;base64,...">`` (or interactive viewer)
+    - PNG/JPEG: Displayed using ``st.image()`` (or interactive viewer when zoom is toggled on)
 
     Args:
             dataset_dir: Root dataset directory
@@ -484,10 +996,15 @@ def _display_montage_panel(dataset_dir, qc_config) -> None:
     # Get montage grid settings from session manager
     max_montage_rows = SessionManager.get_montage_max_rows()
     max_montage_cols = SessionManager.get_montage_max_cols()
+    auto_crop = SessionManager.get_montage_auto_crop()
 
-    image_data = _load_montage_data_cached(dataset_dir, qc_config, max_montage_rows, max_montage_cols)
+    image_data = _load_montage_data_cached(dataset_dir, qc_config, max_montage_rows, max_montage_cols, auto_crop=auto_crop)
 
     if image_data:
+        display_name = str(qc_config.get("display_name", "montage") if isinstance(qc_config, dict) else "montage")
+        toggle_slug = re.sub(r"[^A-Za-z0-9_]+", "_", display_name).strip("_") or "montage"
+        _render_interactive_zoom_toggle(toggle_key=f"qc_interactive_zoom_{toggle_slug}")
+
         ordered_items = list(image_data.items())
         if len(image_data) > 1 and "montage" in image_data:
             overview_entry = ("montage", image_data["montage"])
@@ -516,19 +1033,42 @@ def _display_montage_panel(dataset_dir, qc_config) -> None:
         st.info(ERROR_MESSAGES["montage_not_found"])
 
 
-def _render_image(image_data: dict, filename: str) -> None:
+def _render_image(image_data: dict, filename: str, *, viewer_key: str | None = None) -> None:
     """Render a single image (SVG, PNG, or JPEG) in Streamlit.
+
+    SVGs are rendered via base64 ``<img src="data:image/svg+xml;base64,...">``
+    (never ``st.iframe``) to eliminate iframe keyboard focus traps while
+    preserving CSS ``@keyframes`` animations and preventing XSS. When
+    interactive zoom/crop mode is enabled, delegates to
+    :func:`render_interactive_image`.
 
     Args:
             image_data: Dict with keys 'type' and 'content'
             filename: Name of the image file for display
+            viewer_key: Optional explicit Streamlit key for the interactive viewer
     """
     image_type = image_data.get("type")
     content = image_data.get("content")
 
+    if SessionManager.is_interactive_zoom_enabled() and image_type in ("svg", "png", "jpeg") and content is not None:
+        safe_slug = re.sub(r"[^A-Za-z0-9_]+", "_", str(filename or "img")).strip("_") or "img"
+        render_interactive_image(
+            image_data,
+            key=viewer_key or f"qc_iv_{safe_slug}",
+            caption=filename,
+            height=MONTAGE_HEIGHT,
+            allow_lock_roi=True,
+        )
+        return
+
     if image_type == "svg":
-        # Render SVG as HTML
-        st.iframe(content, height="content")
+        # Render SVG via base64 <img> to eliminate iframe focus traps while preserving @keyframes
+        data_uri = prepare_image_data_uri(content)
+        safe_alt = escape(str(filename or "SVG montage"))
+        st.markdown(
+            f'<img src="{data_uri}" alt="{safe_alt}" style="width:100%;height:auto;display:block;" />',
+            unsafe_allow_html=True,
+        )
     elif image_type in ["png", "jpeg"]:
         # Display PNG/JPEG as image
         st.image(content, width="stretch", caption=filename)
@@ -725,7 +1265,21 @@ def _fallback_rating_config_for_task(
     return None
 
 
-def _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, rating_config=None):
+def _remove_qc_record_for_task(participant_id: str, session_id: str, qc_pipeline: str, qc_task: str) -> None:
+    """Remove any stored QCRecord matching ``(participant, session, pipeline, task)``."""
+    target_key = SessionManager._qc_record_dedup_tuple(
+        {
+            "participant_id": participant_id,
+            "session_id": session_id,
+            "pipeline": qc_pipeline,
+            "qc_task": qc_task,
+        }
+    )
+    kept = [r for r in SessionManager.get_qc_records() if SessionManager._qc_record_dedup_tuple(r) != target_key]
+    SessionManager.set_qc_records(kept)
+
+
+def _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, rating_config=None, *, emit_event: bool = True):
     """Save rating and notes as soon as either widget changes.
 
     Used by both the rating radio and the notes box so a later forced page jump
@@ -737,6 +1291,27 @@ def _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nv
     notes = st.session_state.get(_notes_widget_key(qc_task, nver), "")
     _record_qc_for_current_participant(participant_id, session_id, qc_pipeline, qc_task, rating, notes, ratings=ratings)
 
+    if SessionManager.is_gamification_active():
+        has_single = rating is not None and str(rating).strip().lower() not in {"", "none", "nan"}
+        has_multi = isinstance(ratings, dict) and any(str(v).strip().lower() not in {"", "none", "nan"} for v in ratings.values())
+        if has_single or has_multi:
+            SessionManager.set_page_confirmed(True)
+            if emit_event:
+                final_val = rating if rating is not None else SessionManager.derive_multifacet_final_qc(ratings)
+                entered_at = SessionManager.get_gamification_page_entered_at()
+                dwell_ms = int(max(0.0, time.time() - entered_at) * 1000) if entered_at > 0 else 0
+                _emit_gamification_event(
+                    RatingSubmittedEvent(
+                        session_id=SessionManager.get_qc_session_id() or "qc_session",
+                        item_token=SessionManager.get_or_create_page_item_token(SessionManager.get_current_page()),
+                        qc_task=str(qc_task),
+                        final_qc=final_val,
+                        ratings=dict(ratings) if isinstance(ratings, dict) else {},
+                        dwell_ms=dwell_ms,
+                        source="core_ui",
+                    )
+                )
+
 
 def _on_notes_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, rating_config=None):
     """Same save path as ``_on_rating_change``; named for the notes widget callback."""
@@ -745,6 +1320,18 @@ def _on_notes_change(participant_id, session_id, qc_pipeline, qc_task, rver, nve
     if SessionManager.is_autoplay_enabled():
         _pause_autoplay_for_notes_edit()
     _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, rating_config)
+    if SessionManager.is_gamification_active():
+        notes_text = str(st.session_state.get(_notes_widget_key(qc_task, nver), "") or "")
+        _emit_gamification_event(
+            NoteEditedEvent(
+                session_id=SessionManager.get_qc_session_id() or "qc_session",
+                item_token=SessionManager.get_or_create_page_item_token(SessionManager.get_current_page()),
+                qc_task=str(qc_task),
+                note_length=len(notes_text),
+                has_text=bool(notes_text.strip()),
+                via_voice=False,
+            )
+        )
 
 
 def _on_multifacet_bulk_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, rating_config=None):
@@ -776,6 +1363,8 @@ def _display_qc_rating_for_task(
     notes_height: int = 120,
     rating_config: dict[str, Any] | None = None,
     task_has_data_sources: bool = True,
+    side_panel_active: bool = False,
+    side_panel_ratio: float = 0.0,
 ) -> None:
     """PASS/FAIL/UNCERTAIN and notes for one task (shown under that task's viewers)."""
     label = (display_label or qc_task).strip()
@@ -784,7 +1373,10 @@ def _display_qc_rating_for_task(
     rver = SessionManager.get_rating_version()
     nver = SessionManager.get_notes_version()
     default_rating = SessionManager.get_default_qc_rating()
-    default_is_unrated = str(default_rating).strip().lower() == str(DEFAULT_QC_RATING_NONE).lower()
+    gamification_active = SessionManager.is_gamification_active()
+    # Two-Stage Default-PASS Commit: under active gamification, unrated widgets
+    # stay None so forced jumps/checkpoints can never silently flush All-Pass.
+    default_is_unrated = gamification_active or (str(default_rating).strip().lower() == str(DEFAULT_QC_RATING_NONE).lower())
     existing_record = SessionManager.get_qc_record_for_participant(participant_id, session_id, qc_task)
     if existing_record:
         existing_rating = existing_record.final_qc if hasattr(existing_record, "final_qc") else existing_record.get("final_qc")
@@ -848,36 +1440,44 @@ def _display_qc_rating_for_task(
         bulk_key = _multifacet_bulk_widget_key(qc_task, rver)
         bulk_index = _multifacet_bulk_index_and_sync(bulk_key, uniform_value, options)
 
-        st.radio(
-            "Apply same rating to all facets",
-            options=options,
-            index=bulk_index,
-            key=bulk_key,
-            horizontal=True,
-            on_change=_on_multifacet_bulk_change,
-            args=(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg),
-        )
-
-        # Render each facet in its own column, wrapping to new rows as needed
         num_facets = len(cfg["facets"])
+        collapse_facets = bool(side_panel_active and num_facets > RATING_FACET_COLUMNS)
+        facet_columns = (4 if side_panel_ratio >= 0.45 else 6) if collapse_facets else RATING_FACET_COLUMNS
 
-        for i in range(0, num_facets, RATING_FACET_COLUMNS):
-            cols = st.columns(RATING_FACET_COLUMNS)
-            for j in range(RATING_FACET_COLUMNS):
-                if i + j < num_facets:
-                    facet = cfg["facets"][i + j]
-                    facet_key = _facet_rating_widget_key(qc_task, facet, rver)
-                    facet_initial = facet_initial_values.get(facet)
+        def _render_multifacet_widgets() -> None:
+            st.radio(
+                "Apply same rating to all facets",
+                options=options,
+                index=bulk_index,
+                key=bulk_key,
+                horizontal=True,
+                on_change=_on_multifacet_bulk_change,
+                args=(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg),
+            )
 
-                    with cols[j]:
-                        st.radio(
-                            facet,
-                            options=options,
-                            index=None if facet_key in st.session_state else (options.index(facet_initial) if facet_initial in options else None),
-                            key=facet_key,
-                            on_change=_on_rating_change,
-                            args=(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg),
-                        )
+            for i in range(0, num_facets, facet_columns):
+                cols = st.columns(facet_columns)
+                for j in range(facet_columns):
+                    if i + j < num_facets:
+                        facet = cfg["facets"][i + j]
+                        facet_key = _facet_rating_widget_key(qc_task, facet, rver)
+                        facet_initial = facet_initial_values.get(facet)
+
+                        with cols[j]:
+                            st.radio(
+                                facet,
+                                options=options,
+                                index=None if facet_key in st.session_state else (options.index(facet_initial) if facet_initial in options else None),
+                                key=facet_key,
+                                on_change=_on_rating_change,
+                                args=(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg),
+                            )
+
+        if collapse_facets:
+            with st.expander("📋 All Facet Ratings (manual override)", expanded=False):
+                _render_multifacet_widgets()
+        else:
+            _render_multifacet_widgets()
 
     notes_editable = st.session_state.get(_notes_edit_mode_key(qc_task), False)
     action_col, notes_col = st.columns([2, 6])
@@ -1234,6 +1834,834 @@ def _render_sidebar_status_banner(kind: str, msg: str) -> None:
     )
 
 
+def _resolve_rating_cfg_for_task(
+    participant_id: str,
+    session_id: str,
+    qc_task: str,
+    rver: int,
+) -> dict[str, Any]:
+    """Return normalized rating config for ``qc_task`` from cache, fallback, or single default."""
+    cfg_by_task = st.session_state.get("_qc_rating_cfg_by_task", {})
+    cfg = cfg_by_task.get(qc_task)
+    if cfg is None:
+        cfg = _fallback_rating_config_for_task(participant_id, session_id, qc_task, rver)
+    return _task_rating_config(cfg)
+
+
+def _compute_dwell_seconds(page_dwell_ms: int | None = None) -> float:
+    """Compute elapsed dwell time on the current page in seconds."""
+    if page_dwell_ms is not None and page_dwell_ms > 0:
+        return float(page_dwell_ms) / 1000.0
+    entered_at = SessionManager.get_gamification_page_entered_at()
+    if entered_at > 0:
+        return max(0.0, time.time() - entered_at)
+    return 0.0
+
+
+def _commit_explicit_all_clear_if_needed(
+    *,
+    participant_id: str,
+    session_id: str,
+    qc_pipeline: str,
+    qc_tasks: list[str],
+    page_dwell_ms: int | None = None,
+    source: str = "confirm_button",
+) -> tuple[bool, str | None]:
+    """Dwell-gated Two-Stage Default-PASS Commit when gamification is active.
+
+    If any task on the page is unconfirmed and unrated, enforces
+    ``dwell_sec >= min_dwell_sec`` before writing ``PASS`` / ``All-Pass``.
+    Returns ``(True, None)`` on success or when already confirmed; returns
+    ``(False, warning_message)`` if blocked by the dwell gate.
+    """
+    if not SessionManager.is_gamification_active() or SessionManager.is_page_confirmed():
+        return True, None
+
+    if qc_tasks and all(SessionManager.participant_has_decided_qc(participant_id, session_id, t) for t in qc_tasks):
+        SessionManager.set_page_confirmed(True)
+        return True, None
+
+    dwell_sec = _compute_dwell_seconds(page_dwell_ms)
+    min_dwell = SessionManager.get_gamification_min_dwell_sec()
+    if dwell_sec < min_dwell:
+        return (
+            False,
+            f"⏳ Inspect scan for at least {min_dwell:.1f}s before confirming All-Clear ({dwell_sec:.1f}s elapsed).",
+        )
+
+    rver = SessionManager.get_rating_version()
+    nver = SessionManager.get_notes_version()
+    for tname in qc_tasks:
+        cfg = _resolve_rating_cfg_for_task(participant_id, session_id, tname, rver)
+        pass_val = "PASS" if "PASS" in cfg["scale"] else cfg["scale"][0]
+        if cfg["type"] == "multi":
+            for facet in cfg["facets"]:
+                fkey = _facet_rating_widget_key(tname, facet, rver)
+                if st.session_state.get(fkey) not in cfg["scale"]:
+                    st.session_state[fkey] = pass_val
+            vals = [st.session_state.get(_facet_rating_widget_key(tname, f, rver)) for f in cfg["facets"]]
+            if vals and all(v == pass_val for v in vals):
+                st.session_state[_multifacet_bulk_widget_key(tname, rver)] = pass_val
+            _on_rating_change(participant_id, session_id, qc_pipeline, tname, rver, nver, cfg, emit_event=False)
+            ratings_map = {f: st.session_state.get(_facet_rating_widget_key(tname, f, rver)) for f in cfg["facets"]}
+            final_val = SessionManager.derive_multifacet_final_qc(ratings_map)
+        else:
+            skey = _rating_widget_key(tname, rver)
+            if st.session_state.get(skey) not in cfg["scale"]:
+                st.session_state[skey] = pass_val
+            _on_rating_change(participant_id, session_id, qc_pipeline, tname, rver, nver, cfg, emit_event=False)
+            ratings_map = {}
+            final_val = st.session_state.get(skey)
+
+        _emit_gamification_event(
+            RatingSubmittedEvent(
+                session_id=SessionManager.get_qc_session_id() or "qc_session",
+                item_token=SessionManager.get_or_create_page_item_token(SessionManager.get_current_page()),
+                qc_task=str(tname),
+                final_qc=final_val,
+                ratings=ratings_map,
+                confidence="explicit_pass",
+                target_scope="single_task",
+                dwell_ms=int(dwell_sec * 1000),
+                source=source,
+            )
+        )
+
+    SessionManager.set_page_confirmed(True)
+    return True, None
+
+
+def _apply_shot_or_flag(
+    qc_task: str,
+    target_id: str,
+    rating: str | None,
+    *,
+    participant_id: str,
+    session_id: str,
+    qc_pipeline: str,
+    undo: bool = False,
+    weapon_class: str | None = None,
+    confidence: str | None = None,
+    precision: str | None = None,
+    target_scope: str | None = None,
+    page_dwell_ms: int = 0,
+    source: str = "plugin",
+) -> bool:
+    """Apply a shot/flag (or undo) on a single-rating or multi-facet task.
+
+    On multi-facet tasks, flagging ``>= 1`` facet fills all remaining unshot
+    facets with ``PASS`` and persists via ``_on_rating_change`` so
+    ``derive_multifacet_final_qc`` cleanly yields ``Mixed`` or ``All-Fail``.
+    """
+    rver = SessionManager.get_rating_version()
+    nver = SessionManager.get_notes_version()
+    cfg = _resolve_rating_cfg_for_task(participant_id, session_id, qc_task, rver)
+    pass_val = "PASS" if "PASS" in cfg["scale"] else cfg["scale"][0]
+    item_token = SessionManager.get_or_create_page_item_token(SessionManager.get_current_page())
+    qc_session_id = SessionManager.get_qc_session_id() or "qc_session"
+
+    if cfg["type"] == "multi":
+        if target_id not in cfg["facets"]:
+            return False
+        fkey = _facet_rating_widget_key(qc_task, target_id, rver)
+        if undo or rating is None:
+            st.session_state[fkey] = pass_val
+            remaining_flagged = [
+                f for f in cfg["facets"] if st.session_state.get(_facet_rating_widget_key(qc_task, f, rver)) not in (None, "", pass_val)
+            ]
+            if not remaining_flagged:
+                for facet in cfg["facets"]:
+                    st.session_state[_facet_rating_widget_key(qc_task, facet, rver)] = None
+                st.session_state[_multifacet_bulk_widget_key(qc_task, rver)] = None
+                SessionManager.set_page_confirmed(False)
+                _remove_qc_record_for_task(participant_id, session_id, qc_pipeline, qc_task)
+            else:
+                _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg, emit_event=False)
+            _emit_gamification_event(
+                RegionFlaggedEvent(
+                    session_id=qc_session_id,
+                    item_token=item_token,
+                    qc_task=str(qc_task),
+                    target_id=str(target_id),
+                    rating=None,
+                    weapon_class=weapon_class,
+                    confidence=confidence,
+                    precision=precision,
+                    source=source,
+                )
+            )
+            return True
+
+        if rating not in cfg["scale"]:
+            return False
+
+        st.session_state[fkey] = rating
+        # Fill remaining unshot facets on this task with PASS so derive_multifacet_final_qc
+        # produces "Mixed" (or "All-Fail" if all facets are FAIL) cleanly.
+        for facet in cfg["facets"]:
+            other_key = _facet_rating_widget_key(qc_task, facet, rver)
+            if st.session_state.get(other_key) not in cfg["scale"]:
+                st.session_state[other_key] = pass_val
+
+        SessionManager.set_page_confirmed(True)
+        _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg, emit_event=False)
+        ratings_map = {f: st.session_state.get(_facet_rating_widget_key(qc_task, f, rver)) for f in cfg["facets"]}
+        _emit_gamification_event(
+            RegionFlaggedEvent(
+                session_id=qc_session_id,
+                item_token=item_token,
+                qc_task=str(qc_task),
+                target_id=str(target_id),
+                rating=rating,
+                weapon_class=weapon_class,
+                confidence=confidence,
+                precision=precision,
+                source=source,
+            )
+        )
+        _emit_gamification_event(
+            RatingSubmittedEvent(
+                session_id=qc_session_id,
+                item_token=item_token,
+                qc_task=str(qc_task),
+                final_qc=SessionManager.derive_multifacet_final_qc(ratings_map),
+                ratings=ratings_map,
+                weapon_class=weapon_class,
+                confidence=confidence,
+                precision=precision,
+                target_scope=target_scope or "region_or_facet",
+                dwell_ms=max(0, int(page_dwell_ms)),
+                source=source,
+            )
+        )
+        return True
+
+    # Single-rating task
+    skey = _rating_widget_key(qc_task, rver)
+    if undo or rating is None:
+        st.session_state[skey] = None
+        SessionManager.set_page_confirmed(False)
+        _remove_qc_record_for_task(participant_id, session_id, qc_pipeline, qc_task)
+        return True
+
+    if rating not in cfg["scale"]:
+        return False
+
+    st.session_state[skey] = rating
+    SessionManager.set_page_confirmed(True)
+    _on_rating_change(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg, emit_event=False)
+    _emit_gamification_event(
+        RatingSubmittedEvent(
+            session_id=qc_session_id,
+            item_token=item_token,
+            qc_task=str(qc_task),
+            final_qc=rating,
+            ratings={},
+            weapon_class=weapon_class,
+            confidence=confidence,
+            precision=precision,
+            target_scope=target_scope or "single_task",
+            dwell_ms=max(0, int(page_dwell_ms)),
+            source=source,
+        )
+    )
+    return True
+
+
+def _trigger_previous_page(
+    target_page: int | None,
+    *,
+    from_hotkey: bool = False,
+    trigger_rerun: bool = True,
+) -> bool:
+    """Shared handler for navigating to the previous QC page (button or hotkey)."""
+    if target_page is None:
+        return False
+    prev_token = SessionManager.get_or_create_page_item_token(SessionManager.get_current_page()) if SessionManager.is_gamification_active() else None
+    if from_hotkey:
+        SessionManager.set_hotkey_nav_triggered(True)
+    SessionManager.set_current_page(target_page)
+    if SessionManager.is_autoplay_enabled():
+        SessionManager.set_autoplay_start_time(time.time())
+    if SessionManager.is_gamification_active():
+        _emit_gamification_event(
+            NavigationEvent(
+                session_id=SessionManager.get_qc_session_id() or "qc_session",
+                from_item_token=prev_token,
+                to_item_token=SessionManager.get_or_create_page_item_token(target_page),
+                direction="previous",
+                committed=False,
+                dwell_ms=int(_compute_dwell_seconds() * 1000),
+            )
+        )
+    if trigger_rerun:
+        request_navigation_rerun(st)
+    return True
+
+
+def _trigger_next_page(
+    target_page: int | None,
+    *,
+    participant_id: str,
+    session_id: str,
+    qc_pipeline: str,
+    qc_tasks: list,
+    participant_ids: list | None = None,
+    qc_cohort: list | None = None,
+    total_participants: int | None = None,
+    from_hotkey: bool = False,
+    page_dwell_ms: int | None = None,
+    explicit_confirm: bool = False,
+    trigger_rerun: bool = True,
+) -> bool:
+    """Shared handler for saving and advancing to the next QC page (button, hotkey, or plugin)."""
+    gamification_active = SessionManager.is_gamification_active()
+    from_token = SessionManager.get_or_create_page_item_token(SessionManager.get_current_page()) if gamification_active else None
+    dwell_sec = _compute_dwell_seconds(page_dwell_ms)
+
+    if gamification_active:
+        if not SessionManager.is_page_confirmed():
+            ok, warn_msg = _commit_explicit_all_clear_if_needed(
+                participant_id=participant_id,
+                session_id=session_id,
+                qc_pipeline=qc_pipeline,
+                qc_tasks=list(qc_tasks or []),
+                page_dwell_ms=page_dwell_ms,
+                source="hotkey" if from_hotkey else ("confirm_button" if explicit_confirm else "next_button"),
+            )
+            if not ok:
+                if warn_msg:
+                    st.session_state["_pending_dwell_gate_msg"] = warn_msg
+                return False
+        else:
+            _record_all_qc_tasks(participant_id, session_id, qc_pipeline, qc_tasks)
+    else:
+        _record_all_qc_tasks(participant_id, session_id, qc_pipeline, qc_tasks)
+
+    if from_hotkey:
+        SessionManager.set_hotkey_nav_triggered(True)
+
+    dest_page = target_page
+    if target_page is not None:
+        SessionManager.set_current_page(target_page)
+    elif (
+        qc_cohort
+        and SessionManager.all_qc_cohort_pages_complete_for_tasks(qc_tasks, qc_cohort)
+        or not qc_cohort
+        and participant_ids
+        and session_id
+        and _cohort_entries_for_filter(qc_cohort, participant_ids, session_id, total_participants or 0)
+        and SessionManager.all_qc_cohort_pages_complete_for_tasks(
+            qc_tasks, _cohort_entries_for_filter(qc_cohort, participant_ids, session_id, total_participants or 0)
+        )
+    ):
+        dest_page = (total_participants or 0) + 1
+        SessionManager.set_current_page(dest_page)
+    elif _has_active_subject_filter() and _filtered_cohort_complete_for_tasks(
+        qc_tasks, qc_cohort, participant_ids, session_id, total_participants or 0
+    ):
+        msg = "✅ The active filtered subject list is fully rated. Remove the filter to continue rating any remaining unrated subjects."
+        st.info(msg)
+        st.session_state["_pending_filtered_subject_msg"] = msg
+    else:
+        msg = "⚠️ Some subjects remain unrated. Complete all required ratings before moving to the final page."
+        st.session_state["_pending_incomplete_cohort_msg"] = msg
+
+    if SessionManager.is_autoplay_enabled():
+        SessionManager.set_autoplay_start_time(time.time())
+
+    if gamification_active:
+        to_token = SessionManager.get_or_create_page_item_token(dest_page) if dest_page is not None else None
+        _emit_gamification_event(
+            NavigationEvent(
+                session_id=SessionManager.get_qc_session_id() or "qc_session",
+                from_item_token=from_token,
+                to_item_token=to_token,
+                direction="next",
+                committed=True,
+                dwell_ms=int(dwell_sec * 1000),
+            )
+        )
+
+    if trigger_rerun:
+        request_navigation_rerun(st)
+    return True
+
+
+def _trigger_toggle_autoplay(
+    participant_id: str | None,
+    session_id: str | None,
+    qc_pipeline: str | None,
+    qc_tasks: list,
+    *,
+    trigger_rerun: bool = True,
+) -> bool:
+    """Shared handler to toggle Autoplay Play/Pause (disabled under gamification)."""
+    if SessionManager.is_gamification_active():
+        SessionManager.set_autoplay_enabled(False)
+        SessionManager.set_autoplay_start_time(0.0)
+        return False
+
+    if SessionManager.is_autoplay_enabled():
+        SessionManager.set_autoplay_enabled(False)
+        SessionManager.set_autoplay_start_time(0.0)
+    else:
+        _save_and_start_autoplay(participant_id, session_id, qc_pipeline, qc_tasks)
+    if trigger_rerun:
+        request_navigation_rerun(st)
+    return True
+
+
+def _trigger_create_checkpoint(
+    participant_id: str | None,
+    session_id: str | None,
+    qc_pipeline: str | None,
+    qc_tasks: list,
+    out_dir: str | None,
+) -> bool:
+    """Shared handler to create a timestamped QC checkpoint snapshot."""
+    active_task_label = "all" if len(qc_tasks) > 1 else (qc_tasks[0] if qc_tasks else qc_pipeline)
+    _save_current_page_qc_state(participant_id, session_id, qc_pipeline, qc_tasks)
+    records = SessionManager.get_latest_qc_records_for_task_set(qc_tasks)
+    if not records:
+        st.session_state["_pending_checkpoint_msg"] = ("info", INFO_MESSAGES["no_export_records"])
+    elif _checkpoint_contents_match_records(records, out_dir, qc_pipeline=qc_pipeline, qc_task=active_task_label):
+        st.session_state["_pending_checkpoint_msg"] = ("info", INFO_MESSAGES["checkpoint_unchanged"])
+    else:
+        checkpoint_path = _create_qc_checkpoint(
+            records=records,
+            out_dir=out_dir,
+            qc_pipeline=qc_pipeline,
+            qc_task=active_task_label,
+        )
+        st.session_state["_pending_checkpoint_msg"] = ("success", SUCCESS_MESSAGES["checkpoint_saved"].format(path=checkpoint_path))
+    return True
+
+
+def _apply_hotkey_rating(
+    rating: str,
+    *,
+    participant_id: str,
+    session_id: str,
+    qc_pipeline: str,
+    qc_tasks: list[str],
+    bulk: bool = False,
+    page_dwell_ms: int = 0,
+    source: str = "hotkey",
+) -> bool:
+    """Apply a keyboard rating (``1/2/3`` or ``Shift+1/2/3``) to the active task/facet."""
+    if not qc_tasks:
+        return False
+    active_task = SessionManager.get_active_qc_task()
+    if active_task not in qc_tasks:
+        active_task = qc_tasks[0]
+        SessionManager.set_active_qc_task(active_task)
+
+    rver = SessionManager.get_rating_version()
+    nver = SessionManager.get_notes_version()
+    cfg = _resolve_rating_cfg_for_task(participant_id, session_id, active_task, rver)
+    if rating not in cfg["scale"]:
+        return False
+
+    if cfg["type"] == "single":
+        st.session_state[_rating_widget_key(active_task, rver)] = rating
+        if SessionManager.is_gamification_active():
+            SessionManager.set_page_confirmed(True)
+        _on_rating_change(participant_id, session_id, qc_pipeline, active_task, rver, nver, cfg)
+        return True
+
+    if bulk:
+        st.session_state[_multifacet_bulk_widget_key(active_task, rver)] = rating
+        if SessionManager.is_gamification_active():
+            SessionManager.set_page_confirmed(True)
+        _on_multifacet_bulk_change(participant_id, session_id, qc_pipeline, active_task, rver, nver, cfg)
+        return True
+
+    facets = cfg["facets"]
+    if not facets:
+        return False
+    facet_idx = SessionManager.get_active_qc_facet() % len(facets)
+    facet = facets[facet_idx]
+    if SessionManager.is_gamification_active() and rating != ("PASS" if "PASS" in cfg["scale"] else cfg["scale"][0]):
+        return _apply_shot_or_flag(
+            active_task,
+            facet,
+            rating,
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            page_dwell_ms=page_dwell_ms,
+            source=source,
+        )
+
+    st.session_state[_facet_rating_widget_key(active_task, facet, rver)] = rating
+    if SessionManager.is_gamification_active():
+        SessionManager.set_page_confirmed(True)
+    _on_rating_change(participant_id, session_id, qc_pipeline, active_task, rver, nver, cfg)
+    return True
+
+
+def apply_plugin_action(
+    action: PluginAction,
+    *,
+    participant_id: str,
+    session_id: str,
+    qc_pipeline: str,
+    qc_tasks: list[str],
+    current_page: int,
+    total_participants: int,
+    participant_ids: list | None = None,
+    qc_cohort: list | None = None,
+    out_dir: str | None = None,
+) -> bool:
+    """Execute one validated Tier-2 ``PluginAction`` prior to widget rendering."""
+    _ = out_dir
+    if isinstance(action, SetRatingAction):
+        return _apply_shot_or_flag(
+            action.qc_task,
+            action.qc_task,
+            action.rating,
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            weapon_class=action.weapon_class,
+            confidence=action.confidence,
+            precision=action.precision,
+            target_scope=action.target_scope,
+            page_dwell_ms=action.page_dwell_ms,
+            source=action.source,
+        )
+
+    if isinstance(action, FlagRegionAction):
+        return _apply_shot_or_flag(
+            action.qc_task,
+            action.target_id,
+            action.rating,
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            undo=action.undo,
+            weapon_class=action.weapon_class,
+            confidence=action.confidence,
+            precision=action.precision,
+            target_scope=action.target_scope,
+            page_dwell_ms=action.page_dwell_ms,
+            source=action.source,
+        )
+
+    if isinstance(action, SetBulkFacetsAction):
+        rver = SessionManager.get_rating_version()
+        nver = SessionManager.get_notes_version()
+        cfg = _resolve_rating_cfg_for_task(participant_id, session_id, action.qc_task, rver)
+        if action.rating not in cfg["scale"]:
+            return False
+        if cfg["type"] == "single":
+            return _apply_shot_or_flag(
+                action.qc_task,
+                action.qc_task,
+                action.rating,
+                participant_id=participant_id,
+                session_id=session_id,
+                qc_pipeline=qc_pipeline,
+                weapon_class=action.weapon_class,
+                confidence=action.confidence,
+                precision=action.precision,
+                target_scope=action.target_scope,
+                page_dwell_ms=action.page_dwell_ms,
+                source=action.source,
+            )
+
+        pass_val = "PASS" if "PASS" in cfg["scale"] else cfg["scale"][0]
+        target_facets = [f for f in action.facet_ids if f in cfg["facets"]] if action.facet_ids else list(cfg["facets"])
+        if not target_facets:
+            return False
+        for facet in target_facets:
+            st.session_state[_facet_rating_widget_key(action.qc_task, facet, rver)] = action.rating
+        if action.facet_ids:
+            for facet in cfg["facets"]:
+                fkey = _facet_rating_widget_key(action.qc_task, facet, rver)
+                if st.session_state.get(fkey) not in cfg["scale"]:
+                    st.session_state[fkey] = pass_val
+        else:
+            st.session_state[_multifacet_bulk_widget_key(action.qc_task, rver)] = action.rating
+
+        SessionManager.set_page_confirmed(True)
+        _on_rating_change(participant_id, session_id, qc_pipeline, action.qc_task, rver, nver, cfg, emit_event=False)
+        ratings_map = {f: st.session_state.get(_facet_rating_widget_key(action.qc_task, f, rver)) for f in cfg["facets"]}
+        _emit_gamification_event(
+            RatingSubmittedEvent(
+                session_id=SessionManager.get_qc_session_id() or "qc_session",
+                item_token=SessionManager.get_or_create_page_item_token(current_page),
+                qc_task=str(action.qc_task),
+                final_qc=SessionManager.derive_multifacet_final_qc(ratings_map),
+                ratings=ratings_map,
+                weapon_class=action.weapon_class,
+                confidence=action.confidence,
+                precision=action.precision,
+                target_scope=action.target_scope,
+                dwell_ms=max(0, int(action.page_dwell_ms)),
+                source=action.source,
+            )
+        )
+        return True
+
+    if isinstance(action, CommitAndNavigateAction):
+        prev_page, next_page = _filtered_adjacent_pages(
+            current_page=current_page,
+            total_participants=total_participants,
+            participant_ids=participant_ids,
+            qc_cohort=qc_cohort,
+            session_id=session_id,
+        )
+        if action.direction == "previous":
+            return _trigger_previous_page(prev_page, from_hotkey=True, trigger_rerun=False)
+        return _trigger_next_page(
+            next_page,
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            qc_tasks=qc_tasks,
+            participant_ids=participant_ids,
+            qc_cohort=qc_cohort,
+            total_participants=total_participants,
+            from_hotkey=True,
+            page_dwell_ms=action.page_dwell_ms,
+            explicit_confirm=action.explicit_all_clear,
+            trigger_rerun=False,
+        )
+
+    if isinstance(action, OpenReferenceRuleAction):
+        SessionManager.set_show_reference_guide(True)
+        _emit_gamification_event(
+            RuleReferenceRequestedEvent(
+                session_id=SessionManager.get_qc_session_id() or "qc_session",
+                item_token=SessionManager.get_or_create_page_item_token(current_page),
+                qc_task=action.qc_task or (qc_tasks[0] if qc_tasks else ""),
+                rule_id=action.rule_id,
+                query=action.query,
+                source=action.source,
+            )
+        )
+        return True
+
+    if isinstance(action, UpdatePluginPrefAction):
+        key = str(action.key or "").strip()
+        if key == "panel_ratio" and isinstance(action.value, (int, float)):
+            SessionManager.set_gamification_panel_ratio(float(action.value))
+        elif key == "muted":
+            SessionManager.set_gamification_muted(bool(action.value))
+        elif key == "auto_crop":
+            SessionManager.set_montage_auto_crop(bool(action.value))
+        elif key == "policy" and isinstance(action.value, str):
+            SessionManager.set_gamification_policy(action.value)
+        else:
+            gstate = SessionManager.get_gamification_state()
+            gstate[key] = action.value
+        return True
+
+    return False
+
+
+def build_gamification_action_handlers(
+    *,
+    participant_id: str,
+    session_id: str,
+    qc_pipeline: str,
+    qc_tasks: list[str],
+    current_page: int,
+    total_participants: int,
+    participant_ids: list | None = None,
+    qc_cohort: list | None = None,
+    out_dir: str | None = None,
+) -> dict[str, Any]:
+    """Build ``action_type -> handler`` map for ``QCActionBridge.flush_pending``."""
+
+    def _handle(action: PluginAction) -> bool:
+        return apply_plugin_action(
+            action,
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            qc_tasks=qc_tasks,
+            current_page=current_page,
+            total_participants=total_participants,
+            participant_ids=participant_ids,
+            qc_cohort=qc_cohort,
+            out_dir=out_dir,
+        )
+
+    return {
+        "set_rating": _handle,
+        "flag_region": _handle,
+        "set_bulk_facets": _handle,
+        "commit_and_navigate": _handle,
+        "open_reference_rule": _handle,
+        "update_plugin_pref": _handle,
+    }
+
+
+def build_hotkey_action_handlers(
+    *,
+    participant_id: str,
+    session_id: str,
+    qc_pipeline: str,
+    qc_tasks: list[str],
+    current_page: int,
+    total_participants: int,
+    participant_ids: list | None = None,
+    qc_cohort: list | None = None,
+    out_dir: str | None = None,
+) -> ActionHandlers:
+    """Build ``ActionHandlers`` wired to QC Studio's shared pre-widget viewer actions."""
+    prev_page, next_page = _filtered_adjacent_pages(
+        current_page=current_page,
+        total_participants=total_participants,
+        participant_ids=participant_ids,
+        qc_cohort=qc_cohort,
+        session_id=session_id,
+    )
+
+    def _on_rate(rating: str, event: HotkeyEvent) -> None:
+        _apply_hotkey_rating(
+            rating,
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            qc_tasks=qc_tasks,
+            bulk=False,
+            page_dwell_ms=event.page_dwell_ms,
+        )
+
+    def _on_bulk_rate(rating: str, event: HotkeyEvent) -> None:
+        _apply_hotkey_rating(
+            rating,
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            qc_tasks=qc_tasks,
+            bulk=True,
+            page_dwell_ms=event.page_dwell_ms,
+        )
+
+    def _on_prev_subject(_event: HotkeyEvent) -> None:
+        _trigger_previous_page(prev_page, from_hotkey=True, trigger_rerun=False)
+
+    def _on_next_subject(event: HotkeyEvent) -> None:
+        _trigger_next_page(
+            next_page,
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            qc_tasks=qc_tasks,
+            participant_ids=participant_ids,
+            qc_cohort=qc_cohort,
+            total_participants=total_participants,
+            from_hotkey=True,
+            page_dwell_ms=event.page_dwell_ms,
+            explicit_confirm=False,
+            trigger_rerun=False,
+        )
+
+    def _on_commit_and_next(event: HotkeyEvent) -> None:
+        _trigger_next_page(
+            next_page,
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            qc_tasks=qc_tasks,
+            participant_ids=participant_ids,
+            qc_cohort=qc_cohort,
+            total_participants=total_participants,
+            from_hotkey=True,
+            page_dwell_ms=event.page_dwell_ms,
+            explicit_confirm=True,
+            trigger_rerun=False,
+        )
+
+    def _on_facet_step(delta: int, _event: HotkeyEvent) -> None:
+        active_task = SessionManager.get_active_qc_task()
+        if active_task not in qc_tasks and qc_tasks:
+            active_task = qc_tasks[0]
+            SessionManager.set_active_qc_task(active_task)
+        rver = SessionManager.get_rating_version()
+        cfg = _resolve_rating_cfg_for_task(participant_id, session_id, active_task, rver)
+        if cfg["facets"]:
+            next_idx = (SessionManager.get_active_qc_facet() + delta) % len(cfg["facets"])
+            SessionManager.set_active_qc_facet(next_idx)
+
+    def _on_task_step(delta: int, _event: HotkeyEvent) -> None:
+        if not qc_tasks:
+            return
+        active_task = SessionManager.get_active_qc_task()
+        cur_idx = qc_tasks.index(active_task) if active_task in qc_tasks else 0
+        next_task = qc_tasks[(cur_idx + delta) % len(qc_tasks)]
+        SessionManager.set_active_qc_task(next_task)
+        SessionManager.set_active_qc_facet(0)
+
+    def _on_toggle_autoplay(_event: HotkeyEvent) -> None:
+        _trigger_toggle_autoplay(participant_id, session_id, qc_pipeline, qc_tasks, trigger_rerun=False)
+
+    def _on_focus_notes(_event: HotkeyEvent) -> None:
+        active_task = SessionManager.get_active_qc_task()
+        if active_task not in qc_tasks and qc_tasks:
+            active_task = qc_tasks[0]
+        if active_task:
+            _toggle_notes_editing_for_task(active_task)
+
+    def _on_toggle_reference_guide(_event: HotkeyEvent) -> None:
+        next_show = not SessionManager.get_show_reference_guide()
+        SessionManager.set_show_reference_guide(next_show)
+        if next_show and SessionManager.is_gamification_active():
+            _emit_gamification_event(
+                RuleReferenceRequestedEvent(
+                    session_id=SessionManager.get_qc_session_id() or "qc_session",
+                    item_token=SessionManager.get_or_create_page_item_token(current_page),
+                    qc_task=qc_tasks[0] if qc_tasks else "",
+                    source="hotkey",
+                )
+            )
+
+    def _on_toggle_mute(_event: HotkeyEvent) -> None:
+        SessionManager.set_gamification_muted(not SessionManager.is_gamification_muted())
+
+    def _on_create_checkpoint(_event: HotkeyEvent) -> None:
+        _trigger_create_checkpoint(participant_id, session_id, qc_pipeline, qc_tasks, out_dir)
+
+    def _on_toggle_cheatsheet(_event: HotkeyEvent) -> None:
+        SessionManager.set_show_hotkey_help(not SessionManager.get_show_hotkey_help())
+
+    def _on_escape_or_blur(_event: HotkeyEvent) -> None:
+        if SessionManager.get_show_hotkey_help():
+            SessionManager.set_show_hotkey_help(False)
+        if SessionManager.get_show_reference_guide():
+            SessionManager.set_show_reference_guide(False)
+
+    def _on_toggle_hotkeys_enabled(_event: HotkeyEvent) -> None:
+        SessionManager.set_hotkeys_enabled(not SessionManager.is_hotkeys_enabled())
+
+    def _on_toggle_gamification_keys(_event: HotkeyEvent) -> None:
+        SessionManager.set_gamification_keys_enabled(not SessionManager.is_gamification_keys_enabled())
+
+    return ActionHandlers(
+        on_rate=_on_rate,
+        on_bulk_rate=_on_bulk_rate,
+        on_prev_subject=_on_prev_subject,
+        on_next_subject=_on_next_subject,
+        on_commit_and_next=_on_commit_and_next,
+        on_facet_step=_on_facet_step,
+        on_task_step=_on_task_step,
+        on_toggle_autoplay=_on_toggle_autoplay,
+        on_focus_notes=_on_focus_notes,
+        on_toggle_reference_guide=_on_toggle_reference_guide,
+        on_toggle_mute=_on_toggle_mute,
+        on_create_checkpoint=_on_create_checkpoint,
+        on_toggle_cheatsheet=_on_toggle_cheatsheet,
+        on_escape_or_blur=_on_escape_or_blur,
+        on_toggle_hotkeys_enabled=_on_toggle_hotkeys_enabled,
+        on_toggle_gamification_keys=_on_toggle_gamification_keys,
+    )
+
+
 def _render_previous_page_button(target_page: int) -> None:
     """Sidebar Previous control; no-ops visually when omitted by the caller."""
     if st.button(
@@ -1242,10 +2670,7 @@ def _render_previous_page_button(target_page: int) -> None:
         key="pag_prev",
         help=MESSAGES["nav_tooltip_previous"],
     ):
-        SessionManager.set_current_page(target_page)
-        if SessionManager.is_autoplay_enabled():
-            SessionManager.set_autoplay_start_time(time.time())
-        request_navigation_rerun(st)
+        _trigger_previous_page(target_page, from_hotkey=False, trigger_rerun=True)
 
 
 def _render_next_page_button(
@@ -1266,35 +2691,19 @@ def _render_next_page_button(
         key="pag_next",
         help=MESSAGES["nav_tooltip_next"],
     ):
-        _record_all_qc_tasks(participant_id, session_id, qc_pipeline, qc_tasks)
-
-        if target_page is not None:
-            SessionManager.set_current_page(target_page)
-        elif (
-            qc_cohort
-            and SessionManager.all_qc_cohort_pages_complete_for_tasks(qc_tasks, qc_cohort)
-            or not qc_cohort
-            and participant_ids
-            and session_id
-            and _cohort_entries_for_filter(qc_cohort, participant_ids, session_id, total_participants or 0)
-            and SessionManager.all_qc_cohort_pages_complete_for_tasks(
-                qc_tasks, _cohort_entries_for_filter(qc_cohort, participant_ids, session_id, total_participants or 0)
-            )
-        ):
-            SessionManager.set_current_page((total_participants or 0) + 1)
-        elif _has_active_subject_filter() and _filtered_cohort_complete_for_tasks(
-            qc_tasks, qc_cohort, participant_ids, session_id, total_participants or 0
-        ):
-            msg = "✅ The active filtered subject list is fully rated. Remove the filter to continue rating any remaining unrated subjects."
-            st.info(msg)
-            st.session_state["_pending_filtered_subject_msg"] = msg
-        else:
-            msg = "⚠️ Some subjects remain unrated. Complete all required ratings before moving to the final page."
-            st.session_state["_pending_incomplete_cohort_msg"] = msg
-
-        if SessionManager.is_autoplay_enabled():
-            SessionManager.set_autoplay_start_time(time.time())
-        request_navigation_rerun(st)
+        _trigger_next_page(
+            target_page,
+            participant_id=participant_id,
+            session_id=session_id,
+            qc_pipeline=qc_pipeline,
+            qc_tasks=qc_tasks,
+            participant_ids=participant_ids,
+            qc_cohort=qc_cohort,
+            total_participants=total_participants,
+            from_hotkey=False,
+            explicit_confirm=True,
+            trigger_rerun=True,
+        )
 
 
 def _display_qc_pagination_header(current_page: int, total_participants: int) -> None:
@@ -1315,23 +2724,30 @@ def _display_qc_pagination_controls(
     drop_duplicates: bool = True,
 ) -> None:
     """Sidebar: autoplay, page buttons, save CSV (call inside ``with st.sidebar:``)."""
-    autoplay_col1, autoplay_col2 = st.columns([1, 1])
-    with autoplay_col1:
-        if st.button(MESSAGES["play_button"], width="stretch", key="autoplay_play"):
-            _save_and_start_autoplay(participant_id, session_id, qc_pipeline, qc_tasks)
-            request_navigation_rerun(st)
-
-    with autoplay_col2:
-        if st.button(MESSAGES["pause_button"], width="stretch", key="autoplay_pause"):
+    gamification_active = SessionManager.is_gamification_active()
+    if gamification_active:
+        # Autoplay is disabled under active gamification to uphold Two-Stage Commit.
+        if SessionManager.is_autoplay_enabled():
             SessionManager.set_autoplay_enabled(False)
             SessionManager.set_autoplay_start_time(0.0)
-            request_navigation_rerun(st)
+    else:
+        autoplay_col1, autoplay_col2 = st.columns([1, 1])
+        with autoplay_col1:
+            if st.button(MESSAGES["play_button"], width="stretch", key="autoplay_play"):
+                _save_and_start_autoplay(participant_id, session_id, qc_pipeline, qc_tasks)
+                request_navigation_rerun(st)
 
-    if SessionManager.is_autoplay_enabled():
-        if SessionManager.get_autoplay_start_time() > 0:
-            _autoplay_fragment_advance_only()
-        else:
-            st.caption("Autoplay on — countdown starts on **Play**.")
+        with autoplay_col2:
+            if st.button(MESSAGES["pause_button"], width="stretch", key="autoplay_pause"):
+                SessionManager.set_autoplay_enabled(False)
+                SessionManager.set_autoplay_start_time(0.0)
+                request_navigation_rerun(st)
+
+        if SessionManager.is_autoplay_enabled():
+            if SessionManager.get_autoplay_start_time() > 0:
+                _autoplay_fragment_advance_only()
+            else:
+                st.caption("Autoplay on — countdown starts on **Play**.")
 
     if pending := st.session_state.pop("_pending_filtered_subject_msg", None):
         st.info(pending)
@@ -1361,8 +2777,6 @@ def _display_qc_pagination_controls(
     if prev_page is not None:
         _render_previous_page_button(prev_page)
 
-    active_task_label = "all" if len(qc_tasks) > 1 else (qc_tasks[0] if qc_tasks else qc_pipeline)
-
     resolved_out_dir = Path(out_dir).expanduser().resolve() if out_dir else Path.cwd().resolve()
     st.caption(f"Output dir: {resolved_out_dir}")
 
@@ -1372,20 +2786,7 @@ def _display_qc_pagination_controls(
         key="create_checkpoint",
         help=MESSAGES["create_checkpoint_help"],
     ):
-        _save_current_page_qc_state(participant_id, session_id, qc_pipeline, qc_tasks)
-        records = SessionManager.get_latest_qc_records_for_task_set(qc_tasks)
-        if not records:
-            st.session_state["_pending_checkpoint_msg"] = ("info", INFO_MESSAGES["no_export_records"])
-        elif _checkpoint_contents_match_records(records, out_dir, qc_pipeline=qc_pipeline, qc_task=active_task_label):
-            st.session_state["_pending_checkpoint_msg"] = ("info", INFO_MESSAGES["checkpoint_unchanged"])
-        else:
-            checkpoint_path = _create_qc_checkpoint(
-                records=records,
-                out_dir=out_dir,
-                qc_pipeline=qc_pipeline,
-                qc_task=active_task_label,
-            )
-            st.session_state["_pending_checkpoint_msg"] = ("success", SUCCESS_MESSAGES["checkpoint_saved"].format(path=checkpoint_path))
+        _trigger_create_checkpoint(participant_id, session_id, qc_pipeline, qc_tasks, out_dir)
 
     if pending := st.session_state.pop("_pending_checkpoint_msg", None):
         kind, msg = pending

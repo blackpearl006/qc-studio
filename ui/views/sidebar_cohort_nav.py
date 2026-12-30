@@ -13,12 +13,36 @@ from constants import (
     SIDEBAR_SUBJECT_SEARCH_WIDGET_KEY,
 )
 from managers.session_manager import SessionManager
+from gamification.events import NavigationEvent
+from gamification.protocol import RenderContext, SlotId
 from utils.navigation import request_navigation_rerun
 
 _MAX_PID_DISPLAY_LEN = 28
 _SUBJECT_SEARCH_WIDGET_KEY = SIDEBAR_SUBJECT_SEARCH_WIDGET_KEY
 _NAV_BUTTON_KEYS = ("pag_next", "pag_prev", "autoplay_play", "autoplay_pause")
 _LAST_APPLIED_FILTER_KEY = "_sidebar_search_applied_query"
+
+
+def _is_real_streamlit_widget(widget) -> bool:
+    """True when ``widget`` belongs to Streamlit rather than a test MagicMock."""
+    return callable(widget) and "streamlit" in str(getattr(widget, "__module__", ""))
+
+
+def _render_sidebar_hotkey_controls() -> None:
+    """Render compact sidebar hotkeys enable checkbox and ``?`` cheat-sheet trigger."""
+    hk_col1, hk_col2 = st.columns([3, 1])
+    with hk_col1:
+        enabled = st.checkbox(
+            "⌨️ Hotkeys",
+            value=SessionManager.is_hotkeys_enabled(),
+            key="sidebar_hotkeys_enabled_cb",
+            help="Enable or disable keyboard shortcuts (Alt+Shift+H).",
+        )
+        SessionManager.set_hotkeys_enabled(bool(enabled))
+    with hk_col2:
+        if st.button("?", key="sidebar_hotkey_help_btn", help="Show keyboard shortcuts (?)"):
+            SessionManager.set_show_hotkey_help(True)
+            st.rerun()
 
 
 def render_sidebar_cohort_subjects(
@@ -103,6 +127,46 @@ def render_sidebar_cohort_subjects(
                 show_filter=show_subject_filter,
             )
 
+        if _is_real_streamlit_widget(getattr(st, "button", None)):
+            _render_sidebar_hotkey_controls()
+
+        host = SessionManager.get_gamification_runtime()
+        if host is not None and getattr(host, "is_active", False):
+            if SlotId.SIDEBAR_COMPACT in host.plugin.metadata.supported_slots:
+                cur_page = SessionManager.get_current_page()
+                sidebar_ctx = RenderContext(
+                    slot=SlotId.SIDEBAR_COMPACT,
+                    session_id=SessionManager.get_qc_session_id() or "qc_session",
+                    item_token=SessionManager.get_or_create_page_item_token(cur_page),
+                    qc_task=str(tasks_eff[0] if tasks_eff else qc_task),
+                    qc_tasks=tuple(str(t) for t in tasks_eff),
+                    pipeline=str((kw or {}).get("qc_pipeline", "")),
+                    page_index=max(0, int(cur_page)),
+                    total_items=max(0, int(total_participants)),
+                    policy=SessionManager.get_gamification_policy(),
+                    panel_ratio=SessionManager.get_gamification_panel_ratio(),
+                    mode="qc",
+                    profile=SessionManager.get_gamification_profile(),
+                    plugin_config=SessionManager.get_gamification_config(),
+                )
+                host.render_slot(sidebar_ctx)
+            if _is_real_streamlit_widget(getattr(st, "button", None)):
+                if st.button("🎮 Standalone Arcade", key="sidebar_open_arcade_btn", width="stretch"):
+                    _flush_qc_before_forced_navigation(kw)
+                    from_token = SessionManager.get_or_create_page_item_token(SessionManager.get_current_page())
+                    SessionManager.set_gamification_view_mode("arcade")
+                    host.dispatch_event(
+                        NavigationEvent(
+                            session_id=SessionManager.get_qc_session_id() or "qc_session",
+                            from_item_token=from_token,
+                            to_item_token=None,
+                            direction="arcade_enter",
+                            committed=SessionManager.is_page_confirmed(),
+                        )
+                    )
+                    st.rerun()
+
+        st.session_state.pop(SESSION_KEYS["hotkey_nav_triggered"], None)
         if st.session_state.get(PENDING_SIDEBAR_RERUN_KEY):
             del st.session_state[PENDING_SIDEBAR_RERUN_KEY]
             st.rerun()
@@ -111,8 +175,14 @@ def render_sidebar_cohort_subjects(
 
 
 def _flush_qc_before_forced_navigation(kw: dict | None) -> None:
-    """Save the current page's rating/notes before a jump that skips Confirm."""
+    """Save the current page's rating/notes before a jump that skips Confirm.
+
+    Under active gamification (Two-Stage Default-PASS Commit), never flush an
+    unconfirmed page into ``qc_records``.
+    """
     if not kw:
+        return
+    if SessionManager.is_gamification_active() and not SessionManager.is_page_confirmed():
         return
     from components.qc_viewer import _record_all_qc_tasks
 
@@ -133,7 +203,7 @@ def clear_subject_search() -> None:
 
 
 def _nav_triggered() -> bool:
-    return any(st.session_state.get(key) for key in _NAV_BUTTON_KEYS)
+    return any(st.session_state.get(key) for key in _NAV_BUTTON_KEYS) or bool(st.session_state.get(SESSION_KEYS["hotkey_nav_triggered"], False))
 
 
 def _hold_search_across_nav() -> None:

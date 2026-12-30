@@ -66,6 +66,22 @@ DEFAULT_MONTAGE_MAX_COLS = 4
 MIN_MONTAGE_GRID_SIZE = 1
 MAX_MONTAGE_GRID_SIZE = 10
 
+# Gamification & voice-note defaults
+GAMIFICATION_POLICIES = ["standard", "non_violent"]
+TRANSCRIPTION_BACKENDS = ["deferred", "faster_whisper", "api"]
+DEFAULT_GAMIFICATION_PANEL_RATIO = 0.42
+MIN_GAMIFICATION_PANEL_RATIO = 0.33
+MAX_GAMIFICATION_PANEL_RATIO = 0.50
+DEFAULT_GAMIFICATION_MIN_DWELL_SEC = 1.5
+SCREEN_SIZE_DEFAULT_PANEL_RATIOS = {
+    "14 or less": 0.35,
+    "15-20": 0.38,
+    "21-25": 0.42,
+    "26-30": 0.45,
+    "31 or above": 0.48,
+    "Unknown": DEFAULT_GAMIFICATION_PANEL_RATIO,
+}
+
 # Session state keys
 SESSION_KEYS = {
     "current_page": "current_page",
@@ -97,6 +113,40 @@ SESSION_KEYS = {
     "iqm_view_selection": "iqm_view_selection",
     "iqm_display_mode_selection": "iqm_display_mode_selection",
     "facet_max_rows": "facet_max_rows",
+    # Hotkeys & two-tier input state (non-widget keys)
+    "hotkeys_enabled": "hotkeys_enabled",
+    "hotkey_last_seq": "hotkey_last_seq",
+    "hotkey_mode": "hotkey_mode",
+    "active_qc_task": "active_qc_task",
+    "active_qc_facet": "active_qc_facet",
+    "hotkey_nav_triggered": "hotkey_nav_triggered",
+    "show_hotkey_help": "show_hotkey_help",
+    "show_reference_guide": "show_reference_guide",
+    "hotkey_focus_directive": "hotkey_focus_directive",
+    "hotkey_focus_directive_seq": "hotkey_focus_directive_seq",
+    "hotkey_gamification_keys_enabled": "hotkey_gamification_keys_enabled",
+    # Visualization auto-cropping & interactive viewer state
+    "montage_auto_crop": "montage_auto_crop",
+    "interactive_zoom_enabled": "interactive_zoom_enabled",
+    # Opt-in gamification runtime, plugin state & two-stage confirmation
+    "gamification_plugin_id": "gamification_plugin_id",
+    "gamification_config": "gamification_config",
+    "gamification_policy": "gamification_policy",
+    "gamification_panel_ratio": "gamification_panel_ratio",
+    "gamification_state": "gamification_state",
+    "gamification_runtime": "gamification_runtime",
+    "gamification_view_mode": "gamification_view_mode",
+    "gamification_pending_actions": "gamification_pending_actions",
+    "gamification_last_loaded_token": "gamification_last_loaded_token",
+    "gamification_profile": "gamification_profile",
+    "page_confirmed": "page_confirmed",
+    "gamification_item_salt": "gamification_item_salt",
+    "gamification_page_entered_at": "gamification_page_entered_at",
+    "gamification_profile_dir": "gamification_profile_dir",
+    "gamification_session_started": "gamification_session_started",
+    "gamification_session_completed": "gamification_session_completed",
+    "gamification_muted": "gamification_muted",
+    "gamification_min_dwell_sec": "gamification_min_dwell_sec",
 }
 
 # Widget key for the subject search box (must differ from the persist key above).

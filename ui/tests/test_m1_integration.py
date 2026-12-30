@@ -1,0 +1,1081 @@
+"""Milestone 1 core integration tests for hotkeys, auto-crop, split layout, and gamification wiring."""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+import types
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pandas as pd
+import pytest
+import streamlit as st
+
+from constants import SESSION_KEYS
+from gamification.actions import (
+    CommitAndNavigateAction,
+    FlagRegionAction,
+    OpenReferenceRuleAction,
+    SetBulkFacetsAction,
+    SetRatingAction,
+    UpdatePluginPrefAction,
+)
+from gamification.host import GamificationHost
+from gamification.plugins.null_plugin import NullGamificationPlugin
+from gamification.profile_store import RaterProfileStore
+from gamification.protocol import BaseGamificationPlugin, PluginEffect, PluginMetadata, RenderContext, SlotId
+from managers.session_manager import SessionManager
+from models import (
+    ArcadeProgression,
+    CalibrationSummary,
+    QCTask,
+    RaterPreferences,
+    RaterProfile,
+    sanitize_rater_id,
+)
+from utils.export import build_qc_results_dataframe
+
+pytestmark = pytest.mark.integration
+
+
+class _SpyGamificationPlugin(BaseGamificationPlugin):
+    """Test plugin claiming all 6 UI slots and recording every received event and render context."""
+
+    _metadata = PluginMetadata(
+        plugin_id="spy_fps",
+        display_name="Spy FPS Plugin",
+        version="0.1.0",
+        supported_slots=(
+            SlotId.LANDING_CONFIG,
+            SlotId.SIDEBAR_COMPACT,
+            SlotId.HUD_TOP,
+            SlotId.SIDE_PANEL_RIGHT,
+            SlotId.OVERLAY_MODAL,
+            SlotId.SUMMARY_RECAP,
+        ),
+        supports_standalone_arcade=True,
+        supports_non_violent_policy=True,
+        default_panel_ratio=0.42,
+    )
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rendered_slots: list[RenderContext] = []
+        self.events: list[object] = []
+
+    def render_slot(self, ctx: RenderContext, container=None) -> PluginEffect:
+        self.rendered_slots.append(ctx)
+        return PluginEffect()
+
+    def on_session_start(self, event):
+        self.events.append(event)
+        return None
+
+    def on_item_loaded(self, event):
+        self.events.append(event)
+        return None
+
+    def on_rating_submitted(self, event):
+        self.events.append(event)
+        return None
+
+    def on_region_flagged(self, event):
+        self.events.append(event)
+        return None
+
+    def on_rule_reference_requested(self, event):
+        self.events.append(event)
+        return None
+
+    def on_note_edited(self, event):
+        self.events.append(event)
+        return None
+
+    def on_navigation(self, event):
+        self.events.append(event)
+        return None
+
+    def on_session_complete(self, event):
+        self.events.append(event)
+        return None
+
+
+def _ctx_mock():
+    m = MagicMock()
+    m.__enter__ = MagicMock(return_value=m)
+    m.__exit__ = MagicMock(return_value=False)
+    return m
+
+
+def _columns_side_effect(spec, **kwargs):
+    n = spec if isinstance(spec, int) else len(spec)
+    return tuple(_ctx_mock() for _ in range(n))
+
+
+@contextmanager
+def _session_state_ctx(initial: dict | None = None):
+    state = dict(initial or {})
+    with patch.object(st, "session_state", state):
+        SessionManager.init_session_state()
+        yield state
+
+
+class TestM1CliFlagsAndArcadeOnly:
+    """Verify M1 CLI flags, env defaults, JSON config parsing, and --arcade_only relaxation."""
+
+    @pytest.fixture(autouse=True)
+    def _stub_streamlit(self, monkeypatch):
+        streamlit_stub = MagicMock()
+        streamlit_stub.__path__ = []
+        monkeypatch.setitem(sys.modules, "streamlit", streamlit_stub)
+        monkeypatch.setitem(sys.modules, "streamlit.components", MagicMock())
+        monkeypatch.setitem(sys.modules, "streamlit.components.v1", MagicMock())
+        monkeypatch.delitem(sys.modules, "main", raising=False)
+
+    def test_parse_args_defaults_and_env_override(self, monkeypatch):
+        monkeypatch.delenv("QC_STUDIO_GAMIFICATION", raising=False)
+        from main import parse_args
+
+        base_argv = [
+            "--dataset_dir",
+            "/data",
+            "--participant_list",
+            "/p.tsv",
+            "--qc_pipeline",
+            "fsqc",
+            "--qc_task",
+            "FS_surface_workflow",
+            "--output_dir",
+            "/out",
+            "--qc_json",
+            "qc.json",
+        ]
+        args = parse_args(base_argv)
+        assert args.gamification == "none"
+        assert args.gamification_config is None
+        assert args.gamification_policy == "standard"
+        assert args.gamification_profile_dir is None
+        assert args.sentinel_config is None
+        assert args.transcription_backend == "deferred"
+        assert args.arcade_only is False
+
+        monkeypatch.setenv("QC_STUDIO_GAMIFICATION", "cortex_range")
+        args_env = parse_args(base_argv)
+        assert args_env.gamification == "cortex_range"
+
+    def test_parse_args_new_flags_and_validation(self):
+        from main import parse_args
+
+        args = parse_args(
+            [
+                "--dataset_dir",
+                "/data",
+                "--participant_list",
+                "/p.tsv",
+                "--qc_pipeline",
+                "fsqc",
+                "--qc_task",
+                "FS_preproc_workflow",
+                "--output_dir",
+                "/out",
+                "--qc_json",
+                "qc.json",
+                "--gamification",
+                "cortex_range",
+                "--gamification_config",
+                '{"difficulty": "bootcamp"}',
+                "--gamification_policy",
+                "non_violent",
+                "--gamification_profile_dir",
+                "/profiles",
+                "--sentinel_config",
+                "/sentinels.json",
+                "--transcription_backend",
+                "faster_whisper",
+            ]
+        )
+        assert args.gamification == "cortex_range"
+        assert args.gamification_policy == "non_violent"
+        assert args.gamification_profile_dir == "/profiles"
+        assert args.sentinel_config == "/sentinels.json"
+        assert args.transcription_backend == "faster_whisper"
+
+        with pytest.raises(SystemExit):
+            parse_args(
+                [
+                    "--dataset_dir",
+                    "/data",
+                    "--participant_list",
+                    "/p.tsv",
+                    "--qc_pipeline",
+                    "fsqc",
+                    "--qc_task",
+                    "FS_preproc_workflow",
+                    "--output_dir",
+                    "/out",
+                    "--qc_json",
+                    "qc.json",
+                    "--gamification_policy",
+                    "invalid_policy",
+                ]
+            )
+
+    def test_arcade_only_relaxes_dataset_args(self, tmp_path, monkeypatch):
+        import main
+
+        args = main.parse_args(["--arcade_only", "--output_dir", str(tmp_path), "--rater_id", "alice"])
+        assert args.arcade_only is True
+        assert args.dataset_dir is None
+        assert args.participant_list is None
+        assert args.qc_json is None
+
+        args_prof = main.parse_args(["--arcade_only", "--gamification_profile_dir", str(tmp_path / "prof"), "--rater_id", "bob"])
+        assert args_prof.arcade_only is True
+        assert args_prof.gamification_profile_dir == str(tmp_path / "prof")
+
+        with pytest.raises(SystemExit):
+            main.parse_args(["--arcade_only", "--rater_id", "alice"])
+
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["main.py", "--arcade_only", "--output_dir", str(tmp_path), "--rater_id", "alice", "--gamification_policy", "non_violent"],
+        )
+        ctx = main.get_cli_run_context()
+        assert ctx["arcade_only"] is True
+        assert ctx["total_participants"] == 0
+        assert ctx["qc_cohort"] == []
+        assert ctx["rater_id"] == "alice"
+        assert ctx["gamification_policy"] == "non_violent"
+
+    def test_parse_gamification_config_inline_and_file(self, tmp_path):
+        import main
+
+        assert main._parse_gamification_config('{"speed": 2}') == {"speed": 2}
+        cfg_file = tmp_path / "gcfg.json"
+        cfg_file.write_text(json.dumps({"theme": "neon"}), encoding="utf-8")
+        assert main._parse_gamification_config(str(cfg_file)) == {"theme": "neon"}
+        assert main._parse_gamification_config("{bad-json") == {}
+
+
+class TestM1ModelsAndSessionManager:
+    """Verify QCTask extensions, models re-exports, and SessionManager typed getters/resets."""
+
+    def test_qc_task_optional_gamification_and_sentinel_manifest(self, tmp_path):
+        task_default = QCTask()
+        assert task_default.gamification is None
+        assert task_default.sentinel_manifest is None
+
+        manifest = tmp_path / "sentinels.json"
+        task_custom = QCTask(gamification={"mode": "fps"}, sentinel_manifest=str(manifest))
+        assert task_custom.gamification == {"mode": "fps"}
+        assert task_custom.sentinel_manifest == manifest
+
+    def test_models_reexports_gamification_models(self):
+        assert sanitize_rater_id("Dr. Alice") == "Dr._Alice"
+        profile = RaterProfile(rater_id="alice")
+        assert isinstance(profile.preferences, RaterPreferences)
+        assert isinstance(profile.calibration, CalibrationSummary)
+        assert isinstance(profile.arcade, ArcadeProgression)
+
+    def test_session_manager_keys_getters_and_reset(self):
+        with _session_state_ctx() as state:
+            assert SessionManager.is_hotkeys_enabled() is True
+            assert SessionManager.get_montage_auto_crop() is False
+            assert SessionManager.is_interactive_zoom_enabled() is False
+            assert SessionManager.get_gamification_plugin_id() == "none"
+            assert SessionManager.is_gamification_active() is False
+            assert SessionManager.get_gamification_view_mode() == "qc"
+            assert SessionManager.is_page_confirmed() is False
+
+            # Panel ratio clamping & smart screen-size seeding
+            SessionManager.set_gamification_panel_ratio(0.99)
+            assert SessionManager.get_gamification_panel_ratio() == 0.50
+            SessionManager.set_gamification_panel_ratio(0.10)
+            assert SessionManager.get_gamification_panel_ratio() == 0.33
+            assert SessionManager.seed_gamification_panel_ratio_for_screen_size("14 or less") == 0.35
+            assert SessionManager.seed_gamification_panel_ratio_for_screen_size("26-30") == 0.45
+
+            # Opaque HMAC token stability and privacy
+            SessionManager.set_qc_session_id("20261230T200000Z")
+            tok1 = SessionManager.get_or_create_page_item_token(1)
+            tok1_again = SessionManager.get_or_create_page_item_token(1)
+            tok2 = SessionManager.get_or_create_page_item_token(2)
+            assert tok1 == tok1_again
+            assert tok1 != tok2
+            assert tok1.startswith("itm_")
+            assert "sub-" not in tok1
+
+            # Reset clears active_qc_facet and page_confirmed
+            SessionManager.set_active_qc_facet(7)
+            SessionManager.set_page_confirmed(True)
+            SessionManager.reset_for_new_participant()
+            assert SessionManager.get_active_qc_facet() == 0
+            assert SessionManager.is_page_confirmed() is False
+            assert state[SESSION_KEYS["active_qc_facet"]] == 0
+            assert state[SESSION_KEYS["page_confirmed"]] is False
+
+
+class TestM1SvgAutoCropAndFocusTrapFixes:
+    """Verify SVG base64 <img> replacement, autoplay tab_index=-1, auto_crop, and interactive viewer."""
+
+    def test_render_image_svg_uses_base64_img_never_iframe(self):
+        from components import qc_viewer
+
+        mock_st = MagicMock()
+        mock_st.session_state = {SESSION_KEYS["interactive_zoom_enabled"]: False}
+        svg_xml = '<svg viewBox="0 0 100 100"><style>@keyframes f{0%{opacity:0}100%{opacity:1}}</style><rect width="10" height="10"/></svg>'
+        with (
+            patch.object(qc_viewer, "st", mock_st),
+            patch.object(SessionManager, "is_interactive_zoom_enabled", return_value=False),
+        ):
+            qc_viewer._render_image({"type": "svg", "content": svg_xml}, "desc-sdc.svg")
+
+        mock_st.iframe.assert_not_called()
+        mock_st.markdown.assert_called_once()
+        rendered_html = mock_st.markdown.call_args.args[0]
+        assert rendered_html.startswith('<img src="data:image/svg+xml;base64,')
+        assert "<svg" not in rendered_html
+        assert mock_st.markdown.call_args.kwargs["unsafe_allow_html"] is True
+
+    def test_render_image_uses_interactive_viewer_when_enabled(self):
+        from components import qc_viewer
+
+        with (
+            patch.object(SessionManager, "is_interactive_zoom_enabled", return_value=True),
+            patch.object(qc_viewer, "render_interactive_image") as mock_iv,
+        ):
+            qc_viewer._render_image({"type": "svg", "content": "<svg></svg>"}, "anat.svg")
+
+        mock_iv.assert_called_once()
+        assert mock_iv.call_args.kwargs["allow_lock_roi"] is True
+
+    def test_display_montage_panel_forwards_auto_crop_flag(self):
+        from components import qc_viewer
+
+        with (
+            _session_state_ctx({SESSION_KEYS["montage_auto_crop"]: True}),
+            patch.object(qc_viewer, "_load_montage_data_cached", return_value=None) as mock_cached,
+            patch.object(qc_viewer.st, "caption"),
+            patch.object(qc_viewer.st, "info"),
+        ):
+            qc_viewer._display_montage_panel("/data", {"montage_path": ["a.png"]})
+
+        assert mock_cached.call_args.kwargs["auto_crop"] is True
+
+    def test_autoplay_banner_passes_tab_index_minus_one_when_supported(self):
+        from components import qc_viewer
+
+        captured = {}
+
+        def _fake_iframe(src, *, height="content", tab_index=None):
+            captured["src"] = src
+            captured["height"] = height
+            captured["tab_index"] = tab_index
+
+        with (
+            _session_state_ctx({"autoplay_enabled": True, "autoplay_start_time": time.time(), "autoplay_duration": 5}),
+            patch.object(qc_viewer.st, "iframe", _fake_iframe),
+        ):
+            qc_viewer._render_autoplay_countdown_main_banner()
+
+        assert captured["tab_index"] == -1
+        assert captured["height"] == 76
+
+    def test_landing_montage_settings_updates_auto_crop(self):
+        from views import landing_page
+
+        mock_st = MagicMock()
+        mock_st.session_state = {}
+        mock_st.form.return_value = _ctx_mock()
+        mock_st.columns.side_effect = _columns_side_effect
+        mock_st.number_input.return_value = 2
+        # checkboxes: use_auto_rows=False, use_auto_cols=False, use_auto_crop=True
+        mock_st.checkbox.side_effect = [False, False, True]
+        mock_st.form_submit_button.return_value = True
+
+        with (
+            patch.object(landing_page, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+        ):
+            SessionManager.init_session_state()
+            landing_page._display_montage_settings()
+            assert SessionManager.get_montage_auto_crop() is True
+
+
+class TestM1HotkeysAndSidebarWiring:
+    """Verify hotkey routing, search-filter preservation, sidebar controls, and shared helpers."""
+
+    def test_hotkey_nav_triggered_preserves_sidebar_search(self):
+        from views.sidebar_cohort_nav import _hold_search_across_nav, _nav_triggered
+
+        state = {
+            SESSION_KEYS["sidebar_subject_search"]: "ses-02",
+            SESSION_KEYS["hotkey_nav_triggered"]: True,
+        }
+        with patch("views.sidebar_cohort_nav.st") as mock_st:
+            mock_st.session_state = state
+            assert _nav_triggered() is True
+            _hold_search_across_nav()
+            assert state["sidebar_subject_search_input"] == "ses-02"
+
+    def test_sidebar_hotkey_controls_toggle_and_open_help(self):
+        from views import sidebar_cohort_nav
+
+        mock_st = MagicMock()
+        mock_st.session_state = {}
+        mock_st.columns.side_effect = _columns_side_effect
+        mock_st.checkbox.return_value = False
+        mock_st.button.return_value = True
+
+        with (
+            patch.object(sidebar_cohort_nav, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+        ):
+            SessionManager.init_session_state()
+            sidebar_cohort_nav._render_sidebar_hotkey_controls()
+            assert SessionManager.is_hotkeys_enabled() is False
+            assert SessionManager.get_show_hotkey_help() is True
+            mock_st.rerun.assert_called_once()
+
+    def test_hotkey_cheatsheet_dialog_renders_and_closes(self):
+        from components import qc_viewer
+
+        mock_st = MagicMock()
+        mock_st.session_state = {SESSION_KEYS["show_hotkey_help"]: True}
+        mock_st.button.return_value = True
+
+        with (
+            patch.object(qc_viewer, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+        ):
+            qc_viewer._render_hotkey_cheatsheet_dialog(active_game_id="cortex_range")
+            assert SessionManager.get_show_hotkey_help() is False
+            assert mock_st.table.call_count == 3
+            mock_st.rerun.assert_called_once()
+
+    def test_hotkey_action_handlers_rate_navigate_and_checkpoint(self, tmp_path):
+        from components import qc_viewer
+        from input.dispatcher import HotkeyDispatcher
+
+        cohort = [
+            {"participant_id": "sub-01", "session_id": "ses-01"},
+            {"participant_id": "sub-02", "session_id": "ses-01"},
+        ]
+        with _session_state_ctx() as state:
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            state["_qc_rating_cfg_by_task"] = {
+                "anat_wf_qc": {"type": "single", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": []},
+            }
+            page_token = SessionManager.get_or_create_page_item_token(1)
+            handlers = qc_viewer.build_hotkey_action_handlers(
+                participant_id="sub-01",
+                session_id="ses-01",
+                qc_pipeline="fmriprep",
+                qc_tasks=["anat_wf_qc"],
+                current_page=1,
+                total_participants=2,
+                qc_cohort=cohort,
+                out_dir=str(tmp_path),
+            )
+            dispatcher = HotkeyDispatcher(handlers=handlers)
+
+            # Press 2 -> rate_fail
+            res_rate = dispatcher.dispatch(
+                {"seq": 1, "page_token": page_token, "action": "rate_fail", "client_ts_ms": 1000, "page_dwell_ms": 1200},
+                expected_page_token=page_token,
+            )
+            assert res_rate.handled is True
+            rec = SessionManager.get_qc_record_for_participant("sub-01", "ses-01", "anat_wf_qc")
+            assert rec is not None
+            assert rec.final_qc == "FAIL"
+
+            # Press Mod+Shift+S -> create_checkpoint
+            res_cp = dispatcher.dispatch(
+                {"seq": 2, "page_token": page_token, "action": "create_checkpoint", "client_ts_ms": 1100, "page_dwell_ms": 1300},
+                expected_page_token=page_token,
+            )
+            assert res_cp.handled is True
+            checkpoints = list((tmp_path / "checkpoints").glob("*.tsv"))
+            assert len(checkpoints) == 1
+
+            # Press ArrowRight -> next_subject
+            res_next = dispatcher.dispatch(
+                {"seq": 3, "page_token": page_token, "action": "next_subject", "client_ts_ms": 1200, "page_dwell_ms": 1400},
+                expected_page_token=page_token,
+            )
+            assert res_next.handled is True
+            assert SessionManager.get_current_page() == 2
+            assert SessionManager.is_hotkey_nav_triggered() is True
+
+
+class TestM1SplitLayoutAndTwoStageCommit:
+    """Verify 35%-50% split layout, anti-crushing tabs, 68-facet expander, and Two-Stage Default-PASS Commit."""
+
+    def test_split_layout_wraps_once_and_switches_niivue_to_tabs(self, tmp_path):
+        from components import qc_viewer
+
+        plugin = _SpyGamificationPlugin()
+        host = GamificationHost(plugin)
+        base_nii = tmp_path / "sub-01_T1w.nii.gz"
+        base_nii.write_bytes(b"nii")
+
+        mock_st = MagicMock()
+        mock_st.session_state = {}
+        mock_st.columns.side_effect = _columns_side_effect
+        mock_st.tabs.side_effect = lambda labels: tuple(_ctx_mock() for _ in labels)
+        mock_st.expander.return_value = _ctx_mock()
+        mock_st.button.return_value = False
+
+        with (
+            patch.object(qc_viewer, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+            patch.object(
+                qc_viewer,
+                "parse_qc_config",
+                return_value={
+                    "display_name": "Task",
+                    "base_mri_image_path": base_nii,
+                    "overlay_mri_image_path": None,
+                    "montage_path": None,
+                    "iqm_path": None,
+                    "rating": {"type": "single", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": []},
+                },
+            ),
+            patch.object(qc_viewer, "_display_montage_panel"),
+            patch.object(qc_viewer, "_display_qc_rating_for_task"),
+            patch.object(qc_viewer, "_get_or_render_niivue_config", return_value=MagicMock()),
+            patch.object(qc_viewer.NiivueViewerManager, "render_viewer"),
+            patch.object(qc_viewer.NiivueViewerManager, "render_controls_panel"),
+        ):
+            SessionManager.init_session_state()
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            SessionManager.set_gamification_panel_ratio(0.45)
+            SessionManager.set_panel_selection({"niivue": True, "montage": True, "iqm": False})
+
+            qc_viewer.display_qc_viewers(
+                dataset_dir=str(tmp_path),
+                qc_config_path="qc.json",
+                substitution_values={},
+                participant_id="sub-01",
+                session_id="ses-01",
+                qc_pipeline="fmriprep",
+                qc_task="t1",
+                qc_tasks=["t1", "t2"],
+                total_participants=3,
+            )
+
+        # Outer split column called with [0.55, 0.45], NOT nested [0.3, 0.7]
+        col_specs = [call.args[0] for call in mock_st.columns.call_args_list if call.args]
+        assert [0.55, 0.45] in col_specs
+        assert [0.3, 0.7] not in col_specs
+        assert mock_st.tabs.call_count == 2  # once per task inside main_col
+        rendered_slot_ids = [ctx.slot for ctx in plugin.rendered_slots]
+        assert SlotId.HUD_TOP in rendered_slot_ids
+        assert SlotId.SIDE_PANEL_RIGHT in rendered_slot_ids
+        assert SlotId.OVERLAY_MODAL in rendered_slot_ids
+
+    def test_multifacet_over_12_collapses_into_adaptive_expander_and_stays_unrated(self):
+        from components import qc_viewer
+
+        plugin = _SpyGamificationPlugin()
+        host = GamificationHost(plugin)
+        facets_68 = [f"L region_{i}" if i < 34 else f"R region_{i}" for i in range(68)]
+
+        mock_st = MagicMock()
+        mock_st.session_state = {}
+        mock_st.columns.side_effect = _columns_side_effect
+        mock_st.expander.return_value = _ctx_mock()
+        mock_st.button.return_value = False
+
+        with (
+            patch.object(qc_viewer, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+        ):
+            SessionManager.init_session_state()
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            SessionManager.set_default_qc_rating("PASS")  # Must still be unrated (None) under gamification!
+
+            qc_viewer._display_qc_rating_for_task(
+                participant_id="sub-01",
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                qc_task="FS_surface_workflow",
+                rating_config={"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets_68},
+                task_has_data_sources=True,
+                side_panel_active=True,
+                side_panel_ratio=0.48,
+            )
+
+        mock_st.expander.assert_called_once_with("📋 All Facet Ratings (manual override)", expanded=False)
+        # At ratio >= 0.45, adaptive column count is 4 (68 / 4 = 17 rows of 4 cols)
+        facet_col_calls = [call.args[0] for call in mock_st.columns.call_args_list if call.args and isinstance(call.args[0], int)]
+        assert facet_col_calls == [4] * 17
+        # Every facet radio index must be None (Two-Stage Default-PASS Commit invariant)
+        assert all(call.kwargs.get("index") is None for call in mock_st.radio.call_args_list)
+
+    def test_two_stage_default_pass_commit_airtight_against_sidebar_jump_and_dwell_gate(self, tmp_path):
+        from components import qc_viewer
+        from views.sidebar_cohort_nav import _flush_qc_before_forced_navigation
+
+        plugin = _SpyGamificationPlugin()
+        host = GamificationHost(plugin)
+        facets = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
+        cohort = [
+            {"participant_id": "sub-01", "session_id": "ses-01"},
+            {"participant_id": "sub-02", "session_id": "ses-01"},
+        ]
+
+        with _session_state_ctx() as state:
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            SessionManager.set_gamification_min_dwell_sec(1.5)
+            SessionManager.set_gamification_page_entered_at(time.time())
+            state["_qc_rating_cfg_by_task"] = {
+                "FS_preproc_workflow": {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets},
+            }
+
+            # 1. Forced sidebar flush & checkpoint BEFORE confirm MUST NOT write All-Pass
+            _flush_qc_before_forced_navigation(
+                {
+                    "participant_id": "sub-01",
+                    "session_id": "ses-01",
+                    "qc_pipeline": "fsqc",
+                    "qc_tasks": ["FS_preproc_workflow"],
+                }
+            )
+            qc_viewer._trigger_create_checkpoint("sub-01", "ses-01", "fsqc", ["FS_preproc_workflow"], str(tmp_path))
+            assert SessionManager.get_qc_record_for_participant("sub-01", "ses-01", "FS_preproc_workflow") is None
+
+            # 2. Dwell gate blocks early explicit Confirm All-Clear (0.4s < 1.5s)
+            early_commit = CommitAndNavigateAction(
+                action_id="act_early",
+                page_token=SessionManager.get_or_create_page_item_token(1),
+                direction="next",
+                explicit_all_clear=True,
+                page_dwell_ms=400,
+            )
+            applied = qc_viewer.apply_plugin_action(
+                early_commit,
+                participant_id="sub-01",
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                qc_tasks=["FS_preproc_workflow"],
+                current_page=1,
+                total_participants=2,
+                qc_cohort=cohort,
+            )
+            assert applied is False
+            assert SessionManager.get_current_page() == 1
+            assert SessionManager.get_qc_record_for_participant("sub-01", "ses-01", "FS_preproc_workflow") is None
+            assert "_pending_dwell_gate_msg" in state
+
+            # 3. Valid dwell Confirm All-Clear (2.0s >= 1.5s) commits All-Pass and advances to page 2
+            valid_commit = CommitAndNavigateAction(
+                action_id="act_ok",
+                page_token=SessionManager.get_or_create_page_item_token(1),
+                direction="next",
+                explicit_all_clear=True,
+                page_dwell_ms=2000,
+            )
+            applied_ok = qc_viewer.apply_plugin_action(
+                valid_commit,
+                participant_id="sub-01",
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                qc_tasks=["FS_preproc_workflow"],
+                current_page=1,
+                total_participants=2,
+                qc_cohort=cohort,
+            )
+            assert applied_ok is True
+            assert SessionManager.get_current_page() == 2
+            rec1 = SessionManager.get_qc_record_for_participant("sub-01", "ses-01", "FS_preproc_workflow")
+            assert rec1 is not None
+            assert rec1.final_qc == "All-Pass"
+            assert all(v == "PASS" for v in rec1.ratings.values())
+            # Strict 15-column TSV invariant
+            df = build_qc_results_dataframe([rec1])
+            assert len(df.columns) == 15
+
+            # 4. On page 2, shooting 1 facet fills unshot facets with PASS -> Mixed; undo clears back to unconfirmed
+            shot = FlagRegionAction(
+                action_id="act_shot_1",
+                page_token=SessionManager.get_or_create_page_item_token(2),
+                qc_task="FS_preproc_workflow",
+                target_id="Motion",
+                rating="FAIL",
+                weapon_class="rifle",
+                confidence="high",
+            )
+            assert (
+                qc_viewer.apply_plugin_action(
+                    shot,
+                    participant_id="sub-02",
+                    session_id="ses-01",
+                    qc_pipeline="fsqc",
+                    qc_tasks=["FS_preproc_workflow"],
+                    current_page=2,
+                    total_participants=2,
+                    qc_cohort=cohort,
+                )
+                is True
+            )
+            rec2 = SessionManager.get_qc_record_for_participant("sub-02", "ses-01", "FS_preproc_workflow")
+            assert rec2 is not None
+            assert rec2.final_qc == "Mixed"
+            assert rec2.ratings["Motion"] == "FAIL"
+            assert rec2.ratings["Aliasing"] == "PASS"
+            assert SessionManager.is_page_confirmed() is True
+
+            # Undo last shot restores unconfirmed state cleanly
+            undo = FlagRegionAction(
+                action_id="act_undo_1",
+                page_token=SessionManager.get_or_create_page_item_token(2),
+                qc_task="FS_preproc_workflow",
+                target_id="Motion",
+                rating=None,
+                undo=True,
+            )
+            assert (
+                qc_viewer.apply_plugin_action(
+                    undo,
+                    participant_id="sub-02",
+                    session_id="ses-01",
+                    qc_pipeline="fsqc",
+                    qc_tasks=["FS_preproc_workflow"],
+                    current_page=2,
+                    total_participants=2,
+                    qc_cohort=cohort,
+                )
+                is True
+            )
+            assert SessionManager.is_page_confirmed() is False
+            assert SessionManager.get_qc_record_for_participant("sub-02", "ses-01", "FS_preproc_workflow") is None
+
+            # 5. Heavy Bulk ordnance sets all facets to FAIL -> All-Fail
+            bulk = SetBulkFacetsAction(
+                action_id="act_heavy_1",
+                page_token=SessionManager.get_or_create_page_item_token(2),
+                qc_task="FS_preproc_workflow",
+                rating="FAIL",
+                weapon_class="heavy_bulk",
+            )
+            assert (
+                qc_viewer.apply_plugin_action(
+                    bulk,
+                    participant_id="sub-02",
+                    session_id="ses-01",
+                    qc_pipeline="fsqc",
+                    qc_tasks=["FS_preproc_workflow"],
+                    current_page=2,
+                    total_participants=2,
+                    qc_cohort=cohort,
+                )
+                is True
+            )
+            rec2_bulk = SessionManager.get_qc_record_for_participant("sub-02", "ses-01", "FS_preproc_workflow")
+            assert rec2_bulk is not None
+            assert rec2_bulk.final_qc == "All-Fail"
+
+            # 6. Auxiliary plugin actions (single rating, reference rule, preference update)
+            assert (
+                qc_viewer.apply_plugin_action(
+                    OpenReferenceRuleAction(action_id="act_ref", rule_id="FS_MOTION_01"),
+                    participant_id="sub-02",
+                    session_id="ses-01",
+                    qc_pipeline="fsqc",
+                    qc_tasks=["FS_preproc_workflow"],
+                    current_page=2,
+                    total_participants=2,
+                    qc_cohort=cohort,
+                )
+                is True
+            )
+            assert SessionManager.get_show_reference_guide() is True
+
+            assert (
+                qc_viewer.apply_plugin_action(
+                    UpdatePluginPrefAction(action_id="act_pref", key="panel_ratio", value=0.49),
+                    participant_id="sub-02",
+                    session_id="ses-01",
+                    qc_pipeline="fsqc",
+                    qc_tasks=["FS_preproc_workflow"],
+                    current_page=2,
+                    total_participants=2,
+                    qc_cohort=cohort,
+                )
+                is True
+            )
+            assert SessionManager.get_gamification_panel_ratio() == 0.49
+
+            state["_qc_rating_cfg_by_task"]["single_t"] = {"type": "single", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": []}
+            assert (
+                qc_viewer.apply_plugin_action(
+                    SetRatingAction(action_id="act_single", qc_task="single_t", rating="UNCERTAIN", weapon_class="pistol", confidence="low"),
+                    participant_id="sub-02",
+                    session_id="ses-01",
+                    qc_pipeline="fmriprep",
+                    qc_tasks=["single_t"],
+                    current_page=2,
+                    total_participants=2,
+                    qc_cohort=cohort,
+                )
+                is True
+            )
+            rec_single = SessionManager.get_qc_record_for_participant("sub-02", "ses-01", "single_t")
+            assert rec_single is not None
+            assert rec_single.final_qc == "UNCERTAIN"
+
+
+class TestM1PluginLifecycleArcadeModeAndZeroImpact:
+    """Verify Arcade routing (suppressing QC sidebar & autoplay), fallback view, and recap telemetry."""
+
+    def test_app_routes_arcade_fallback_and_dynamic_module(self, monkeypatch):
+        import app as app_module
+
+        mock_st = MagicMock()
+        mock_st.session_state = {}
+        mock_st.button.return_value = True
+
+        with (
+            patch.object(app_module, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+        ):
+            SessionManager.init_session_state()
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            SessionManager.set_gamification_view_mode("arcade")
+
+            # Without views/arcade_page.py -> fallback info banner + Return to QC button
+            monkeypatch.delitem(sys.modules, "views.arcade_page", raising=False)
+            app_module.app(
+                dataset_dir="",
+                participant_id=None,
+                session_id=None,
+                qc_pipeline="fsqc",
+                qc_task="FS_surface_workflow",
+                qc_config_path="",
+                out_dir="/tmp/out",
+                total_participants=0,
+                drop_duplicates=True,
+                participant_list="",
+            )
+            mock_st.info.assert_called_once()
+            assert SessionManager.get_gamification_view_mode() == "qc"
+            mock_st.rerun.assert_called_once()
+
+            # With views/arcade_page.py dynamically installed -> invokes show_arcade_page
+            called = {}
+            fake_arcade = types.ModuleType("views.arcade_page")
+            fake_arcade.show_arcade_page = lambda **kwargs: called.update(kwargs)
+            monkeypatch.setitem(sys.modules, "views.arcade_page", fake_arcade)
+            SessionManager.set_gamification_view_mode("arcade")
+
+            app_module.app(
+                dataset_dir="",
+                participant_id=None,
+                session_id=None,
+                qc_pipeline="fsqc",
+                qc_task="FS_surface_workflow",
+                qc_config_path="",
+                out_dir="/tmp/out",
+                total_participants=0,
+                drop_duplicates=True,
+                participant_list="",
+            )
+            assert called == {"out_dir": "/tmp/out", "qc_pipeline": "fsqc", "qc_task": "FS_surface_workflow"}
+
+    def test_main_suppresses_sidebar_and_autoplay_in_arcade_mode_and_hydrates_profile(self, tmp_path, monkeypatch):
+        import main
+        from components.qc_viewer import AUTOPLAY_RUN_CTX_KEY
+
+        # Seed a persisted profile with custom panel_ratio
+        store = RaterProfileStore.for_output_dir(tmp_path)
+        profile = store.load("alice")
+        profile.preferences.panel_ratio = 0.47
+        store.save(profile)
+
+        spy_plugin = _SpyGamificationPlugin()
+        spy_host = GamificationHost(spy_plugin)
+
+        state = {"current_page": 1, AUTOPLAY_RUN_CTX_KEY: {"stale": True}}
+        mock_st = MagicMock()
+        mock_st.session_state = state
+
+        ctx = {
+            "dataset_dir": str(tmp_path),
+            "participant_list": str(tmp_path / "p.tsv"),
+            "session_list": "ses-01",
+            "qc_pipeline": "fsqc",
+            "qc_task": "FS_preproc_workflow",
+            "qc_tasks": ["FS_preproc_workflow"],
+            "qc_config_path": str(tmp_path / "qc.json"),
+            "out_dir": str(tmp_path),
+            "total_participants": 1,
+            "drop_duplicates": True,
+            "participant_ids": ["sub-01"],
+            "qc_cohort": [{"participant_id": "sub-01", "session_id": "ses-01"}],
+            "rater_id": "alice",
+            "gamification": "spy_fps",
+            "gamification_policy": "standard",
+            "arcade_only": True,
+        }
+
+        sidebar_called = []
+        app_called = []
+        hotkey_mounted = []
+
+        with (
+            patch.object(main, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+            patch.object(main, "get_cli_run_context", return_value=ctx),
+            patch.object(main.GamificationHost, "from_spec", return_value=spy_host),
+            patch.object(main, "render_sidebar_cohort_subjects", side_effect=lambda **kw: sidebar_called.append(kw)),
+            patch.object(main, "mount_hotkey_router", side_effect=lambda **kw: hotkey_mounted.append(kw)),
+            patch.object(main, "app", side_effect=lambda **kw: app_called.append(kw)),
+        ):
+            main.main()
+            assert SessionManager.get_gamification_view_mode() == "arcade"
+            assert SessionManager.get_gamification_profile().rater_id == "alice"
+            assert SessionManager.get_gamification_panel_ratio() == 0.47
+
+        assert sidebar_called == []
+        assert hotkey_mounted == []
+        assert AUTOPLAY_RUN_CTX_KEY not in state
+        assert len(app_called) == 1
+        assert any(getattr(e, "event_type", None) == "session_started" for e in spy_plugin.events)
+
+    def test_main_dispatches_hotkey_and_plugin_actions_before_sidebar_and_app(self, tmp_path):
+        import main
+
+        order: list[str] = []
+        state = {
+            SESSION_KEYS["current_page"]: 1,
+            SESSION_KEYS["landing_page_complete"]: True,
+            SESSION_KEYS["sidebar_subject_search"]: "ses-01",
+            "_qc_rating_cfg_by_task": {"anat_wf_qc": {"type": "single", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": []}},
+        }
+        mock_st = MagicMock()
+        mock_st.session_state = state
+
+        ctx = {
+            "dataset_dir": str(tmp_path),
+            "participant_list": str(tmp_path / "p.tsv"),
+            "session_list": "ses-01",
+            "qc_pipeline": "fmriprep",
+            "qc_task": "anat_wf_qc",
+            "qc_tasks": ["anat_wf_qc"],
+            "qc_config_path": str(tmp_path / "qc.json"),
+            "out_dir": str(tmp_path),
+            "total_participants": 2,
+            "drop_duplicates": True,
+            "participant_ids": ["sub-01", "sub-02"],
+            "qc_cohort": [
+                {"participant_id": "sub-01", "session_id": "ses-01"},
+                {"participant_id": "sub-02", "session_id": "ses-01"},
+            ],
+            "rater_id": "rater1",
+            "gamification": "none",
+            "arcade_only": False,
+        }
+
+        def _fake_mount(**kwargs):
+            order.append("hotkey_router")
+            return {
+                "seq": 1,
+                "page_token": kwargs["page_token"],
+                "action": "next_subject",
+                "client_ts_ms": 1000,
+                "page_dwell_ms": 2000,
+            }
+
+        def _fake_sidebar(**kwargs):
+            order.append(f"sidebar:page={kwargs['navigation_kwargs']['current_page']}")
+            assert state[SESSION_KEYS["hotkey_nav_triggered"]] is True
+
+        def _fake_app(**kwargs):
+            order.append(f"app:pid={kwargs['participant_id']}")
+
+        with (
+            patch.object(main, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+            patch.object(main, "get_cli_run_context", return_value=ctx),
+            patch.object(main, "mount_hotkey_router", side_effect=_fake_mount),
+            patch.object(main, "render_sidebar_cohort_subjects", side_effect=_fake_sidebar),
+            patch.object(main, "app", side_effect=_fake_app),
+        ):
+            main.main()
+
+        assert order == ["hotkey_router", "sidebar:page=2", "app:pid=sub-02"]
+        assert state[SESSION_KEYS["hotkey_last_seq"]] == 1
+
+    def test_congratulations_page_emits_session_complete_mounts_recap_and_exports_sidecar(self, tmp_path):
+        from views import congratulations_page
+
+        spy_plugin = _SpyGamificationPlugin()
+        spy_host = GamificationHost(spy_plugin)
+        mock_st = MagicMock()
+        mock_st.session_state = {}
+        mock_st.columns.side_effect = _columns_side_effect
+        mock_st.button.return_value = False
+
+        with (
+            patch.object(congratulations_page, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+        ):
+            SessionManager.init_session_state()
+            SessionManager.set_rater_id("alice")
+            SessionManager.set_qc_session_id("20261230T200000Z")
+            SessionManager.set_gamification_runtime(spy_host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+
+            congratulations_page.show_congratulations_page(
+                qc_task="FS_preproc_workflow",
+                out_dir=str(tmp_path),
+                total_participants=1,
+                drop_duplicates=True,
+                cohort_complete=True,
+                qc_tasks=["FS_preproc_workflow"],
+                qc_pipeline="fsqc",
+            )
+
+        assert any(getattr(e, "event_type", None) == "session_completed" for e in spy_plugin.events)
+        assert any(ctx.slot == SlotId.SUMMARY_RECAP for ctx in spy_plugin.rendered_slots)
+        sidecar_files = list((tmp_path / "gamification").glob("*.json"))
+        assert len(sidecar_files) == 1
+
+    def test_default_gamification_none_leaves_null_host_and_zero_sidecar_writes(self, tmp_path):
+        from views import congratulations_page
+
+        null_host = GamificationHost(NullGamificationPlugin())
+        mock_st = MagicMock()
+        mock_st.session_state = {}
+        mock_st.columns.side_effect = _columns_side_effect
+        mock_st.button.return_value = False
+
+        with (
+            patch.object(congratulations_page, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+        ):
+            SessionManager.init_session_state()
+            SessionManager.set_rater_id("alice")
+            SessionManager.set_gamification_runtime(null_host)
+            congratulations_page.show_congratulations_page(
+                qc_task="anat_wf_qc",
+                out_dir=str(tmp_path),
+                total_participants=1,
+                drop_duplicates=True,
+                cohort_complete=True,
+                qc_tasks=["anat_wf_qc"],
+                qc_pipeline="fmriprep",
+            )
+
+        assert not (tmp_path / "gamification").exists()

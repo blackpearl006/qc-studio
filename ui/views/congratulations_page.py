@@ -4,7 +4,9 @@ from pathlib import Path
 import re
 import pandas as pd
 import streamlit as st
-from constants import MESSAGES, SUCCESS_MESSAGES, INFO_MESSAGES
+from constants import MESSAGES, SESSION_KEYS, SUCCESS_MESSAGES, INFO_MESSAGES
+from gamification.events import SessionCompletedEvent
+from gamification.protocol import RenderContext, SlotId
 from managers.session_manager import SessionManager
 from utils.path_helpers import sanitize_qc_task_slug
 from utils.export import save_qc_results_to_csv
@@ -160,6 +162,51 @@ def show_congratulations_page(
     task_label = ", ".join(tasks_eff) if len(tasks_eff) > 1 else tasks_eff[0]
     summary_count = num_pages_done if len(tasks_eff) > 1 else num_decided_rows
     _display_session_summary(rater_id, task_label, record_list, reviewed_count=summary_count, multi_task=len(tasks_eff) > 1)
+
+    host = SessionManager.get_gamification_runtime()
+    if host is not None and getattr(host, "is_active", False):
+        if not st.session_state.get(SESSION_KEYS["gamification_session_completed"]):
+            profile = SessionManager.get_gamification_profile()
+            calib = getattr(profile, "calibration", None)
+            host.dispatch_event(
+                SessionCompletedEvent(
+                    session_id=SessionManager.get_qc_session_id() or "qc_session",
+                    total_real_scans_rated=int(summary_count),
+                    total_sentinels_seen=int(getattr(calib, "total_sentinels_seen", 0)) if calib else 0,
+                    total_sentinels_passed=int(getattr(calib, "total_sentinels_passed", 0)) if calib else 0,
+                    final_calibration_score=int(getattr(calib, "calibration_score", 0)) if calib else 0,
+                    final_fsm_state=getattr(calib, "fsm_state", "CALIBRATED") if calib else "CALIBRATED",
+                )
+            )
+            host.export_telemetry(
+                out_dir,
+                rater_id=rater_id or "rater",
+                pipeline=pipeline_for_export or "qc",
+                qc_task=export_task_default,
+                session_id=SessionManager.get_qc_session_id() or "qc_session",
+            )
+            st.session_state[SESSION_KEYS["gamification_session_completed"]] = True
+
+        if SlotId.SUMMARY_RECAP in host.plugin.metadata.supported_slots:
+            recap_ctx = RenderContext(
+                slot=SlotId.SUMMARY_RECAP,
+                session_id=SessionManager.get_qc_session_id() or "qc_session",
+                qc_task=str(export_task_default),
+                qc_tasks=tuple(str(t) for t in tasks_eff),
+                pipeline=str(pipeline_for_export or ""),
+                page_index=max(0, int(total_participants)),
+                total_items=max(0, int(total_participants)),
+                policy=SessionManager.get_gamification_policy(),
+                panel_ratio=SessionManager.get_gamification_panel_ratio(),
+                mode="qc",
+                profile=SessionManager.get_gamification_profile(),
+                plugin_config=SessionManager.get_gamification_config(),
+            )
+            host.render_slot(recap_ctx)
+
+        if st.button("🎮 Play Standalone Arcade", key="congrats_open_arcade_btn"):
+            SessionManager.set_gamification_view_mode("arcade")
+            st.rerun()
     if pending := st.session_state.pop("_pending_export_msg", None):
         kind, msg = pending
         (st.success if kind == "success" else st.info)(msg)

@@ -22,6 +22,7 @@ from constants import (
 from managers.session_manager import SessionManager
 from models import QCRecord
 from managers.panel_layout_manager import PanelLayoutManager
+from gamification.protocol import RenderContext, SlotId
 from utils.config import list_qc_tasks_from_json, parse_qc_config
 from utils.cohort import (
     build_qc_cohort,
@@ -467,6 +468,26 @@ def show_landing_page(
             out_dir,
         )
 
+    host = SessionManager.get_gamification_runtime()
+    if host is not None and getattr(host, "is_active", False):
+        if SlotId.LANDING_CONFIG in host.plugin.metadata.supported_slots:
+            st.markdown("---")
+            landing_ctx = RenderContext(
+                slot=SlotId.LANDING_CONFIG,
+                session_id=SessionManager.get_qc_session_id() or "landing",
+                qc_task=str(qc_task or ""),
+                pipeline=str(qc_pipeline or ""),
+                policy=SessionManager.get_gamification_policy(),
+                panel_ratio=SessionManager.get_gamification_panel_ratio(),
+                mode="qc",
+                profile=SessionManager.get_gamification_profile(),
+                plugin_config=SessionManager.get_gamification_config(),
+            )
+            host.render_slot(landing_ctx)
+        if st.sidebar.button("🎮 Standalone Arcade", key="landing_open_arcade_btn", width="stretch"):
+            SessionManager.set_gamification_view_mode("arcade")
+            st.rerun()
+
     st.markdown("---")
 
 
@@ -517,6 +538,10 @@ def _display_rater_form(entrypoint_rel_path: str | None = None) -> None:
                 SessionManager.set_rater_experience(rater_experience)
                 SessionManager.set_rater_fatigue(rater_fatigue)
                 SessionManager.set_rater_screen_size(rater_screen_size)
+                if SessionManager.is_gamification_active():
+                    SessionManager.seed_gamification_panel_ratio_for_screen_size(rater_screen_size)
+                    SessionManager.set_autoplay_enabled(False)
+                    SessionManager.set_autoplay_start_time(0.0)
                 SessionManager.set_autoplay_duration(autoplay_duration)
                 SessionManager.set_landing_page_complete(True)
                 if entrypoint_rel_path:
@@ -722,6 +747,12 @@ def _display_montage_settings() -> None:
             )
             use_auto_cols = st.checkbox("Auto-calculate columns", value=(current_cols is None))
 
+        use_auto_crop = st.checkbox(
+            "Auto-crop empty borders",
+            value=SessionManager.get_montage_auto_crop(),
+            help="Trim empty black/white margins in memory and preserve aspect ratio in combined montages.",
+        )
+
         submit_montage = st.form_submit_button("Apply Montage Settings", width="stretch")
 
         if submit_montage:
@@ -731,15 +762,18 @@ def _display_montage_settings() -> None:
 
             SessionManager.set_montage_max_rows(rows_to_set)
             SessionManager.set_montage_max_cols(cols_to_set)
+            SessionManager.set_montage_auto_crop(bool(use_auto_crop))
 
             # Display confirmation
             auto_text = "(auto)" if use_auto_rows else f"({montage_rows})"
             auto_text_cols = "(auto)" if use_auto_cols else f"({montage_cols})"
-            st.success(f"✅ Montage settings updated: Max rows {auto_text}, Max columns {auto_text_cols}")
+            crop_text = "On" if use_auto_crop else "Off"
+            st.success(f"✅ Montage settings updated: Max rows {auto_text}, Max columns {auto_text_cols}, Auto-crop {crop_text}")
 
     # Show current settings
     current_rows = SessionManager.get_montage_max_rows()
     current_cols = SessionManager.get_montage_max_cols()
     rows_display = "Auto" if current_rows is None else str(current_rows)
     cols_display = "Auto" if current_cols is None else str(current_cols)
-    st.info(f"📋 Current montage settings: Max rows = {rows_display}, Max columns = {cols_display}")
+    crop_display = "On" if SessionManager.get_montage_auto_crop() else "Off"
+    st.info(f"📋 Current montage settings: Max rows = {rows_display}, Max columns = {cols_display}, Auto-crop = {crop_display}")
