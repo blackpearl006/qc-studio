@@ -30,6 +30,7 @@ from gamification.events import (
     SessionCompletedEvent,
     SessionStartedEvent,
 )
+from gamification.audio_foley import SHARED_AUDIO_FOLEY_JS
 from gamification.plugins.cortex_range import (
     CortexRangePlugin,
     ShotHistoryEntry,
@@ -45,8 +46,10 @@ from gamification.plugins.cortex_range_renderer import (
     CORTEX_RANGE_HTML,
     CORTEX_RANGE_JS,
     DK_PARCEL_LAYOUT,
+    FRAG_SHADER_SRC,
     PREPROC_DRONE_LAYOUT,
     SUBCORTICAL_NUCLEI_LAYOUT,
+    VERT_SHADER_SRC,
     build_renderer_payload,
     build_renderer_targets,
     build_renderer_weapons,
@@ -739,7 +742,7 @@ function setupDomEnv() {
 
   const els = new Map();
   for (const name of [
-    "stage", "gl-canvas", "fb-canvas", "hud-canvas", "status-pill", "status-text",
+    "shell", "stage", "gl-canvas", "fb-canvas", "hud-canvas", "status-pill", "status-text",
     "coins-pill", "calib-pill", "streak-pill", "mute-btn", "cam-group", "hemi-group",
     "lobe-group", "lobe-select", "mode-tag", "xray-btn", "rifle-btn", "scope-btn",
     "engine-badge", "sentinel-banner", "mic-toast", "stage-hint", "weapon-row",
@@ -1065,3 +1068,301 @@ cleanup();
 console.log("MIC_TOAST_OK");
 """
     assert "MIC_TOAST_OK" in _run_node_esm(script)
+
+
+# ---------- 9. Loop 2 Realism, Aim-Angle, CSS [hidden], Shared Foley & Smoke Tests ----------
+
+
+def test_css_enforces_hidden_override_toolbar_wrap_and_narrow_badge_hide():
+    assert ".cr-shell [hidden]" in CORTEX_RANGE_CSS
+    assert "display: none !important;" in CORTEX_RANGE_CSS
+    assert "flex-wrap: wrap;" in CORTEX_RANGE_CSS
+    assert "@container crshell (max-width: 360px)" in CORTEX_RANGE_CSS
+    assert ".cr-engine-badge" in CORTEX_RANGE_CSS
+
+
+def test_frag_shader_contains_voronoi_parcel_centers_and_per_fragment_gyral_normals():
+    assert "uniform vec3 uParcelCenters[34];" in FRAG_SHADER_SRC
+    assert "uniform mat3 uNormalMat;" in FRAG_SHADER_SRC
+    assert "corticalFoldField(vLocalPos)" in FRAG_SHADER_SRC
+    assert "smoothstep(0.002, 0.010 + borderAA * 1.25, borderGap)" in FRAG_SHADER_SRC
+    assert "vec3(0.95, 0.78, 0.72)" in FRAG_SHADER_SRC
+    assert "vec3(0.46, 0.22, 0.24)" in FRAG_SHADER_SRC
+    assert "out vec3 vLocalPos;" in VERT_SHADER_SRC
+
+
+def test_shared_audio_foley_js_imported_cleanly_and_exports_both_factories():
+    assert "function createFoleySynth(" in SHARED_AUDIO_FOLEY_JS
+    assert "function createFoleyEngine(" in SHARED_AUDIO_FOLEY_JS
+    assert "createFoleySynth" in CORTEX_RANGE_JS
+    assert "createFoleyEngine" in CORTEX_RANGE_JS
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_positive_aim_yaw_points_weapon_barrel_up_left_into_view_in_node():
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+
+const width = 420;
+const height = 375;
+const pose = mod.computeWeaponAimPose(width, height, width * 0.5, height * 0.5, 0, 0, true, 0);
+assert.ok(pose.aimYaw > 0.35, `aimYaw must be positive so -X rotates up-left, got ${{pose.aimYaw}}`);
+assert.ok(pose.baseX > width * 0.80 && pose.baseX < width * 0.90, `Unexpected baseX: ${{pose.baseX}}`);
+assert.ok(pose.baseY > height * 0.85 && pose.baseY < height * 0.95, `Unexpected baseY: ${{pose.baseY}}`);
+
+for (const tip of [[-98, -10], [-194, -5], [-224, -6], [-186, -9], [-216, -4], [-172, -7], [-80, -58]]) {{
+  const [mx, my] = mod.transformWeaponLocalPoint(tip, pose);
+  assert.ok(mx < pose.baseX, `Barrel tip ${{tip}} must point LEFT of anchor (mx=${{mx}}, baseX=${{pose.baseX}})`);
+  assert.ok(my < pose.baseY, `Barrel tip ${{tip}} must point UP (negative Y) toward crosshair (my=${{my}}, baseY=${{pose.baseY}})`);
+  assert.ok(my > 0 && my < height, `Barrel tip ${{tip}} must stay visible inside canvas (my=${{my}})`);
+}}
+console.log("AIM_YAW_OK");
+"""
+    assert "AIM_YAW_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_voronoi_parcel_table_matches_picking_and_hides_lobe_in_volume_21_in_node(fsqc_schema):
+    surf_targets = build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"])
+    vol_targets = build_targets_for_task("FS_volume_workflow", fsqc_schema["FS_volume_workflow"]["rating"])
+    surf_payload = build_renderer_payload(
+        page_token="itm_vor_1",
+        slot_token="slot_vor_1",
+        qc_task="FS_surface_workflow",
+        pipeline="fsqc",
+        targets=surf_targets,
+        panel_ratio=0.35,
+        dwell_required_sec=0.0,
+    )
+    vol_payload = build_renderer_payload(
+        page_token="itm_vol_1",
+        slot_token="slot_vol_1",
+        qc_task="FS_volume_workflow",
+        pipeline="fsqc",
+        targets=vol_targets,
+        panel_ratio=0.35,
+        dwell_required_sec=0.0,
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+const {{ els, parentElement }} = setupDomEnv();
+els.get("stage").clientWidth = 340;
+els.get("shell").clientWidth = 340;
+
+const surfPayload = {json.dumps(surf_payload)};
+const table = mod.buildParcelVoronoiTable(surfPayload.targets, "surface_68");
+assert.equal(table.count, 34, "Expected exactly 34 bilateral DK Voronoi centroids");
+const lhTemp = mod.evaluateCorticalVoronoi([-0.74, -0.08, 0.08], 0.0, table);
+const rhTemp = mod.evaluateCorticalVoronoi([0.74, -0.08, 0.08], 0.0, table);
+assert.equal(surfPayload.targets[lhTemp.targetIdx].target_id, "L supr temp");
+assert.equal(surfPayload.targets[rhTemp.targetIdx].target_id, "R supr temp");
+
+const cleanup = mod.default({{ data: surfPayload, parentElement, setTriggerValue: () => {{}} }});
+assert.equal(els.get("lobe-group").hidden, false);
+assert.equal(els.get("confirm-btn").textContent, "✅ CONFIRM CLEAR ↵");
+assert.equal(els.get("shell").classList.contains("is-compact"), true);
+
+mod.default({{ data: {json.dumps(vol_payload)}, parentElement, setTriggerValue: () => {{}} }});
+assert.equal(els.get("lobe-group").hidden, true, "Lobe selector must be hidden in volume_21");
+assert.equal(els.get("xray-btn").hidden, false);
+
+parentElement.isConnected = false;
+cleanup();
+console.log("VORONOI_AND_COMPACT_OK");
+"""
+    assert "VORONOI_AND_COMPACT_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_render_frame_smoke_across_all_modes_and_weapons_in_node(fsqc_schema):
+    mode_payloads = [
+        build_renderer_payload(
+            page_token="itm_s",
+            slot_token="s",
+            qc_task="FS_surface_workflow",
+            pipeline="fsqc",
+            targets=build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"]),
+            policy="standard",
+        ),
+        build_renderer_payload(
+            page_token="itm_v",
+            slot_token="v",
+            qc_task="FS_volume_workflow",
+            pipeline="fsqc",
+            targets=build_targets_for_task("FS_volume_workflow", fsqc_schema["FS_volume_workflow"]["rating"]),
+            policy="standard",
+        ),
+        build_renderer_payload(
+            page_token="itm_p",
+            slot_token="p",
+            qc_task="FS_preproc_workflow",
+            pipeline="fsqc",
+            targets=build_targets_for_task("FS_preproc_workflow", fsqc_schema["FS_preproc_workflow"]["rating"]),
+            policy="non_violent",
+        ),
+        build_renderer_payload(
+            page_token="itm_c",
+            slot_token="c",
+            qc_task="anat_wf_qc",
+            pipeline="fmriprep",
+            targets=build_targets_for_task("anat_wf_qc", None),
+            policy="standard",
+        ),
+        build_renderer_payload(
+            page_token="itm_g",
+            slot_token="g",
+            qc_task="custom_qc",
+            pipeline="custom",
+            targets=build_targets_for_task("custom_qc", {"type": "multi", "scale": ["PASS", "FAIL"], "facets": ["Coreg", "Mask", "Signal"]}),
+            policy="non_violent",
+        ),
+    ]
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+
+let queuedRaf = null;
+const {{ winListeners, els, parentElement }} = setupDomEnv();
+globalThis.requestAnimationFrame = (cb) => {{ queuedRaf = cb; return 1; }};
+globalThis.cancelAnimationFrame = () => {{ queuedRaf = null; }};
+
+const foley = mod.createFoleyEngine(false);
+for (const cue of ["pistol", "rifle", "sniper", "bazooka", "tank", "torpedo", "f35", "scope", "walkieStart", "walkieStop", "allClear", "sentinelPass", "sentinelMiss"]) {{
+  foley.play(cue, false);
+  foley.play(cue, true);
+}}
+foley.destroy();
+
+const bust = mod.buildCerebellumBrainstemParts();
+assert.ok(bust.lhPart.indices.length > 0 && bust.rhPart.indices.length > 0 && bust.midPart.indices.length > 0);
+
+const payloads = {json.dumps(mode_payloads)};
+let frameCount = 0;
+let cleanup = null;
+for (const payload of payloads) {{
+  for (const weaponId of ["pistol", "rifle", "sniper", "bazooka", "tank", "torpedo", "f35"]) {{
+    cleanup = mod.default({{
+      data: {{ ...payload, equipped_weapon_id: weaponId, rifle_variant: weaponId === "rifle" ? "ak47" : "m15" }},
+      parentElement,
+      setTriggerValue: () => {{}},
+    }});
+    for (const fn of winListeners.get("qcstudio:input") || []) {{
+      if (weaponId === "sniper") fn({{ detail: {{ action: "fps_scope_fire", phase: "keydown" }} }});
+      if (weaponId === "f35") fn({{ detail: {{ action: "fps_fire", phase: "keydown" }} }});
+    }}
+    if (typeof queuedRaf === "function") {{
+      const cb = queuedRaf;
+      queuedRaf = null;
+      cb(performance.now() + 32);
+      frameCount += 1;
+    }}
+  }}
+}}
+assert.ok(frameCount >= 35, `Expected renderFrame across all modes & weapons, ran ${{frameCount}}`);
+parentElement.isConnected = false;
+if (cleanup) cleanup();
+console.log("SMOKE_ALL_OK");
+"""
+    assert "SMOKE_ALL_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_webgl2_renderer_uploads_voronoi_uniforms_and_draws_cerebellum_in_node(fsqc_schema):
+    surf_payload = build_renderer_payload(
+        page_token="itm_gl_1",
+        slot_token="slot_gl_1",
+        qc_task="FS_surface_workflow",
+        pipeline="fsqc",
+        targets=build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"]),
+        policy="standard",
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+
+let queuedRaf = null;
+const {{ els, parentElement }} = setupDomEnv();
+globalThis.requestAnimationFrame = (cb) => {{ queuedRaf = cb; return 1; }};
+globalThis.cancelAnimationFrame = () => {{ queuedRaf = null; }};
+
+const uniformCalls = new Map();
+let drawCalls = 0;
+const fakeGl = {{
+  VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
+  ARRAY_BUFFER: 5, ELEMENT_ARRAY_BUFFER: 6, STATIC_DRAW: 7, FLOAT: 8,
+  COLOR_BUFFER_BIT: 16, DEPTH_BUFFER_BIT: 32, DEPTH_TEST: 64, CULL_FACE: 128,
+  BACK: 256, CCW: 512, BLEND: 1024, SRC_ALPHA: 2048, ONE_MINUS_SRC_ALPHA: 4096,
+  TRIANGLES: 4, UNSIGNED_SHORT: 5123,
+  createShader: () => ({{}}),
+  shaderSource: () => {{}},
+  compileShader: () => {{}},
+  getShaderParameter: () => true,
+  deleteShader: () => {{}},
+  createProgram: () => ({{}}),
+  attachShader: () => {{}},
+  linkProgram: () => {{}},
+  getProgramParameter: () => true,
+  deleteProgram: () => {{}},
+  getUniformLocation: (_p, name) => name,
+  createVertexArray: () => ({{}}),
+  bindVertexArray: () => {{}},
+  deleteVertexArray: () => {{}},
+  createBuffer: () => ({{}}),
+  bindBuffer: () => {{}},
+  bufferData: () => {{}},
+  deleteBuffer: () => {{}},
+  enableVertexAttribArray: () => {{}},
+  vertexAttribPointer: () => {{}},
+  isContextLost: () => false,
+  viewport: () => {{}},
+  clearColor: () => {{}},
+  clear: () => {{}},
+  enable: () => {{}},
+  cullFace: () => {{}},
+  frontFace: () => {{}},
+  blendFunc: () => {{}},
+  useProgram: () => {{}},
+  depthMask: () => {{}},
+  uniformMatrix4fv: (loc, _t, v) => uniformCalls.set(loc, v.length),
+  uniformMatrix3fv: (loc, _t, v) => uniformCalls.set(loc, v.length),
+  uniform1f: (loc, v) => uniformCalls.set(loc, v),
+  uniform1i: (loc, v) => uniformCalls.set(loc, v),
+  uniform3fv: (loc, v) => uniformCalls.set(loc, v.length),
+  uniform4fv: (loc, v) => uniformCalls.set(loc, v.length),
+  drawElements: () => {{ drawCalls += 1; }},
+  getExtension: () => ({{ loseContext() {{}} }}),
+}};
+
+els.get("gl-canvas").getContext = (kind) => (kind === "webgl2" ? fakeGl : null);
+const cleanup = mod.default({{ data: {json.dumps(surf_payload)}, parentElement, setTriggerValue: () => {{}} }});
+assert.equal(els.get("engine-badge").textContent, "WebGL2 PBR");
+assert.equal(typeof queuedRaf, "function");
+queuedRaf(performance.now() + 16);
+
+assert.equal(uniformCalls.get("uParcelCount"), 34);
+assert.equal(uniformCalls.get("uParcelCenters"), 34 * 3);
+assert.equal(uniformCalls.get("uParcelMeta"), 34 * 4);
+assert.equal(uniformCalls.get("uParcelStates"), 72);
+assert.equal(uniformCalls.get("uNormalMat"), 9);
+assert.equal(uniformCalls.get("uUseVoronoi"), 1.0);
+// 2 cerebral hemispheres + 2 cerebellar lobes + midline vermis/brainstem = 5 drawElements calls!
+assert.equal(drawCalls, 5, `Expected 5 WebGL2 drawElements calls (LH/RH cortex + cerebellum/brainstem), got ${{drawCalls}}`);
+
+parentElement.isConnected = false;
+cleanup();
+console.log("WEBGL2_CONTRACT_OK");
+"""
+    assert "WEBGL2_CONTRACT_OK" in _run_node_esm(script)
