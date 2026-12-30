@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from gamification.actions import CommitAndNavigateAction, FlagRegionAction, SetRatingAction
+from gamification.arsenal import ARSENAL_TIERS, get_arcade_weapons
 from gamification.events import (
     ItemLoadedEvent,
     NavigationEvent,
@@ -39,6 +40,7 @@ from views.arcade_page import (
     STANDALONE_ARCADE_JS,
     build_arcade_progression_snapshot,
     build_demotion_notice,
+    get_arcade_dock_label,
     get_standalone_arcade_component,
     mount_standalone_arcade,
     record_arcade_round_complete,
@@ -303,9 +305,104 @@ class TestReturnToQCAndComponentRegistration:
 
         assert mount_standalone_arcade(snap, st_module=fake_st) is None
 
+    @pytest.mark.parametrize("policy", ["standard", "non_violent"])
+    def test_dock_short_labels_avoid_truncation_for_all_tiers_and_policies(self, policy):
+        profile = RaterProfile(rater_id="ace", arcade=ArcadeProgression(max_unlocked_tier=6))
+        snap = build_arcade_progression_snapshot(profile, policy=policy)
+        captured: dict = {}
+
+        def _fake_renderer(*, data, **_kwargs):
+            captured["data"] = data
+            return {"arcade_round_complete": None}
+
+        fake_st = SimpleNamespace(components=SimpleNamespace(v2=SimpleNamespace(component=MagicMock(return_value=_fake_renderer))))
+        mount_standalone_arcade(snap, st_module=fake_st)
+
+        assert len(captured["data"]["locker_weapons"]) == len(ARSENAL_TIERS)
+        for entry in captured["data"]["locker_weapons"]:
+            label = get_arcade_dock_label(entry["weapon_id"], policy)
+            assert entry["short_label"] == label
+            assert 1 <= len(label) <= 16
+
+
+def _run_arcade_node_scenario(data: dict, scenario_js: str) -> dict:
+    """Execute Standalone Arcade ESM JS in Node with a stepped 2D canvas harness and return JSON result."""
+    if shutil.which("node") is None:
+        pytest.skip("node is not installed in PATH")
+
+    harness = (
+        f"const src = {json.dumps(STANDALONE_ARCADE_JS)};\n"
+        "const mod = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));\n"
+        "function mkEl() {\n"
+        "  const listeners = new Map();\n"
+        "  return {\n"
+        "    hidden: false, textContent: '', innerHTML: '', style: {}, dataset: {}, className: '', disabled: false, title: '',\n"
+        "    addEventListener(k, fn) { listeners.set(k, fn); },\n"
+        "    removeEventListener(k) { listeners.delete(k); },\n"
+        "    dispatch(k, e = {}) { const fn = listeners.get(k); if (fn) fn(e); },\n"
+        "    appendChild() {}, focus() {}, querySelectorAll() { return []; },\n"
+        "    getBoundingClientRect() { return { left: 0, top: 0, width: 1120, height: 540 }; },\n"
+        "  };\n"
+        "}\n"
+        "const grad = { addColorStop() {} };\n"
+        "const ctx2d = new Proxy({}, {\n"
+        "  get(_t, prop) {\n"
+        "    if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => grad;\n"
+        "    if (prop === 'measureText') return (s) => ({ width: String(s).length * 7 });\n"
+        "    return () => {};\n"
+        "  },\n"
+        "});\n"
+        "let simNow = 1000; let rafCb = null;\n"
+        "globalThis.performance = { now: () => simNow };\n"
+        "globalThis.document = { createElement: () => mkEl() };\n"
+        "const winListeners = new Map();\n"
+        "globalThis.window = {\n"
+        "  devicePixelRatio: 1,\n"
+        "  addEventListener(k, fn) { winListeners.set(k, fn); },\n"
+        "  removeEventListener(k) { winListeners.delete(k); },\n"
+        "  requestAnimationFrame(cb) { rafCb = cb; return 1; },\n"
+        "  cancelAnimationFrame() { rafCb = null; },\n"
+        "};\n"
+        "function step(frames = 1, ms = 33) {\n"
+        "  for (let i = 0; i < frames; i += 1) { simNow += ms; if (rafCb) { const fn = rafCb; rafCb = null; fn(simNow); } }\n"
+        "}\n"
+        "const startBtn = mkEl(); const finishBtn = mkEl(); const dock = mkEl(); const rifleVarBtn = mkEl();\n"
+        "const canvas = { ...mkEl(), width: 1120, height: 540, getContext: () => ctx2d };\n"
+        "const els = { '[data-action=\"start\"]': startBtn, '[data-action=\"finish\"]': finishBtn, '[data-role=\"weapon-dock\"]': dock, '[data-action=\"rifle-variant\"]': rifleVarBtn };\n"
+        "const shell = { ...mkEl(), querySelector: (sel) => els[sel] || mkEl() };\n"
+        "const parentElement = { querySelector: (sel) => (sel === '.qa-shell' ? shell : sel === '.qa-canvas' ? canvas : null) };\n"
+        "const emitted = [];\n"
+        f"const cleanup = mod.default({{ data: {json.dumps(data)}, parentElement, setTriggerValue(name, val) {{ emitted.push({{ name, val }}); }} }});\n"
+        "startBtn.dispatch('click');\n"
+        "step(2);\n"
+        f"{scenario_js}\n"
+        "cleanup();\n"
+        "console.log(JSON.stringify({ state: parentElement.__qcArcadeState, emitted }));\n"
+    )
+    proc = subprocess.run(["node", "--input-type=module", "-e", harness], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"Node scenario failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def _full_arsenal_payload(policy: str = "standard") -> dict:
+    weapons = [w.model_dump(mode="json") for w in get_arcade_weapons(6, policy)]
+    for entry in weapons:
+        entry["short_label"] = get_arcade_dock_label(entry["weapon_id"], policy)
+    return {
+        "policy": policy,
+        "rank_title": "Ace Auditor",
+        "active_arcade_tier": 6,
+        "max_unlocked_tier": 6,
+        "high_score": 0,
+        "muted": True,
+        "reduced_motion": False,
+        "weapons": weapons,
+        "locker_weapons": weapons,
+    }
+
 
 class TestStandaloneArcadeJavaScript:
-    """Syntax and zero-CDN hygiene checks for Standalone Arcade ESM JS."""
+    """Syntax, zero-CDN hygiene, viewmodel, ADS-scope, and combat-juice checks for Arcade ESM JS."""
 
     def test_standalone_arcade_js_has_no_external_cdn_urls(self):
         assert "http://" not in STANDALONE_ARCADE_JS
@@ -371,6 +468,93 @@ class TestStandaloneArcadeJavaScript:
 
         assert proc.returncode == 0, f"Node runtime check failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
         assert "ARCADE_TRIGGER_OK" in proc.stdout
+
+    def test_sniper_ads_scope_hides_hip_fire_weapon_completely_in_node(self):
+        result = _run_arcade_node_scenario(
+            _full_arsenal_payload("standard"),
+            (
+                "shell.dispatch('keydown', { key: '3' });\n"
+                "step(1);\n"
+                "const hipDrawn = parentElement.__qcArcadeState.hipWeaponDrawnLastFrame;\n"
+                "canvas.dispatch('pointerdown', { clientX: 560, clientY: 220, button: 2 });\n"
+                "step(1);\n"
+                "parentElement.__qcArcadeState.hipDrawnBeforeScope = hipDrawn;\n"
+            ),
+        )
+        st_snap = result["state"]
+
+        assert st_snap["weaponId"] == "sniper"
+        assert st_snap["hipDrawnBeforeScope"] is True
+        assert st_snap["scoped"] is True
+        assert st_snap["hipWeaponDrawnLastFrame"] is False
+
+    @pytest.mark.parametrize("policy", ["standard", "non_violent"])
+    def test_all_seven_weapons_and_rifle_variants_render_and_fire_cleanly_in_node(self, policy):
+        result = _run_arcade_node_scenario(
+            _full_arsenal_payload(policy),
+            (
+                "for (const slot of ['1', '2', '3', '4', '5', '6', '7']) {\n"
+                "  shell.dispatch('keydown', { key: slot });\n"
+                "  if (slot === '2') shell.dispatch('keydown', { key: 'v' });\n"
+                "  step(1);\n"
+                "  canvas.dispatch('pointerdown', { clientX: 560, clientY: 220, button: 0 });\n"
+                "  canvas.dispatch('pointerup', { button: 0 });\n"
+                "  step(4, 50);\n"
+                "}\n"
+            ),
+        )
+        st_snap = result["state"]
+
+        assert st_snap["policy"] == policy
+        assert st_snap["weaponId"] == "f35"
+        assert st_snap["vfxCount"] >= 1
+        assert st_snap["score"] > 0
+
+    def test_combat_juice_emits_shake_tracer_casings_and_crit_popup_in_node(self):
+        result = _run_arcade_node_scenario(
+            _full_arsenal_payload("standard"),
+            (
+                "shell.dispatch('keydown', { key: '1' });\n"
+                "step(1);\n"
+                "const t1 = parentElement.__qcArcadeState.targets.find((t) => t.corrupted);\n"
+                "canvas.dispatch('pointerdown', { clientX: t1.x, clientY: t1.y, button: 0 });\n"
+                "canvas.dispatch('pointerup', { button: 0 });\n"
+                "const afterPistol = { ...parentElement.__qcArcadeState };\n"
+                "shell.dispatch('keydown', { key: '3' });\n"
+                "step(18, 33);\n"
+                "const t2 = parentElement.__qcArcadeState.targets.find((t) => t.corrupted);\n"
+                "canvas.dispatch('pointerdown', { clientX: t2.x, clientY: t2.y, button: 2 });\n"
+                "canvas.dispatch('pointerdown', { clientX: t2.x, clientY: t2.y, button: 0 });\n"
+                "parentElement.__qcArcadeState.afterPistol = afterPistol;\n"
+            ),
+        )
+        after_pistol = result["state"]["afterPistol"]
+
+        assert after_pistol["shake"] > 0
+        assert after_pistol["vfxCount"] >= 1
+        assert after_pistol["casingCount"] >= 1
+        assert "WAVE 1/5" in after_pistol["waveBannerText"]
+        assert any(txt.startswith("+") for txt in after_pistol["floatTexts"])
+        assert any("CRIT ×2!" in txt for txt in result["state"]["floatTexts"])
+
+    def test_healthy_tissue_hit_emits_penalty_popup_and_resets_combo_in_node(self):
+        result = _run_arcade_node_scenario(
+            _full_arsenal_payload("standard"),
+            (
+                "const bad = parentElement.__qcArcadeState.targets.find((t) => t.corrupted);\n"
+                "canvas.dispatch('pointerdown', { clientX: bad.x, clientY: bad.y, button: 0 });\n"
+                "canvas.dispatch('pointerup', { button: 0 });\n"
+                "const comboAfterCorrupted = parentElement.__qcArcadeState.combo;\n"
+                "step(10, 33);\n"
+                "const good = parentElement.__qcArcadeState.targets.find((t) => !t.corrupted);\n"
+                "canvas.dispatch('pointerdown', { clientX: good.x, clientY: good.y, button: 0 });\n"
+                "parentElement.__qcArcadeState.comboAfterCorrupted = comboAfterCorrupted;\n"
+            ),
+        )
+
+        assert result["state"]["comboAfterCorrupted"] > 1
+        assert result["state"]["combo"] == 1
+        assert any("HEALTHY PENALTY!" in txt for txt in result["state"]["floatTexts"])
 
 
 class TestPlaceholderPlugins:
