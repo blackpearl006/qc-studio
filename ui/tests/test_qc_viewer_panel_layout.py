@@ -105,3 +105,111 @@ def test_neither_renders_when_no_niivue_image_and_nothing_selected(patched_layou
 
     patched_layout._display_montage_panel.assert_not_called()
     patched_layout.display_iqm_distribution_panel.assert_not_called()
+
+
+def _columns_ctx_side_effect(spec, **_kwargs):
+    count = spec if isinstance(spec, int) else len(spec)
+    cols = []
+    for _ in range(count):
+        col = MagicMock()
+        col.__enter__.return_value = col
+        col.__exit__.return_value = False
+        cols.append(col)
+    return cols
+
+
+def _make_fake_gamification_host(*, minimal_chrome: bool):
+    from gamification.protocol import SlotId
+
+    plugin = MagicMock()
+    plugin.minimal_chrome = minimal_chrome
+    plugin.metadata.supported_slots = (SlotId.SIDE_PANEL_RIGHT,)
+    host = MagicMock()
+    host.plugin = plugin
+    return host
+
+
+def test_minimal_chrome_defaults_to_50pct_split_and_honors_explicit_menu_overrides(monkeypatch):
+    """Minimal-chrome 3D plugins should default to a generous 50/50 split even when the
+    landing page seeded '14 or less' -> 0.35, while honoring subsequent 35%/45%/50% menu picks."""
+    mock_st = MagicMock()
+    mock_st.session_state = {}
+    mock_st.columns.side_effect = _columns_ctx_side_effect
+    host = _make_fake_gamification_host(minimal_chrome=True)
+
+    monkeypatch.setattr(qc_viewer, "st", mock_st)
+    monkeypatch.setattr("managers.session_manager.st", mock_st)
+    monkeypatch.setattr(qc_viewer, "_get_active_gamification_host", lambda: host)
+    monkeypatch.setattr(qc_viewer, "_get_active_sentinel_probe", lambda: None)
+    monkeypatch.setattr(qc_viewer, "_render_autoplay_countdown_main_banner", MagicMock())
+    monkeypatch.setattr(qc_viewer, "_render_primary_gamification_hud", MagicMock(return_value=[]))
+    monkeypatch.setattr(qc_viewer, "_render_tasks_in_viewer", MagicMock())
+    monkeypatch.setattr(qc_viewer, "_render_gamification_side_panel_column", MagicMock())
+    monkeypatch.setattr(qc_viewer, "_render_reference_guide_and_teaching_modals", MagicMock())
+
+    # Simulate landing page default ("14 or less" -> 0.35)
+    SessionManager.init_session_state()
+    SessionManager.set_rater_screen_size("14 or less")
+    assert SessionManager.seed_gamification_panel_ratio_for_screen_size("14 or less") == pytest.approx(0.35)
+
+    with patch.object(SessionManager, "get_selected_panels", return_value={"niivue": False, "montage": True, "iqm": False}):
+        qc_viewer.display_qc_viewers(
+            dataset_dir="sample_data",
+            qc_config_path="qc.json",
+            substitution_values={},
+            participant_id="sub-CMH0001",
+            session_id="ses-01",
+            qc_pipeline="fsqc",
+            qc_task="FS_surface_workflow",
+        )
+        assert mock_st.columns.call_args.args[0] == [0.5, 0.5]
+        assert SessionManager.get_gamification_panel_ratio() == pytest.approx(0.50)
+
+        # User explicitly picks 35%, 45%, 50% in [ ☰ MENU ]
+        for chosen in (0.35, 0.45, 0.50):
+            SessionManager.set_gamification_panel_ratio(chosen)
+            qc_viewer.display_qc_viewers(
+                dataset_dir="sample_data",
+                qc_config_path="qc.json",
+                substitution_values={},
+                participant_id="sub-CMH0001",
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                qc_task="FS_surface_workflow",
+            )
+            assert mock_st.columns.call_args.args[0] == [round(1.0 - chosen, 4), round(chosen, 4)]
+
+
+def test_non_minimal_chrome_plugin_preserves_screen_size_panel_ratio(monkeypatch):
+    """Non-minimal_chrome plugins must retain existing screen-size seeded split ratio behavior."""
+    mock_st = MagicMock()
+    mock_st.session_state = {}
+    mock_st.columns.side_effect = _columns_ctx_side_effect
+    host = _make_fake_gamification_host(minimal_chrome=False)
+
+    monkeypatch.setattr(qc_viewer, "st", mock_st)
+    monkeypatch.setattr("managers.session_manager.st", mock_st)
+    monkeypatch.setattr(qc_viewer, "_get_active_gamification_host", lambda: host)
+    monkeypatch.setattr(qc_viewer, "_get_active_sentinel_probe", lambda: None)
+    monkeypatch.setattr(qc_viewer, "_render_autoplay_countdown_main_banner", MagicMock())
+    monkeypatch.setattr(qc_viewer, "_render_primary_gamification_hud", MagicMock(return_value=[]))
+    monkeypatch.setattr(qc_viewer, "_render_tasks_in_viewer", MagicMock())
+    monkeypatch.setattr(qc_viewer, "_render_gamification_side_panel_column", MagicMock())
+    monkeypatch.setattr(qc_viewer, "_render_reference_guide_and_teaching_modals", MagicMock())
+
+    SessionManager.init_session_state()
+    SessionManager.seed_gamification_panel_ratio_for_screen_size("14 or less")
+
+    with patch.object(SessionManager, "get_selected_panels", return_value={"niivue": False, "montage": True, "iqm": False}):
+        qc_viewer.display_qc_viewers(
+            dataset_dir="sample_data",
+            qc_config_path="qc.json",
+            substitution_values={},
+            participant_id="sub-CMH0001",
+            session_id="ses-01",
+            qc_pipeline="fsqc",
+            qc_task="FS_surface_workflow",
+        )
+
+    assert mock_st.columns.call_args.args[0] == [0.65, 0.35]
+    assert SessionManager.get_gamification_panel_ratio() == pytest.approx(0.35)

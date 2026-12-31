@@ -14,12 +14,14 @@ from datetime import datetime, timedelta
 from html import escape
 from pathlib import Path
 from constants import (
+    DEFAULT_GAMIFICATION_PANEL_RATIO,
     MONTAGE_HEIGHT,
     MESSAGES,
     ERROR_MESSAGES,
     SUCCESS_MESSAGES,
     INFO_MESSAGES,
     QC_RATINGS,
+    SCREEN_SIZE_DEFAULT_PANEL_RATIOS,
     SESSION_KEYS,
     VIEW_MODES,
     OVERLAY_COLORMAPS,
@@ -94,6 +96,8 @@ from sentinel.telemetry import filter_out_sentinels
 
 AUTOPLAY_RUN_CTX_KEY = "_autoplay_run_ctx"
 PENDING_QC_SAVE_MSG_KEY = "pending_qc_save_msg"
+MINIMAL_CHROME_DEFAULT_PANEL_RATIO = 0.50
+_MINIMAL_CHROME_PANEL_RATIO_SEEDED_KEY = "_minimal_chrome_panel_ratio_seeded"
 
 # Extra wait past the configured autoplay duration before advancing, so a rating click
 # made right at the boundary has time to reach the server and self-save via on_change
@@ -566,6 +570,45 @@ def _render_tasks_in_viewer(
     return parsed_cfgs, rating_cfgs
 
 
+def _resolve_gamification_panel_ratio(host: Any, minimal_chrome: bool) -> float:
+    """Resolve the right-hand gamification split ratio.
+
+    Minimal-chrome 3D plugins default to a balanced 50/50 split on first render
+    when no explicit user override has been chosen (e.g., fresh session or
+    landing-page screen-size preset such as ``"14 or less"`` -> 0.35), while
+    preserving any explicit user choice (35% / 45% / 50%) from the in-range menu
+    or caller session state.
+    """
+    if not minimal_chrome:
+        return SessionManager.get_gamification_panel_ratio()
+
+    state = getattr(st, "session_state", None)
+    already_seeded = bool(state.get(_MINIMAL_CHROME_PANEL_RATIO_SEEDED_KEY) is True) if hasattr(state, "get") else False
+    if not already_seeded:
+        raw_ratio = state.get(SESSION_KEYS["gamification_panel_ratio"]) if hasattr(state, "get") else None
+        is_numeric = isinstance(raw_ratio, (int, float)) and not isinstance(raw_ratio, bool)
+        screen_size = str(SessionManager.get_rater_screen_size() or "").strip()
+        screen_seeded_ratio = SCREEN_SIZE_DEFAULT_PANEL_RATIOS.get(screen_size) if screen_size else None
+        plugin_meta = getattr(getattr(host, "plugin", None), "metadata", None)
+        plugin_default_ratio = getattr(plugin_meta, "default_panel_ratio", None)
+        auto_seeded_default = bool(state.get("_gamification_panel_ratio_seeded") is True) if hasattr(state, "get") else False
+
+        should_upgrade_to_balanced = (
+            (not is_numeric)
+            or abs(float(raw_ratio) - DEFAULT_GAMIFICATION_PANEL_RATIO) < 1e-6
+            or (screen_seeded_ratio is not None and abs(float(raw_ratio) - float(screen_seeded_ratio)) < 1e-6)
+            or (auto_seeded_default and isinstance(plugin_default_ratio, (int, float)) and abs(float(raw_ratio) - float(plugin_default_ratio)) < 1e-6)
+        )
+        if should_upgrade_to_balanced:
+            SessionManager.set_gamification_panel_ratio(MINIMAL_CHROME_DEFAULT_PANEL_RATIO)
+        if state is not None:
+            try:
+                state[_MINIMAL_CHROME_PANEL_RATIO_SEEDED_KEY] = True
+            except Exception:  # noqa: BLE001
+                pass
+    return SessionManager.get_gamification_panel_ratio()
+
+
 def display_qc_viewers(
     dataset_dir,
     qc_config_path: str,
@@ -611,6 +654,7 @@ def display_qc_viewers(
     gamification_active = host is not None
     minimal_chrome = _is_minimal_chrome_active(host)
     has_side_panel = bool(gamification_active and SlotId.SIDE_PANEL_RIGHT in host.plugin.metadata.supported_slots)
+    side_panel_ratio = _resolve_gamification_panel_ratio(host, minimal_chrome=minimal_chrome) if has_side_panel else 0.0
     active_probe = _get_active_sentinel_probe()
     SessionManager.set_active_real_slot_context(
         participant_id=None if active_probe is not None else participant_id,
@@ -656,7 +700,7 @@ def display_qc_viewers(
         )
 
     if has_side_panel:
-        ratio = SessionManager.get_gamification_panel_ratio()
+        ratio = side_panel_ratio
         main_col, side_col = st.columns([round(1.0 - ratio, 4), round(ratio, 4)], gap="medium")
         with main_col:
             _render_tasks_in_viewer(

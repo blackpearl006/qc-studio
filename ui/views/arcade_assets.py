@@ -27,7 +27,7 @@ ARCADE_HTML = """\
       <div class="qa-stat"><span class="qa-stat-k">BEST</span><strong data-role="best">0</strong></div>
     </div>
     <div class="qa-controls-group">
-      <button type="button" class="qa-btn qa-btn-ghost" data-action="pointer-lock" title="Engage FPS Pointer-Lock Mouse-Look (ESC to unlock)">🎯 FPS Lock</button>
+      <button type="button" class="qa-btn qa-btn-ghost" data-action="pointer-lock" title="Toggle FPS Pointer-Lock Mouse-Look (L key, ESC to unlock)">🎯 FPS Lock</button>
       <button type="button" class="qa-btn qa-btn-ghost" data-action="menu-toggle" title="Open Tactical Menu (Audio, Sensitivity, Arsenal Locker)">☰ MENU</button>
       <button type="button" class="qa-btn qa-btn-ghost" data-action="finish" title="End current run and save score">🏁 End Run</button>
     </div>
@@ -35,7 +35,7 @@ ARCADE_HTML = """\
   <div class="qa-stage" data-role="stage">
     <canvas class="qa-gl-canvas" data-role="gl-canvas"></canvas>
     <canvas class="qa-canvas"></canvas>
-    <div class="qa-lock-hint" data-role="lock-hint">RMB: ADS / Scope · F: 3.5×/8× Zoom · 1–7: Arsenal · Click FPS Lock for Mouse-Look</div>
+    <div class="qa-lock-hint" data-role="lock-hint">LMB: Fire · RMB: ADS/Scope · F: 3.5×/8× · 1–7: Arsenal · L: FPS Lock</div>
     <aside class="qa-menu-drawer" data-role="menu-drawer" hidden>
       <div class="qa-menu-head">
         <span>TACTICAL RANGE MENU</span>
@@ -91,6 +91,7 @@ ARCADE_HTML = """\
           <span><kbd>F</kbd> 3.5×/8× Zoom</span>
           <span><kbd>1</kbd>–<kbd>7</kbd> Arsenal</span>
           <span><kbd>V</kbd> M4A1-S/AK-47</span>
+          <span><kbd>L</kbd> FPS Lock</span>
           <span><kbd>M</kbd> Mute</span>
         </div>
         <button type="button" class="qa-btn qa-btn-primary" data-action="start">▶ LAUNCH WAVE 1</button>
@@ -786,8 +787,11 @@ function createThreeArcadeEngine(opts) {
 
   let THREE = null;
   let renderer = null;
-  let scene = null;
-  let camera = null;
+  let sceneWorld = null;
+  let cameraWorld = null;
+  let sceneVM = null;
+  let cameraVM = null;
+  let envRenderTarget = null;
   let raycaster = null;
   let weaponPivot = null;
   let weaponModels = {};
@@ -815,16 +819,19 @@ function createThreeArcadeEngine(opts) {
   let glbLoaded = false;
   let disposed = false;
   let contextLostHandler = null;
+  let lastAspect = 16 / 9;
+  let swayX = 0;
+  let swayY = 0;
 
   const WEAPON_POSES = {
-    pistol:     { hipPos: [0.22, -0.19, -0.42], hipRot: [0.02, -0.06, 0.0], adsPos: [0.0, -0.114, -0.32], adsRot: [0.0, 0.0, 0.0], adsFov: 48, muzzle: [0, 0.032, -0.30], eject: [0.035, 0.035, -0.12] },
-    rifle_m15:  { hipPos: [0.25, -0.22, -0.47], hipRot: [0.02, -0.05, 0.0], adsPos: [0.0, -0.146, -0.28], adsRot: [0.0, 0.0, 0.0], adsFov: 41, muzzle: [0, 0.025, -0.58], eject: [0.045, 0.025, -0.14] },
-    rifle_ak47: { hipPos: [0.25, -0.23, -0.48], hipRot: [0.02, -0.05, 0.0], adsPos: [0.0, -0.126, -0.31], adsRot: [0.0, 0.0, 0.0], adsFov: 44, muzzle: [0, 0.022, -0.58], eject: [0.045, 0.025, -0.12] },
-    sniper:     { hipPos: [0.27, -0.23, -0.50], hipRot: [0.01, -0.05, 0.0], adsPos: [0.0, -0.145, -0.26], adsRot: [0.0, 0.0, 0.0], adsFov: 16, muzzle: [0, 0.028, -0.68], eject: [0.05, 0.03, -0.14] },
-    bazooka:    { hipPos: [0.30, -0.20, -0.46], hipRot: [0.0, -0.04, 0.0],  adsPos: [0.08, -0.14, -0.36], adsRot: [0.0, 0.0, 0.0], adsFov: 47, muzzle: [0, 0.02, -0.54], eject: [0.0, 0.0, 0.0] },
-    tank:       { hipPos: [0.28, -0.24, -0.50], hipRot: [0.0, -0.04, 0.0],  adsPos: [0.0, -0.18, -0.42],  adsRot: [0.0, 0.0, 0.0], adsFov: 46, muzzle: [0, 0.03, -0.66], eject: [0.0, 0.0, 0.0] },
-    torpedo:    { hipPos: [0.24, -0.21, -0.44], hipRot: [0.02, -0.05, 0.0], adsPos: [0.0, -0.135, -0.34], adsRot: [0.0, 0.0, 0.0], adsFov: 46, muzzle: [0, 0.02, -0.38], eject: [0.0, 0.0, 0.0] },
-    f35:        { hipPos: [0.24, -0.21, -0.42], hipRot: [0.02, -0.05, 0.0], adsPos: [0.0, -0.13, -0.32],  adsRot: [0.0, 0.0, 0.0], adsFov: 46, muzzle: [0, 0.02, -0.32], eject: [0.0, 0.0, 0.0] },
+    pistol:     { hipPos: [0.19, -0.175, -0.41], hipRot: [0.02, 0.065, 0.0], adsPos: [0.0, -0.056, -0.31], adsRot: [0.0, 0.0, 0.0], adsFov: 48, muzzle: [0, 0.026, -0.37], eject: [0.036, 0.034, -0.04] },
+    rifle_m15:  { hipPos: [0.21, -0.195, -0.45], hipRot: [0.02, 0.060, 0.0], adsPos: [0.0, -0.080, -0.26], adsRot: [0.0, 0.0, 0.0], adsFov: 41, muzzle: [0, 0.012, -0.66], eject: [0.046, 0.020, -0.04] },
+    rifle_ak47: { hipPos: [0.21, -0.198, -0.45], hipRot: [0.02, 0.060, 0.0], adsPos: [0.0, -0.055, -0.28], adsRot: [0.0, 0.0, 0.0], adsFov: 44, muzzle: [0, 0.008, -0.67], eject: [0.046, 0.024, -0.04] },
+    sniper:     { hipPos: [0.22, -0.195, -0.47], hipRot: [0.01, 0.055, 0.0], adsPos: [0.0, -0.084, -0.24], adsRot: [0.0, 0.0, 0.0], adsFov: 16, muzzle: [0, 0.028, -0.78], eject: [0.050, 0.028, 0.02] },
+    bazooka:    { hipPos: [0.24, -0.175, -0.44], hipRot: [0.01, 0.050, 0.0], adsPos: [0.05, -0.105, -0.35], adsRot: [0.0, 0.0, 0.0], adsFov: 47, muzzle: [0, 0.020, -0.72], eject: [0.0, 0.0, 0.0] },
+    tank:       { hipPos: [0.24, -0.195, -0.47], hipRot: [0.01, 0.050, 0.0], adsPos: [0.05, -0.125, -0.38], adsRot: [0.0, 0.0, 0.0], adsFov: 46, muzzle: [0, 0.020, -0.70], eject: [0.0, 0.0, 0.0] },
+    torpedo:    { hipPos: [0.22, -0.185, -0.44], hipRot: [0.02, 0.055, 0.0], adsPos: [0.0, -0.090, -0.34], adsRot: [0.0, 0.0, 0.0], adsFov: 46, muzzle: [0, 0.018, -0.44], eject: [0.0, 0.0, 0.0] },
+    f35:        { hipPos: [0.19, -0.175, -0.40], hipRot: [0.02, 0.055, 0.0], adsPos: [0.0, -0.065, -0.31], adsRot: [0.0, 0.0, 0.0], adsFov: 46, muzzle: [0.03, 0.016, -0.28], eject: [0.0, 0.0, 0.0] },
   };
 
   function activeWeaponKey() {
@@ -839,10 +846,11 @@ function createThreeArcadeEngine(opts) {
   function makeMat(hex, optsMat = {}) {
     return new THREE.MeshStandardMaterial({
       color: hex,
-      metalness: optsMat.metalness ?? 0.72,
+      metalness: optsMat.metalness ?? 0.65,
       roughness: optsMat.roughness ?? 0.34,
       emissive: optsMat.emissive ?? 0x000000,
       emissiveIntensity: optsMat.emissiveIntensity ?? 0.0,
+      envMapIntensity: optsMat.envMapIntensity ?? 1.15,
       transparent: Boolean(optsMat.transparent),
       opacity: optsMat.opacity ?? 1.0,
       side: optsMat.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
@@ -864,66 +872,121 @@ function createThreeArcadeEngine(opts) {
     return m;
   }
 
-  function buildRangeEnvironment() {
-    scene.background = new THREE.Color(0x05080f);
-    scene.fog = new THREE.FogExp2(0x05080f, 0.044);
+  function createStudioEnvironment() {
+    if (!THREE || typeof THREE.PMREMGenerator !== "function") return null;
+    if (!renderer || typeof renderer.getRenderTarget !== "function" || typeof renderer.setRenderTarget !== "function") {
+      return null;
+    }
+    try {
+      const envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(0x182336);
+      const addPanel = (w, h, d, x, y, z, hex) => {
+        const panel = new THREE.Mesh(
+          new THREE.BoxGeometry(w, h, d),
+          new THREE.MeshBasicMaterial({ color: hex }),
+        );
+        panel.position.set(x, y, z);
+        envScene.add(panel);
+      };
+      // Overhead fluorescent tactical softboxes
+      addPanel(7.0, 0.14, 1.8, 0, 4.2, -1.6, 0xf8fbff);
+      addPanel(5.8, 0.14, 1.5, 0, 4.2, 2.2, 0xeef6ff);
+      addPanel(4.8, 0.14, 1.4, 0, 4.2, -5.2, 0xdbeafe);
+      // Warm tungsten key bounce panels (front-right)
+      addPanel(0.18, 3.8, 5.6, 4.8, 1.6, 1.8, 0xffdfb0);
+      addPanel(3.8, 2.4, 0.18, 2.2, 1.8, 4.6, 0xffe8c8);
+      // Cool cyan rim bounce panels (rear-left)
+      addPanel(0.18, 3.8, 5.8, -4.8, 1.5, -1.8, 0x4cc9ff);
+      addPanel(4.4, 2.6, 0.18, -2.0, 1.2, -5.4, 0x38bdf8);
+      // Soft slate floor & rear fill so gun undersides never crush to black
+      addPanel(11.0, 0.18, 11.0, 0, -3.4, 0, 0x2c3c56);
+      addPanel(4.6, 2.6, 0.18, -1.8, 0.9, 4.8, 0x566c8a);
 
-    // 3-point Nolan tactical studio lighting
-    scene.add(new THREE.HemisphereLight(0x88b4e6, 0x090e1a, 0.72));
-    const keyLight = new THREE.DirectionalLight(0xeef6ff, 1.45);
-    keyLight.position.set(3.2, 5.4, 4.2);
-    scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.85);
-    rimLight.position.set(-4.0, 2.8, -5.0);
-    scene.add(rimLight);
-    const fillLight = new THREE.DirectionalLight(0xf59e0b, 0.34);
-    fillLight.position.set(4.2, 0.6, -2.0);
-    scene.add(fillLight);
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      if (typeof pmrem.compileEquirectangularShader === "function") {
+        pmrem.compileEquirectangularShader();
+      }
+      const rt = pmrem.fromScene(envScene, 0.04);
+      pmrem.dispose();
+      envScene.traverse((obj) => {
+        if (obj.geometry && typeof obj.geometry.dispose === "function") obj.geometry.dispose();
+        if (obj.material && typeof obj.material.dispose === "function") obj.material.dispose();
+      });
+      return rt;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function buildRangeEnvironment() {
+    sceneWorld.background = new THREE.Color(0x05080f);
+    sceneWorld.fog = new THREE.FogExp2(0x05080f, 0.036);
+
+    // Cinematic Nolan/CS2 4-point specimen & tactical bay lighting
+    sceneWorld.add(new THREE.HemisphereLight(0xe6f0ff, 0x1d2739, 0.95));
+
+    const specimenSpot = new THREE.SpotLight(0xfff4e2, 42, 18, Math.PI * 0.34, 0.56, 1.35);
+    specimenSpot.position.set(0.0, 3.6, -1.4);
+    specimenSpot.target.position.set(0.0, 0.10, -3.35);
+    sceneWorld.add(specimenSpot);
+    sceneWorld.add(specimenSpot.target);
+
+    const keyLight = new THREE.DirectionalLight(0xfff2e0, 1.78);
+    keyLight.position.set(3.4, 4.6, 3.8);
+    sceneWorld.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x5ec8ff, 1.32);
+    rimLight.position.set(-4.2, 2.5, -5.8);
+    sceneWorld.add(rimLight);
+
+    const underFill = new THREE.DirectionalLight(0xf6be78, 0.48);
+    underFill.position.set(3.6, -1.1, -1.2);
+    sceneWorld.add(underFill);
 
     // Floor slab + tactical lane grid
-    const floorMat = makeMat(0x0b111d, { metalness: 0.25, roughness: 0.82 });
+    const floorMat = makeMat(0x0d1422, { metalness: 0.28, roughness: 0.78 });
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 22), floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(0, -1.62, -4.5);
-    scene.add(floor);
+    sceneWorld.add(floor);
 
     const grid = new THREE.GridHelper(18, 24, 0x1e3a5f, 0x101c30);
     grid.position.set(0, -1.61, -4.5);
-    scene.add(grid);
+    sceneWorld.add(grid);
 
     // Glowing range distance strips (5m, 10m, 15m)
     const stripMat = makeMat(0x38bdf8, { metalness: 0.2, roughness: 0.3, emissive: 0x0284c7, emissiveIntensity: 0.85 });
     for (const rz of [-1.2, -3.35, -6.2]) {
-      addBox(scene, 5.8, 0.015, 0.04, 0, -1.60, rz, stripMat);
+      addBox(sceneWorld, 5.8, 0.015, 0.04, 0, -1.60, rz, stripMat);
     }
 
     // Backstop ballistic steel wall + side firing bay walls
-    const wallMat = makeMat(0x0d1524, { metalness: 0.58, roughness: 0.52 });
-    const trimMat = makeMat(0x1e293b, { metalness: 0.78, roughness: 0.32 });
+    const wallMat = makeMat(0x0f1829, { metalness: 0.52, roughness: 0.54 });
+    const trimMat = makeMat(0x283548, { metalness: 0.74, roughness: 0.32 });
     const cyanLed = makeMat(0x38bdf8, { metalness: 0.1, roughness: 0.2, emissive: 0x38bdf8, emissiveIntensity: 1.25 });
     const amberLed = makeMat(0xf59e0b, { metalness: 0.1, roughness: 0.2, emissive: 0xf59e0b, emissiveIntensity: 0.9 });
 
-    addBox(scene, 14.0, 6.2, 0.35, 0, 1.3, -9.2, wallMat);
-    addBox(scene, 0.35, 6.2, 16.0, -5.6, 1.3, -3.2, wallMat);
-    addBox(scene, 0.35, 6.2, 16.0, 5.6, 1.3, -3.2, wallMat);
+    addBox(sceneWorld, 14.0, 6.2, 0.35, 0, 1.3, -9.2, wallMat);
+    addBox(sceneWorld, 0.35, 6.2, 16.0, -5.6, 1.3, -3.2, wallMat);
+    addBox(sceneWorld, 0.35, 6.2, 16.0, 5.6, 1.3, -3.2, wallMat);
     // Overhead industrial steel trusses
     for (const tz of [-1.0, -3.6, -6.4]) {
-      addBox(scene, 11.4, 0.22, 0.24, 0, 3.65, tz, trimMat);
-      addBox(scene, 3.2, 0.05, 0.08, 0, 3.52, tz, cyanLed);
+      addBox(sceneWorld, 11.4, 0.22, 0.24, 0, 3.65, tz, trimMat);
+      addBox(sceneWorld, 3.2, 0.05, 0.08, 0, 3.52, tz, cyanLed);
     }
     // Side vertical range pillars with LED strips
     for (const sx of [-5.35, 5.35]) {
       for (const sz of [-1.6, -4.4, -7.2]) {
-        addBox(scene, 0.26, 5.2, 0.28, sx, 1.0, sz, trimMat);
-        addBox(scene, 0.05, 3.2, 0.05, sx * 0.96, 1.0, sz + 0.14, sz === -4.4 ? amberLed : cyanLed);
+        addBox(sceneWorld, 0.26, 5.2, 0.28, sx, 1.0, sz, trimMat);
+        addBox(sceneWorld, 0.05, 3.2, 0.05, sx * 0.96, 1.0, sz + 0.14, sz === -4.4 ? amberLed : cyanLed);
       }
     }
     // Foreground armored shooting bench rail
-    addBox(scene, 7.2, 0.16, 0.72, 0, -1.16, 1.15, trimMat);
-    addBox(scene, 7.2, 0.025, 0.04, 0, -1.07, 0.82, cyanLed);
+    addBox(sceneWorld, 7.2, 0.16, 0.72, 0, -1.16, 1.15, trimMat);
+    addBox(sceneWorld, 7.2, 0.025, 0.04, 0, -1.07, 0.82, cyanLed);
 
     // Central anodized neuro-specimen pedestal + counter-rotating holo rings
-    const pedBase = addCyl(scene, 1.25, 1.48, 0.32, 32, 0, -1.46, -3.35, 0, 0, 0, trimMat);
+    const pedBase = addCyl(sceneWorld, 1.25, 1.48, 0.32, 32, 0, -1.46, -3.35, 0, 0, 0, trimMat);
     pedBase.receiveShadow = true;
     pedestalRingA = new THREE.Mesh(
       new THREE.TorusGeometry(1.36, 0.022, 12, 64),
@@ -931,7 +994,7 @@ function createThreeArcadeEngine(opts) {
     );
     pedestalRingA.rotation.x = Math.PI / 2;
     pedestalRingA.position.set(0, -1.26, -3.35);
-    scene.add(pedestalRingA);
+    sceneWorld.add(pedestalRingA);
 
     pedestalRingB = new THREE.Mesh(
       new THREE.TorusGeometry(1.06, 0.014, 10, 48),
@@ -939,18 +1002,18 @@ function createThreeArcadeEngine(opts) {
     );
     pedestalRingB.rotation.x = Math.PI / 2;
     pedestalRingB.position.set(0, -1.22, -3.35);
-    scene.add(pedestalRingB);
+    sceneWorld.add(pedestalRingB);
 
     // Specimen brain rig + immediate lightweight fallback geometry while GLB streams
     brainRig = new THREE.Group();
     brainRig.position.set(0, 0.10, -3.35);
-    scene.add(brainRig);
+    sceneWorld.add(brainRig);
 
     brainInner = new THREE.Group();
     brainRig.add(brainInner);
 
     placeholderBrain = new THREE.Group();
-    const phMat = makeMat(0x64748b, { metalness: 0.15, roughness: 0.65, transparent: true, opacity: 0.72 });
+    const phMat = makeMat(0xc9b5a6, { metalness: 0.06, roughness: 0.50, transparent: true, opacity: 0.78 });
     const phL = new THREE.Mesh(new THREE.SphereGeometry(0.72, 24, 20), phMat);
     phL.scale.set(0.84, 0.92, 1.18);
     phL.position.x = -0.34;
@@ -961,11 +1024,11 @@ function createThreeArcadeEngine(opts) {
     brainRig.add(placeholderBrain);
 
     droneGroup = new THREE.Group();
-    scene.add(droneGroup);
+    sceneWorld.add(droneGroup);
 
     bossGroup = new THREE.Group();
     bossGroup.visible = false;
-    scene.add(bossGroup);
+    sceneWorld.add(bossGroup);
 
     // Exposed glowing cyan neural boss core inside Wave 5 boss
     bossCoreMesh = new THREE.Mesh(
@@ -982,146 +1045,326 @@ function createThreeArcadeEngine(opts) {
     bossGroup.add(bossRingMesh);
 
     fxGroup = new THREE.Group();
-    scene.add(fxGroup);
+    sceneWorld.add(fxGroup);
   }
 
   function buildWeaponModels3D() {
+    // Strong 3-point + frontal fill studio lighting dedicated to sceneVM foreground weapons
+    sceneVM.add(new THREE.HemisphereLight(0xf1f6ff, 0x2b394e, 1.38));
+    const vmKey = new THREE.DirectionalLight(0xfff1dc, 2.25);
+    vmKey.position.set(1.6, 2.2, 2.1);
+    sceneVM.add(vmKey);
+    const vmRim = new THREE.DirectionalLight(0x7dd3fc, 1.55);
+    vmRim.position.set(-2.1, 1.3, -1.5);
+    sceneVM.add(vmRim);
+    const vmFrontFill = new THREE.DirectionalLight(0xdbe7f5, 0.92);
+    vmFrontFill.position.set(-0.35, 0.55, 2.4);
+    sceneVM.add(vmFrontFill);
+
     weaponPivot = new THREE.Group();
-    camera.add(weaponPivot);
-    scene.add(camera);
+    sceneVM.add(weaponPivot);
 
     muzzleLight = new THREE.PointLight(0xffd27d, 0, 4.5);
     muzzleLight.position.set(0, 0.06, -0.72);
     weaponPivot.add(muzzleLight);
 
-    const gunmetal = makeMat(0x27303f, { metalness: 0.86, roughness: 0.28 });
-    const darkSteel = makeMat(0x161c26, { metalness: 0.82, roughness: 0.34 });
-    const polymer = makeMat(0x12161e, { metalness: 0.18, roughness: 0.72 });
-    const chrome = makeMat(0x94a3b8, { metalness: 0.92, roughness: 0.18 });
-    const walnut = makeMat(0x6b3a1e, { metalness: 0.08, roughness: 0.62 });
-    const olive = makeMat(0x3d4c3b, { metalness: 0.24, roughness: 0.58 });
+    // Upgraded AAA PBR materials (readable brushed gunmetal, machined steel, polymer, walnut, tactical gloves)
+    const gunmetal = makeMat(0x465160, { metalness: 0.72, roughness: 0.28, envMapIntensity: 1.35 });
+    const machinedSteel = makeMat(0x94a3b8, { metalness: 0.84, roughness: 0.22, envMapIntensity: 1.45 });
+    const darkSteel = makeMat(0x333f50, { metalness: 0.68, roughness: 0.34, envMapIntensity: 1.25 });
+    const polymer = makeMat(0x2d3644, { metalness: 0.14, roughness: 0.60, envMapIntensity: 0.95 });
+    const walnut = makeMat(0x8a4f26, { metalness: 0.06, roughness: 0.48, envMapIntensity: 0.85 });
+    const olive = makeMat(0x475c48, { metalness: 0.18, roughness: 0.54, envMapIntensity: 0.95 });
+    const warheadMat = makeMat(0xb91c1c, { metalness: 0.42, roughness: 0.34, envMapIntensity: 1.15 });
+    const gloveMat = makeMat(nv ? 0x2d4b70 : 0x3a4452, { metalness: 0.10, roughness: 0.70, envMapIntensity: 0.9 });
+    const knuckleMat = makeMat(nv ? 0x7dd3fc : 0x64748b, { metalness: 0.38, roughness: 0.40, envMapIntensity: 1.15 });
+    const nvChassis = makeMat(0xdbe4f0, { metalness: 0.46, roughness: 0.25, envMapIntensity: 1.3 });
     const tritium = makeMat(0x4ade80, { metalness: 0.1, roughness: 0.2, emissive: 0x22c55e, emissiveIntensity: 2.2 });
-    const holoRed = makeMat(0xef4444, { metalness: 0.1, roughness: 0.2, emissive: 0xef4444, emissiveIntensity: 2.4 });
-    const cyanGlow = makeMat(0x38bdf8, { metalness: 0.15, roughness: 0.2, emissive: 0x38bdf8, emissiveIntensity: 2.0 });
-    const amberGlow = makeMat(0xf59e0b, { metalness: 0.15, roughness: 0.2, emissive: 0xf59e0b, emissiveIntensity: 2.0 });
+    const holoRed = makeMat(0xff3b47, { metalness: 0.1, roughness: 0.2, emissive: 0xef4444, emissiveIntensity: 2.5, doubleSide: true });
+    const cyanGlow = makeMat(0x38bdf8, { metalness: 0.15, roughness: 0.2, emissive: 0x38bdf8, emissiveIntensity: 2.1, doubleSide: true });
+    const amberGlow = makeMat(0xfbbf24, { metalness: 0.15, roughness: 0.2, emissive: 0xf59e0b, emissiveIntensity: 2.1 });
     const purpleGlow = makeMat(0xc084fc, { metalness: 0.2, roughness: 0.2, emissive: 0xa855f7, emissiveIntensity: 2.2 });
-    const opticGlass = makeMat(0x0ea5e9, { metalness: 0.1, roughness: 0.1, transparent: true, opacity: 0.18, doubleSide: true });
-    const gloveMat = makeMat(0x1b2230, { metalness: 0.1, roughness: 0.84 });
+    const opticGlass = makeMat(0x38bdf8, { metalness: 0.12, roughness: 0.08, transparent: true, opacity: 0.22, doubleSide: true });
 
-    // Tier 0: Tactical Pistol (USP-S / P2000 with glowing 3-dot tritium iron sights) or Caution Probe
+    function buildGlovedHand(side) {
+      const g = new THREE.Group();
+      // Tactical forearm sleeve & cuff plate
+      const arm = addBox(g, 0.068, 0.062, 0.22, side * 0.015, -0.056, 0.14, gloveMat);
+      arm.rotation.x = 0.24;
+      arm.rotation.y = -side * 0.16;
+      addBox(g, 0.072, 0.016, 0.036, side * 0.010, -0.028, 0.055, knuckleMat);
+      // Palm & armored knuckle guard plate
+      addBox(g, 0.058, 0.052, 0.086, 0, -0.016, 0.0, gloveMat);
+      addBox(g, 0.062, 0.017, 0.050, 0, 0.013, -0.012, knuckleMat);
+      // Wrapped fingers + thumb
+      for (let f = 0; f < 3; f += 1) {
+        addBox(g, 0.017, 0.036, 0.021, -side * 0.022, -0.018, -0.026 - f * 0.018, gloveMat);
+      }
+      const thumb = addBox(g, 0.018, 0.020, 0.052, -side * 0.030, 0.015, -0.016, gloveMat);
+      thumb.rotation.x = -0.25;
+      return g;
+    }
+
+    function buildMuzzleFlash(poseKey) {
+      const pose = WEAPON_POSES[poseKey] || WEAPON_POSES.pistol;
+      const flash = new THREE.Group();
+      const outerMat = new THREE.MeshBasicMaterial({ color: nv ? 0x38bdf8 : 0xf97316, transparent: true, opacity: 0.82, side: THREE.DoubleSide });
+      const coreMat = new THREE.MeshBasicMaterial({ color: nv ? 0xbae6fd : 0xfff3b0, transparent: true, opacity: 0.94, side: THREE.DoubleSide });
+      for (let a = 0; a < 3; a += 1) {
+        const pl = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.052), a === 0 ? coreMat : outerMat);
+        pl.rotation.z = (a * Math.PI) / 3;
+        flash.add(pl);
+      }
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.044, 0.20, 8), outerMat);
+      cone.rotation.x = -Math.PI / 2;
+      cone.position.z = -0.09;
+      flash.add(cone);
+      flash.position.set(pose.muzzle[0], pose.muzzle[1], pose.muzzle[2]);
+      flash.visible = false;
+      return flash;
+    }
+
+    // Tier 0: Tactical USP-S Pistol (brushed gunmetal slide, machined steel bevel/barrel, polymer frame, dual gloved hands)
     const pistol = new THREE.Group();
     if (nv) {
-      addCyl(pistol, 0.022, 0.028, 0.30, 16, 0, 0.02, -0.14, Math.PI / 2, 0, 0, darkSteel);
-      addCyl(pistol, 0.016, 0.016, 0.05, 16, 0, 0.02, -0.30, Math.PI / 2, 0, 0, amberGlow);
-      addBox(pistol, 0.044, 0.052, 0.14, 0, -0.01, -0.02, polymer);
+      addCyl(pistol, 0.022, 0.028, 0.30, 16, 0, 0.022, -0.14, Math.PI / 2, 0, 0, nvChassis);
+      addCyl(pistol, 0.025, 0.025, 0.04, 16, 0, 0.022, -0.05, Math.PI / 2, 0, 0, machinedSteel);
+      addCyl(pistol, 0.017, 0.017, 0.05, 16, 0, 0.022, -0.31, Math.PI / 2, 0, 0, amberGlow);
+      addBox(pistol, 0.046, 0.054, 0.15, 0, -0.010, -0.01, polymer);
     } else {
-      // Slide + suppressor + grip
-      addBox(pistol, 0.040, 0.044, 0.23, 0, 0.024, -0.10, gunmetal);
-      addBox(pistol, 0.036, 0.028, 0.19, 0, -0.008, -0.08, polymer);
-      addCyl(pistol, 0.015, 0.015, 0.14, 16, 0, 0.022, -0.27, Math.PI / 2, 0, 0, darkSteel);
-      addBox(pistol, 0.034, 0.105, 0.052, 0, -0.068, 0.0, polymer).rotation.x = 0.22;
-      // Tritium 3-dot glowing iron sights (rear left/right + front post)
-      addBox(pistol, 0.010, 0.013, 0.010, -0.012, 0.052, -0.005, darkSteel);
-      addBox(pistol, 0.010, 0.013, 0.010, 0.012, 0.052, -0.005, darkSteel);
-      addBox(pistol, 0.0045, 0.0045, 0.004, -0.012, 0.053, 0.001, tritium);
-      addBox(pistol, 0.0045, 0.0045, 0.004, 0.012, 0.053, 0.001, tritium);
-      addBox(pistol, 0.006, 0.014, 0.010, 0, 0.053, -0.20, darkSteel);
-      addBox(pistol, 0.0045, 0.0045, 0.004, 0, 0.054, -0.194, tritium);
+      // Polymer lower frame, trigger guard & angled tactical grip
+      addBox(pistol, 0.042, 0.032, 0.24, 0, -0.008, -0.04, polymer);
+      addBox(pistol, 0.044, 0.008, 0.12, 0, -0.022, -0.11, machinedSteel); // under-barrel Picatinny rail
+      addBox(pistol, 0.012, 0.032, 0.044, 0, -0.036, -0.005, polymer);
+      const pGrip = addBox(pistol, 0.038, 0.112, 0.060, 0, -0.072, 0.052, polymer);
+      pGrip.rotation.x = -0.22;
+
+      // Reciprocating brushed gunmetal slide + machined steel top ridge, ejection port & serrations
+      const slideGroup = new THREE.Group();
+      pistol.add(slideGroup);
+      pistol.userData.slideGroup = slideGroup;
+      addBox(slideGroup, 0.046, 0.040, 0.25, 0, 0.026, -0.042, gunmetal);
+      addBox(slideGroup, 0.034, 0.007, 0.245, 0, 0.047, -0.042, machinedSteel);
+      addBox(slideGroup, 0.048, 0.014, 0.048, 0.004, 0.034, -0.035, machinedSteel); // ejection port
+      for (let s = 0; s < 4; s += 1) {
+        addBox(slideGroup, 0.048, 0.028, 0.005, 0, 0.025, 0.026 + s * 0.012, darkSteel);
+      }
+      // Glowing 3-dot tritium iron sights
+      addBox(slideGroup, 0.011, 0.013, 0.012, -0.014, 0.054, 0.068, darkSteel);
+      addBox(slideGroup, 0.011, 0.013, 0.012, 0.014, 0.054, 0.068, darkSteel);
+      addBox(slideGroup, 0.0048, 0.0048, 0.004, -0.014, 0.055, 0.074, tritium);
+      addBox(slideGroup, 0.0048, 0.0048, 0.004, 0.014, 0.055, 0.074, tritium);
+      addBox(slideGroup, 0.006, 0.014, 0.012, 0, 0.054, -0.155, darkSteel);
+      addBox(slideGroup, 0.0048, 0.0048, 0.004, 0, 0.055, -0.149, tritium);
+
+      // Machined suppressor with steel collar & muzzle ring
+      addCyl(pistol, 0.016, 0.016, 0.19, 16, 0, 0.026, -0.255, Math.PI / 2, 0, 0, darkSteel);
+      addCyl(pistol, 0.018, 0.018, 0.022, 16, 0, 0.026, -0.175, Math.PI / 2, 0, 0, machinedSteel);
+      addCyl(pistol, 0.017, 0.017, 0.014, 16, 0, 0.026, -0.345, Math.PI / 2, 0, 0, machinedSteel);
     }
-    addBox(pistol, 0.056, 0.064, 0.085, 0, -0.075, 0.02, gloveMat);
+    const pRHand = buildGlovedHand(1);
+    pRHand.position.set(0.012, -0.070, 0.065);
+    const pLHand = buildGlovedHand(-1);
+    pLHand.position.set(-0.024, -0.080, 0.042);
+    pLHand.rotation.y = 0.28;
+    pistol.add(pRHand, pLHand);
+    pistol.userData.muzzleFlash = buildMuzzleFlash("pistol");
+    pistol.add(pistol.userData.muzzleFlash);
     weaponModels.pistol = pistol;
 
     // Tier 1A: M4A1-S with 3D EOTech Holographic Sight (or Crimson Precision Beam)
     const m15 = new THREE.Group();
     if (nv) {
-      addCyl(m15, 0.026, 0.034, 0.48, 16, 0, 0.02, -0.26, Math.PI / 2, 0, 0, darkSteel);
-      addBox(m15, 0.056, 0.058, 0.24, 0, 0.01, -0.06, gunmetal);
-      addCyl(m15, 0.020, 0.020, 0.06, 16, 0, 0.02, -0.52, Math.PI / 2, 0, 0, holoRed);
+      addCyl(m15, 0.026, 0.034, 0.50, 16, 0, 0.014, -0.28, Math.PI / 2, 0, 0, nvChassis);
+      addBox(m15, 0.058, 0.062, 0.25, 0, 0.004, -0.02, gunmetal);
+      addBox(m15, 0.062, 0.012, 0.25, 0, 0.038, -0.02, machinedSteel);
+      addCyl(m15, 0.020, 0.020, 0.06, 16, 0, 0.014, -0.56, Math.PI / 2, 0, 0, holoRed);
     } else {
-      // Upper/lower receiver + quad-rail handguard + cylindrical suppressor
-      addBox(m15, 0.054, 0.070, 0.26, 0, 0.008, -0.08, darkSteel);
-      addBox(m15, 0.048, 0.052, 0.24, 0, 0.016, -0.32, gunmetal);
-      addCyl(m15, 0.019, 0.019, 0.20, 18, 0, 0.018, -0.52, Math.PI / 2, 0, 0, darkSteel);
-      addBox(m15, 0.024, 0.12, 0.052, 0, -0.082, -0.14, polymer).rotation.x = 0.14;
+      addBox(m15, 0.056, 0.066, 0.26, 0, 0.0, 0.0, gunmetal);
+      addBox(m15, 0.062, 0.012, 0.26, 0, 0.038, -0.01, machinedSteel); // Picatinny top rail
+      addBox(m15, 0.054, 0.056, 0.27, 0, 0.006, -0.27, darkSteel); // quad-rail handguard
+      addBox(m15, 0.058, 0.010, 0.26, 0, 0.036, -0.27, machinedSteel);
+      for (let v = 0; v < 4; v += 1) {
+        addBox(m15, 0.058, 0.012, 0.024, 0, 0.006, -0.17 - v * 0.054, polymer);
+      }
+      addCyl(m15, 0.018, 0.018, 0.26, 16, 0, 0.008, -0.52, Math.PI / 2, 0, 0, darkSteel);
+      addCyl(m15, 0.020, 0.020, 0.024, 16, 0, 0.008, -0.41, Math.PI / 2, 0, 0, machinedSteel);
+      const mMag = addBox(m15, 0.032, 0.14, 0.064, 0, -0.095, -0.08, polymer);
+      mMag.rotation.x = 0.16;
+      const mGrip = addBox(m15, 0.036, 0.10, 0.052, 0, -0.075, 0.08, polymer);
+      mGrip.rotation.x = -0.26;
+      addCyl(m15, 0.024, 0.026, 0.18, 12, 0, 0.005, 0.22, Math.PI / 2, 0, 0, polymer);
+      // Reciprocating machined steel bolt carrier
+      const mBolt = new THREE.Group();
+      addBox(mBolt, 0.012, 0.022, 0.076, 0.028, 0.012, -0.02, machinedSteel);
+      m15.add(mBolt);
+      m15.userData.boltGroup = mBolt;
       // 3D EOTech Holographic Optic Hood + translucent glass + floating crimson holo ring & dot
       const holoHood = new THREE.Group();
-      holoHood.position.set(0, 0.074, -0.06);
-      addBox(holoHood, 0.050, 0.014, 0.074, 0, -0.022, 0, darkSteel);
-      addBox(holoHood, 0.008, 0.052, 0.066, -0.025, 0.006, 0, darkSteel);
-      addBox(holoHood, 0.008, 0.052, 0.066, 0.025, 0.006, 0, darkSteel);
-      addBox(holoHood, 0.058, 0.008, 0.066, 0, 0.032, 0, darkSteel);
-      const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.042, 0.044), opticGlass);
+      holoHood.position.set(0, 0.068, -0.015);
+      addBox(holoHood, 0.054, 0.015, 0.080, 0, -0.020, 0, darkSteel);
+      addBox(holoHood, 0.009, 0.052, 0.062, -0.026, 0.012, 0, gunmetal);
+      addBox(holoHood, 0.009, 0.052, 0.062, 0.026, 0.012, 0, gunmetal);
+      addBox(holoHood, 0.060, 0.009, 0.062, 0, 0.038, 0, machinedSteel);
+      const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.044, 0.042), opticGlass);
+      lens.position.set(0, 0.012, -0.006);
       holoHood.add(lens);
-      const reticleRing = new THREE.Mesh(new THREE.RingGeometry(0.009, 0.0115, 24), holoRed);
-      reticleRing.position.set(0, 0.005, 0.002);
+      const reticleRing = new THREE.Mesh(new THREE.RingGeometry(0.0085, 0.0105, 24), holoRed);
+      reticleRing.position.set(0, 0.012, -0.005);
       holoHood.add(reticleRing);
-      const reticleDot = new THREE.Mesh(new THREE.CircleGeometry(0.0024, 12), holoRed);
-      reticleDot.position.set(0, 0.005, 0.003);
+      const reticleDot = new THREE.Mesh(new THREE.CircleGeometry(0.0022, 12), holoRed);
+      reticleDot.position.set(0, 0.012, -0.004);
       holoHood.add(reticleDot);
       m15.add(holoHood);
     }
+    const mRHand = buildGlovedHand(1);
+    mRHand.position.set(0.018, -0.074, 0.092);
+    const mLHand = buildGlovedHand(-1);
+    mLHand.position.set(-0.026, -0.044, -0.25);
+    mLHand.rotation.y = 0.22;
+    m15.add(mRHand, mLHand);
+    m15.userData.muzzleFlash = buildMuzzleFlash("rifle_m15");
+    m15.add(m15.userData.muzzleFlash);
     weaponModels.rifle_m15 = m15;
 
-    // Tier 1B: AK-47 with stamped steel receiver, walnut furniture & hooded iron sights
+    // Tier 1B: AK-47 with stamped gunmetal receiver, oiled walnut wood furniture & machined steel sights
     const ak47 = new THREE.Group();
-    addBox(ak47, 0.052, 0.066, 0.25, 0, 0.006, -0.08, darkSteel);
-    addBox(ak47, 0.046, 0.046, 0.22, 0, 0.004, -0.30, walnut);
-    addCyl(ak47, 0.014, 0.014, 0.18, 14, 0, 0.036, -0.29, Math.PI / 2, 0, 0, gunmetal);
-    addCyl(ak47, 0.012, 0.012, 0.22, 14, 0, 0.012, -0.49, Math.PI / 2, 0, 0, darkSteel);
-    addBox(ak47, 0.026, 0.13, 0.052, 0, -0.088, -0.16, darkSteel).rotation.x = 0.28;
-    // Rear tangent notch + hooded front post
-    addBox(ak47, 0.011, 0.016, 0.014, -0.011, 0.052, -0.12, darkSteel);
-    addBox(ak47, 0.011, 0.016, 0.014, 0.011, 0.052, -0.12, darkSteel);
-    addBox(ak47, 0.005, 0.022, 0.010, 0, 0.049, -0.52, darkSteel);
-    addBox(ak47, 0.004, 0.006, 0.004, 0, 0.056, -0.515, amberGlow);
+    addBox(ak47, 0.056, 0.068, 0.26, 0, 0.0, 0.0, gunmetal);
+    addBox(ak47, 0.050, 0.022, 0.24, 0, 0.036, 0.005, machinedSteel);
+    const akStock = addBox(ak47, 0.046, 0.078, 0.22, 0, -0.016, 0.23, walnut);
+    akStock.rotation.x = -0.10;
+    addBox(ak47, 0.054, 0.046, 0.22, 0, -0.006, -0.24, walnut);
+    addCyl(ak47, 0.022, 0.022, 0.19, 14, 0, 0.028, -0.23, Math.PI / 2, 0, 0, walnut);
+    addCyl(ak47, 0.012, 0.012, 0.12, 12, 0, 0.028, -0.37, Math.PI / 2, 0, 0, darkSteel);
+    addCyl(ak47, 0.012, 0.013, 0.30, 14, 0, 0.004, -0.49, Math.PI / 2, 0, 0, gunmetal);
+    addCyl(ak47, 0.016, 0.014, 0.055, 12, 0, 0.004, -0.65, Math.PI / 2, 0, 0, machinedSteel);
+    const akMag1 = addBox(ak47, 0.034, 0.11, 0.066, 0, -0.085, -0.09, darkSteel);
+    akMag1.rotation.x = 0.22;
+    const akMag2 = addBox(ak47, 0.034, 0.095, 0.062, 0, -0.165, -0.12, darkSteel);
+    akMag2.rotation.x = 0.44;
+    const akGrip = addBox(ak47, 0.036, 0.095, 0.050, 0, -0.072, 0.085, walnut);
+    akGrip.rotation.x = -0.26;
+    const akBolt = new THREE.Group();
+    addBox(akBolt, 0.038, 0.014, 0.048, 0.032, 0.024, -0.04, machinedSteel);
+    ak47.add(akBolt);
+    ak47.userData.boltGroup = akBolt;
+    // Rear tangent iron sight notch + hooded glowing front sight post
+    addBox(ak47, 0.014, 0.014, 0.032, -0.012, 0.054, -0.095, darkSteel);
+    addBox(ak47, 0.014, 0.014, 0.032, 0.012, 0.054, -0.095, darkSteel);
+    addBox(ak47, 0.005, 0.036, 0.014, 0, 0.034, -0.59, darkSteel);
+    const akRing = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.0035, 8, 16), machinedSteel);
+    akRing.position.set(0, 0.048, -0.59);
+    ak47.add(akRing);
+    addBox(ak47, 0.004, 0.012, 0.004, 0, 0.048, -0.59, tritium);
+    const akRHand = buildGlovedHand(1);
+    akRHand.position.set(0.018, -0.072, 0.098);
+    const akLHand = buildGlovedHand(-1);
+    akLHand.position.set(-0.026, -0.044, -0.24);
+    akLHand.rotation.y = 0.20;
+    ak47.add(akRHand, akLHand);
+    ak47.userData.muzzleFlash = buildMuzzleFlash("rifle_ak47");
+    ak47.add(ak47.userData.muzzleFlash);
     weaponModels.rifle_ak47 = ak47;
 
     // Tier 2: AWP / L96A1 Optical Ballistic Sniper (or Precision Laser Loupe)
     const sniper = new THREE.Group();
-    const chassisMat = nv ? darkSteel : olive;
-    addBox(sniper, 0.054, 0.068, 0.34, 0, -0.002, -0.14, chassisMat);
-    addCyl(sniper, 0.014, 0.018, 0.44, 16, 0, 0.024, -0.48, Math.PI / 2, 0, 0, gunmetal);
-    addBox(sniper, 0.032, 0.032, 0.055, 0, 0.024, -0.70, darkSteel);
-    // Oversized matte-black optical scope tube + cyan objective
-    addCyl(sniper, 0.028, 0.024, 0.28, 18, 0, 0.078, -0.16, Math.PI / 2, 0, 0, darkSteel);
-    addCyl(sniper, 0.022, 0.022, 0.01, 18, 0, 0.078, -0.30, Math.PI / 2, 0, 0, cyanGlow);
-    addCyl(sniper, 0.008, 0.008, 0.055, 10, 0.042, 0.022, -0.04, 0, 0, -0.6, chrome);
+    const chassisMat = nv ? nvChassis : olive;
+    addBox(sniper, 0.060, 0.072, 0.36, 0, -0.006, -0.06, chassisMat);
+    addBox(sniper, 0.052, 0.044, 0.28, 0, 0.026, -0.04, gunmetal);
+    addCyl(sniper, 0.015, 0.019, 0.54, 16, 0, 0.028, -0.47, Math.PI / 2, 0, 0, machinedSteel);
+    addBox(sniper, 0.036, 0.030, 0.074, 0, 0.028, -0.75, darkSteel);
+    const snBolt = new THREE.Group();
+    snBolt.position.set(0.028, 0.026, 0.04);
+    addBox(snBolt, 0.042, 0.010, 0.014, 0.020, 0, 0, machinedSteel);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), machinedSteel);
+    knob.position.set(0.044, -0.004, 0);
+    snBolt.add(knob);
+    sniper.add(snBolt);
+    sniper.userData.boltGroup = snBolt;
+    // Variable ballistic optic scope + machined scope rings
+    addBox(sniper, 0.020, 0.028, 0.022, 0, 0.058, -0.14, machinedSteel);
+    addBox(sniper, 0.020, 0.028, 0.022, 0, 0.058, 0.02, machinedSteel);
+    addCyl(sniper, 0.022, 0.022, 0.28, 18, 0, 0.084, -0.07, Math.PI / 2, 0, 0, darkSteel);
+    addCyl(sniper, 0.031, 0.023, 0.09, 18, 0, 0.084, -0.24, Math.PI / 2, 0, 0, gunmetal);
+    addCyl(sniper, 0.025, 0.023, 0.07, 18, 0, 0.084, 0.09, Math.PI / 2, 0, 0, gunmetal);
+    addCyl(sniper, 0.022, 0.022, 0.01, 18, 0, 0.084, -0.29, Math.PI / 2, 0, 0, cyanGlow);
+    const snRHand = buildGlovedHand(1);
+    snRHand.position.set(0.020, -0.070, 0.11);
+    const snLHand = buildGlovedHand(-1);
+    snLHand.position.set(-0.026, -0.046, -0.22);
+    sniper.add(snRHand, snLHand);
+    sniper.userData.muzzleFlash = buildMuzzleFlash("sniper");
+    sniper.add(sniper.userData.muzzleFlash);
     weaponModels.sniper = sniper;
 
     // Tier 3: RPG-7 Bazooka (or Magnetic Containment Pod)
     const bazooka = new THREE.Group();
-    addCyl(bazooka, 0.048, 0.044, 0.66, 20, 0, 0.02, -0.22, Math.PI / 2, 0, 0, nv ? darkSteel : olive);
-    addCyl(bazooka, 0.056, 0.048, 0.14, 20, 0, 0.02, -0.32, Math.PI / 2, 0, 0, nv ? cyanGlow : walnut);
+    addCyl(bazooka, 0.045, 0.045, 0.70, 20, 0, 0.02, -0.14, Math.PI / 2, 0, 0, nv ? nvChassis : olive);
+    addCyl(bazooka, 0.054, 0.054, 0.24, 18, 0, 0.02, -0.08, Math.PI / 2, 0, 0, nv ? cyanGlow : walnut);
+    addCyl(bazooka, 0.050, 0.050, 0.032, 18, 0, 0.02, -0.42, Math.PI / 2, 0, 0, machinedSteel);
+    addCyl(bazooka, 0.056, 0.038, 0.12, 18, 0, 0.02, -0.54, Math.PI / 2, 0, 0, nv ? cyanGlow : warheadMat);
     const warhead = new THREE.Mesh(
-      new THREE.ConeGeometry(0.058, 0.18, 18),
-      nv ? cyanGlow : makeMat(0x4d5d44, { metalness: 0.35, roughness: 0.45 }),
+      new THREE.ConeGeometry(0.056, 0.16, 18),
+      nv ? nvChassis : warheadMat,
     );
     warhead.rotation.x = -Math.PI / 2;
-    warhead.position.set(0, 0.02, -0.62);
+    warhead.position.set(0, 0.02, -0.68);
     bazooka.add(warhead);
-    addBox(bazooka, 0.014, 0.06, 0.014, -0.052, 0.062, -0.34, darkSteel);
+    addBox(bazooka, 0.008, 0.074, 0.008, -0.036, 0.084, -0.34, machinedSteel);
+    addBox(bazooka, 0.008, 0.074, 0.008, 0.036, 0.084, -0.34, machinedSteel);
+    addBox(bazooka, 0.074, 0.006, 0.008, 0, 0.104, -0.34, tritium);
+    const bzRHand = buildGlovedHand(1);
+    bzRHand.position.set(0.024, -0.068, -0.05);
+    const bzLHand = buildGlovedHand(-1);
+    bzLHand.position.set(-0.028, -0.065, -0.24);
+    bazooka.add(bzRHand, bzLHand);
+    bazooka.userData.muzzleFlash = buildMuzzleFlash("bazooka");
+    bazooka.add(bazooka.userData.muzzleFlash);
     weaponModels.bazooka = bazooka;
 
     // Tier 4: 120mm Tank Sabot Cannon (or Cryo Chamber)
     const tank = new THREE.Group();
-    addCyl(tank, 0.052, 0.064, 0.74, 22, 0, 0.02, -0.30, Math.PI / 2, 0, 0, nv ? darkSteel : olive);
-    addCyl(tank, 0.078, 0.078, 0.18, 22, 0, 0.02, -0.38, Math.PI / 2, 0, 0, gunmetal);
-    addCyl(tank, 0.042, 0.042, 0.02, 22, 0, 0.02, -0.67, Math.PI / 2, 0, 0, nv ? cyanGlow : amberGlow);
+    addBox(tank, 0.12, 0.10, 0.34, 0, -0.01, -0.02, gunmetal);
+    addCyl(tank, 0.048, 0.058, 0.62, 22, 0, 0.018, -0.38, Math.PI / 2, 0, 0, nv ? nvChassis : olive);
+    addCyl(tank, 0.072, 0.072, 0.16, 22, 0, 0.018, -0.40, Math.PI / 2, 0, 0, machinedSteel);
+    addCyl(tank, 0.044, 0.044, 0.02, 22, 0, 0.018, -0.69, Math.PI / 2, 0, 0, nv ? cyanGlow : amberGlow);
+    const tkRHand = buildGlovedHand(1);
+    tkRHand.position.set(0.036, -0.080, 0.04);
+    tank.add(tkRHand);
+    tank.userData.muzzleFlash = buildMuzzleFlash("tank");
+    tank.add(tank.userData.muzzleFlash);
     weaponModels.tank = tank;
 
     // Tier 5: Sonar Torpedo Designator (or Wash Wave)
     const torpedo = new THREE.Group();
-    addBox(torpedo, 0.10, 0.082, 0.24, 0, 0.01, -0.14, darkSteel);
-    addCyl(torpedo, 0.026, 0.026, 0.14, 18, 0, 0.02, -0.30, Math.PI / 2, 0, 0, gunmetal);
-    addBox(torpedo, 0.078, 0.052, 0.01, 0, 0.015, -0.016, cyanGlow);
+    addBox(torpedo, 0.11, 0.084, 0.24, 0, 0.01, -0.14, gunmetal);
+    addBox(torpedo, 0.116, 0.012, 0.22, 0, 0.054, -0.14, machinedSteel);
+    addCyl(torpedo, 0.028, 0.030, 0.18, 18, 0, 0.018, -0.33, Math.PI / 2, 0, 0, machinedSteel);
+    addBox(torpedo, 0.082, 0.054, 0.01, 0, 0.015, -0.016, cyanGlow);
+    const tpRHand = buildGlovedHand(1);
+    tpRHand.position.set(0.056, -0.058, -0.05);
+    const tpLHand = buildGlovedHand(-1);
+    tpLHand.position.set(-0.056, -0.058, -0.05);
+    torpedo.add(tpRHand, tpLHand);
+    torpedo.userData.muzzleFlash = buildMuzzleFlash("torpedo");
+    torpedo.add(torpedo.userData.muzzleFlash);
     weaponModels.torpedo = torpedo;
 
     // Tier 6: F-35 Laser Target Designator (or Orbital Beam)
     const f35 = new THREE.Group();
-    addBox(f35, 0.11, 0.076, 0.22, 0, 0.01, -0.12, darkSteel);
-    addCyl(f35, 0.018, 0.018, 0.10, 16, -0.028, 0.018, -0.26, Math.PI / 2, 0, 0, nv ? cyanGlow : purpleGlow);
-    addCyl(f35, 0.018, 0.018, 0.10, 16, 0.028, 0.018, -0.26, Math.PI / 2, 0, 0, nv ? cyanGlow : purpleGlow);
-    addBox(f35, 0.084, 0.046, 0.01, 0, 0.014, -0.008, nv ? cyanGlow : purpleGlow);
+    addBox(f35, 0.13, 0.084, 0.18, 0, 0.008, -0.10, gunmetal);
+    addBox(f35, 0.136, 0.012, 0.16, 0, 0.052, -0.10, machinedSteel);
+    addCyl(f35, 0.022, 0.024, 0.12, 16, -0.032, 0.016, -0.22, Math.PI / 2, 0, 0, machinedSteel);
+    addCyl(f35, 0.022, 0.024, 0.12, 16, 0.032, 0.016, -0.22, Math.PI / 2, 0, 0, machinedSteel);
+    addCyl(f35, 0.016, 0.016, 0.012, 16, 0.032, 0.016, -0.285, Math.PI / 2, 0, 0, nv ? cyanGlow : purpleGlow);
+    addBox(f35, 0.092, 0.050, 0.01, 0, 0.012, -0.006, nv ? cyanGlow : purpleGlow);
+    const fRHand = buildGlovedHand(1);
+    fRHand.position.set(0.064, -0.052, -0.05);
+    const fLHand = buildGlovedHand(-1);
+    fLHand.position.set(-0.064, -0.052, -0.05);
+    f35.add(fRHand, fLHand);
+    f35.userData.muzzleFlash = buildMuzzleFlash("f35");
+    f35.add(f35.userData.muzzleFlash);
     weaponModels.f35 = f35;
 
     for (const grp of Object.values(weaponModels)) {
@@ -1233,15 +1476,21 @@ function createThreeArcadeEngine(opts) {
     }
   }
 
-  function getMuzzleWorldPosition() {
-    const pose = WEAPON_POSES[activeWeaponKey()] || WEAPON_POSES.pistol;
-    const v = new THREE.Vector3(pose.muzzle[0], pose.muzzle[1], pose.muzzle[2]);
+  function weaponLocalToWorld(lx, ly, lz) {
+    const v = new THREE.Vector3(lx, ly, lz);
     if (weaponPivot && weaponPivot.visible) {
       weaponPivot.updateMatrixWorld(true);
-      return v.applyMatrix4(weaponPivot.matrixWorld);
+      v.applyMatrix4(weaponPivot.matrixWorld);
+    } else {
+      v.set(0, -0.06, -0.45);
     }
-    camera.updateMatrixWorld(true);
-    return new THREE.Vector3(0, -0.06, -0.45).applyMatrix4(camera.matrixWorld);
+    cameraWorld.updateMatrixWorld(true);
+    return v.applyMatrix4(cameraWorld.matrixWorld);
+  }
+
+  function getMuzzleWorldPosition() {
+    const pose = WEAPON_POSES[activeWeaponKey()] || WEAPON_POSES.pistol;
+    return weaponLocalToWorld(pose.muzzle[0], pose.muzzle[1], pose.muzzle[2]);
   }
 
   function spawnTracer3D(startVec, endVec, colorHex, dur = 0.16, radius = 0.012) {
@@ -1292,7 +1541,7 @@ function createThreeArcadeEngine(opts) {
   function spawnCasing3D(wid) {
     if (!active || !THREE || !fxGroup || reducedMotion || !weaponPivot || !weaponPivot.visible) return;
     const pose = WEAPON_POSES[activeWeaponKey()] || WEAPON_POSES.pistol;
-    const start = new THREE.Vector3(pose.eject[0], pose.eject[1], pose.eject[2]).applyMatrix4(weaponPivot.matrixWorld);
+    const start = weaponLocalToWorld(pose.eject[0], pose.eject[1], pose.eject[2]);
     const geom = new THREE.CylinderGeometry(0.008, 0.008, wid === "sniper" ? 0.042 : 0.028, 8);
     const mat = makeMat(nv ? 0x38bdf8 : 0xfacc15, { metalness: 0.92, roughness: 0.22 });
     const mesh = new THREE.Mesh(geom, mat);
@@ -1347,26 +1596,31 @@ function createThreeArcadeEngine(opts) {
   }
 
   function projectToScreen(worldVec, w, h) {
-    if (!camera || !worldVec) return { x: w * 0.5, y: h * 0.5 };
-    const p = worldVec.clone().project(camera);
+    if (!cameraWorld || !worldVec) return { x: w * 0.5, y: h * 0.5 };
+    const p = worldVec.clone().project(cameraWorld);
     return {
       x: (p.x * 0.5 + 0.5) * w,
       y: (-p.y * 0.5 + 0.5) * h,
     };
   }
 
-  function aimNdc(w, h) {
-    if (state.pointerLocked) return { x: 0, y: 0 };
-    return {
-      x: (state.mouseX / Math.max(1, w)) * 2 - 1,
-      y: -((state.mouseY / Math.max(1, h)) * 2 - 1),
-    };
+  function syncCameraPose() {
+    if (!active || !cameraWorld) return;
+    const shakeRad = reducedMotion ? 0 : (state.shake * 0.0014);
+    const sx = shakeRad > 0 ? (Math.random() - 0.5) * shakeRad : 0;
+    const sy = shakeRad > 0 ? (Math.random() - 0.5) * shakeRad : 0;
+    cameraWorld.rotation.order = "YXZ";
+    cameraWorld.rotation.y = state.camYaw + sx;
+    cameraWorld.rotation.x = state.camPitch + sy + state.recoil * 0.0015;
+    cameraWorld.position.set(0, 0.22, 2.75);
+    cameraWorld.updateMatrixWorld(true);
   }
 
   function pickAim(w, h) {
-    if (!active || !raycaster || !camera) return null;
-    const ndc = aimNdc(w, h);
-    raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
+    if (!active || !raycaster || !cameraWorld) return null;
+    syncCameraPose();
+    // Always fire down the centered FPS reticle (mouse hover & Pointer Lock both steer cameraWorld!)
+    raycaster.setFromCamera(new THREE.Vector2(0, 0), cameraWorld);
 
     // Wave 4: prioritize 3D Artifact Drones
     if (state.wave === 4 && droneGroup && droneGroup.children.length > 0) {
@@ -1455,7 +1709,7 @@ function createThreeArcadeEngine(opts) {
 
   function updateRoiMaterials(dt) {
     if (!glbLoaded) return;
-    const pulse = 0.72 + 0.45 * Math.sin(state.time * 5.2);
+    const pulse = 0.5 + 0.5 * Math.sin(state.time * 4.8);
     const xrayActive = state.wave === 3 || isScoped();
     const wave5Boss = state.wave === 5 && state.boss && state.boss.hp > 0;
     const byId = new Map(state.targets.map((t) => [t.id, t]));
@@ -1470,26 +1724,26 @@ function createThreeArcadeEngine(opts) {
         if (isSub) {
           mat.color.setHex(0x38bdf8);
           mat.emissive.setHex(0x0ea5e9);
-          mat.emissiveIntensity = 1.4;
+          mat.emissiveIntensity = 0.95;
           mat.transparent = false;
           mat.opacity = 1.0;
           mat.depthWrite = true;
         } else {
-          mat.color.setHex(flash > 0.25 ? 0xffffff : 0x7f1d1d);
-          mat.emissive.setHex(flash > 0.25 ? 0xfef08a : 0xdc2626);
-          mat.emissiveIntensity = 0.55 + 0.45 * pulse + flash * 1.4;
+          mat.color.setHex(flash > 0.25 ? 0xfef08a : 0xc83737);
+          mat.emissive.setHex(flash > 0.25 ? 0xf59e0b : 0x7f1d1d);
+          mat.emissiveIntensity = 0.26 + 0.22 * pulse + flash * 1.1;
           mat.transparent = true;
-          mat.opacity = isScoped() ? 0.26 : 0.78;
+          mat.opacity = isScoped() ? 0.26 : 0.84;
           mat.depthWrite = !isScoped();
         }
         continue;
       }
 
       if (state.wave === 4) {
-        // Intact serene emerald/slate healthy brain while Artifact Drones swarm outside
-        mat.color.setHex(isSub ? 0x38bdf8 : 0x34d399);
-        mat.emissive.setHex(isSub ? 0x0284c7 : 0x047857);
-        mat.emissiveIntensity = 0.26;
+        // Intact serene anatomical cortex with subtle emerald sheen while Artifact Drones swarm outside
+        mat.color.setHex(isSub ? 0x38bdf8 : 0x8cc9b0);
+        mat.emissive.setHex(isSub ? 0x0284c7 : 0x065f46);
+        mat.emissiveIntensity = 0.14;
         mat.transparent = false;
         mat.opacity = 1.0;
         mat.depthWrite = true;
@@ -1500,33 +1754,35 @@ function createThreeArcadeEngine(opts) {
       const t = tid ? byId.get(tid) : null;
       if (t && t.corrupted && t.hp > 0) {
         const fl = t.hitFlash || 0;
+        // Vivid glowing crimson (#ef4444) / deep amber (#f59e0b) with restrained emissive so sulci stay razor-sharp
         mat.color.setHex(fl > 0.2 ? 0xffffff : (t.deep ? 0xf59e0b : 0xef4444));
-        mat.emissive.setHex(fl > 0.2 ? 0xfef08a : (t.deep ? 0xd97706 : 0xdc2626));
-        mat.emissiveIntensity = 0.72 + 0.52 * pulse + fl * 1.5;
+        mat.emissive.setHex(fl > 0.2 ? 0xfde047 : (t.deep ? 0xb45309 : 0x991b1b));
+        mat.emissiveIntensity = 0.26 + 0.24 * pulse + fl * 1.2;
         mat.transparent = false;
         mat.opacity = 1.0;
         mat.depthWrite = true;
       } else if (t && !t.corrupted) {
         const fl = t.hitFlash || 0;
-        mat.color.setHex(fl > 0.2 ? 0xfde68a : 0x10b981);
-        mat.emissive.setHex(fl > 0.2 ? 0xf59e0b : 0x059669);
-        mat.emissiveIntensity = 0.42 + fl * 1.1;
+        // Clean anatomical emerald (#10b981) protected tissue with full gyral relief
+        mat.color.setHex(fl > 0.2 ? 0xfde047 : 0x10b981);
+        mat.emissive.setHex(fl > 0.2 ? 0xf59e0b : 0x064e3b);
+        mat.emissiveIntensity = 0.16 + fl * 1.0;
         mat.transparent = false;
         mat.opacity = 1.0;
         mat.depthWrite = true;
       } else if (xrayActive && !isSub) {
         // Translucent frosted X-Ray cortex exposing glowing deep nuclei
-        mat.color.setHex(0x38bdf8);
+        mat.color.setHex(0x7dd3fc);
         mat.emissive.setHex(0x0c4a6e);
-        mat.emissiveIntensity = 0.22;
+        mat.emissiveIntensity = 0.18;
         mat.transparent = true;
-        mat.opacity = isScoped() ? 0.09 : 0.16;
+        mat.opacity = isScoped() ? 0.10 : 0.18;
         mat.depthWrite = false;
       } else {
-        // Neutral anatomical pial cortex
-        mat.color.setHex(isSub ? 0x64748b : 0x8ea0b8);
-        mat.emissive.setHex(0x0f172a);
-        mat.emissiveIntensity = 0.14;
+        // Matte-organic anatomical slate-ivory pial cortex (#c9b5a6) so every sulcus & gyrus pops
+        mat.color.setHex(isSub ? 0xb3a196 : 0xc9b5a6);
+        mat.emissive.setHex(0x181312);
+        mat.emissiveIntensity = 0.06;
         mat.transparent = false;
         mat.opacity = 1.0;
         mat.depthWrite = true;
@@ -1597,7 +1853,7 @@ function createThreeArcadeEngine(opts) {
         const dy = ((t.baseY || 0.4) - 0.42) * 2.4 + Math.sin(state.time * (t.speedY || 1.2) + (t.phase || 0)) * 0.48;
         const dz = -3.35 + Math.sin(ang) * 1.45;
         dm.position.set(dx, dy, dz);
-        dm.lookAt(camera.position);
+        dm.lookAt(cameraWorld.position);
         if (dm.userData.gimbal) dm.userData.gimbal.rotation.z += dt * 3.8;
         if (dm.userData.ringMat) {
           dm.userData.ringMat.emissiveIntensity = t.hitFlash > 0.15 ? 3.5 : 1.35;
@@ -1646,9 +1902,11 @@ function createThreeArcadeEngine(opts) {
   }
 
   function updateCameraAndWeapon(dt, w, h) {
-    if (!active || !camera || !weaponPivot) return;
+    if (!active || !cameraWorld || !weaponPivot) return;
     const wKey = activeWeaponKey();
     const pose = WEAPON_POSES[wKey] || WEAPON_POSES.pistol;
+    const aspect = w / Math.max(1, h);
+    lastAspect = aspect;
 
     // Smooth RMB ADS blend
     const adsWanted = state.rmbDown || (state.weaponId === "sniper" && state.shiftDown);
@@ -1658,60 +1916,73 @@ function createThreeArcadeEngine(opts) {
     const targetFov = isScoped()
       ? (state.sniperZoom >= 7 ? 7.5 : 16.0)
       : (58.0 + (pose.adsFov - 58.0) * state.adsBlend);
-    if (Math.abs(camera.fov - targetFov) > 0.05) {
-      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 14.0);
-      camera.updateProjectionMatrix();
+    if (Math.abs(cameraWorld.fov - targetFov) > 0.05) {
+      cameraWorld.fov += (targetFov - cameraWorld.fov) * Math.min(1, dt * 14.0);
+      cameraWorld.updateProjectionMatrix();
     }
 
-    // Camera orientation: Pointer-Lock FPS mouse-look OR smooth free-cursor parallax
-    let yaw = state.camYaw;
-    let pitch = state.camPitch;
-    if (!state.pointerLocked) {
-      const ndc = aimNdc(w, h);
-      const targetYaw = -ndc.x * 0.14;
-      const targetPitch = ndc.y * 0.09;
-      state.camYaw += (targetYaw - state.camYaw) * Math.min(1, dt * 8.5);
-      state.camPitch += (targetPitch - state.camPitch) * Math.min(1, dt * 8.5);
-      yaw = state.camYaw;
-      pitch = state.camPitch;
-    }
-
-    const shakeRad = reducedMotion ? 0 : (state.shake * 0.0014);
-    const sx = shakeRad > 0 ? (Math.random() - 0.5) * shakeRad : 0;
-    const sy = shakeRad > 0 ? (Math.random() - 0.5) * shakeRad : 0;
-    camera.rotation.order = "YXZ";
-    camera.rotation.y = yaw + sx;
-    camera.rotation.x = pitch + sy + state.recoil * 0.0015;
-    camera.position.set(0, 0.22, 2.75);
+    // Smoothly decay mouse-look velocity for weapon inertia sway
+    state.lookVelX = (state.lookVelX || 0) * Math.max(0, 1 - dt * 10);
+    state.lookVelY = (state.lookVelY || 0) * Math.max(0, 1 - dt * 10);
+    syncCameraPose();
 
     // Show active 3D weapon model (hide hip-fire weapon completely when Sniper optical scope engaged!)
     for (const [key, grp] of Object.entries(weaponModels)) {
       grp.visible = key === wKey;
     }
+    const activeGrp = weaponModels[wKey] || weaponModels.pistol;
     const hideForScope = isScoped();
     weaponPivot.visible = !hideForScope;
     state.hipWeaponDrawnLastFrame = !hideForScope;
 
     if (!hideForScope) {
       const b = state.adsBlend;
-      const swayX = reducedMotion ? 0 : Math.cos(state.time * 1.7) * 0.005 * (1 - b * 0.72);
-      const swayY = reducedMotion ? 0 : Math.sin(state.time * 3.4) * 0.004 * (1 - b * 0.72);
-      const kickZ = state.recoil * 0.0038;
-      const kickPitch = state.recoil * 0.0065;
+      const narrowScale = Math.min(1.0, Math.max(0.58, aspect / 1.32));
+      const hipX = pose.hipPos[0] * narrowScale;
+      const hipY = pose.hipPos[1] + (1.0 - narrowScale) * 0.025;
+      const hipZ = pose.hipPos[2] - (1.0 - narrowScale) * 0.06;
+
+      swayX += (Math.max(-0.028, Math.min(0.028, -(state.lookVelX || 0) * 0.024)) - swayX) * Math.min(1, dt * 10);
+      swayY += (Math.max(-0.022, Math.min(0.022, -(state.lookVelY || 0) * 0.020)) - swayY) * Math.min(1, dt * 10);
+      const bobX = reducedMotion ? 0 : Math.cos(state.time * 1.8) * 0.0045 * (1 - b * 0.78);
+      const bobY = reducedMotion ? 0 : Math.sin(state.time * 3.6) * 0.0038 * (1 - b * 0.78);
+      const kickZ = state.recoil * 0.0036;
+      const kickPitch = state.recoil * 0.0068;
+
       weaponPivot.position.set(
-        pose.hipPos[0] + (pose.adsPos[0] - pose.hipPos[0]) * b + swayX,
-        pose.hipPos[1] + (pose.adsPos[1] - pose.hipPos[1]) * b + swayY,
-        pose.hipPos[2] + (pose.adsPos[2] - pose.hipPos[2]) * b + kickZ,
+        hipX + (pose.adsPos[0] - hipX) * b + swayX * (1 - b * 0.72) + bobX,
+        hipY + (pose.adsPos[1] - hipY) * b + swayY * (1 - b * 0.72) + bobY - state.recoil * 0.0008,
+        hipZ + (pose.adsPos[2] - hipZ) * b + kickZ,
       );
       weaponPivot.rotation.set(
-        pose.hipRot[0] + (pose.adsRot[0] - pose.hipRot[0]) * b + kickPitch,
-        pose.hipRot[1] + (pose.adsRot[1] - pose.hipRot[1]) * b,
-        pose.hipRot[2] + (pose.adsRot[2] - pose.hipRot[2]) * b,
+        pose.hipRot[0] + (pose.adsRot[0] - pose.hipRot[0]) * b + kickPitch + swayY * 0.65,
+        pose.hipRot[1] + (pose.adsRot[1] - pose.hipRot[1]) * b + swayX * 0.75,
+        pose.hipRot[2] + (pose.adsRot[2] - pose.hipRot[2]) * b - swayX * 0.35,
       );
+
+      // Reciprocating pistol slide, rifle/sniper bolt & 3D muzzle flash star
+      if (activeGrp) {
+        if (activeGrp.userData.slideGroup) {
+          activeGrp.userData.slideGroup.position.z = Math.min(0.045, state.recoil * 0.0035);
+        }
+        if (activeGrp.userData.boltGroup) {
+          activeGrp.userData.boltGroup.position.z = Math.min(0.05, state.recoil * 0.0032);
+        }
+        if (activeGrp.userData.muzzleFlash) {
+          const mf = activeGrp.userData.muzzleFlash;
+          const showFlash = !reducedMotion && state.muzzleFlash > 0.25;
+          mf.visible = showFlash;
+          if (showFlash) {
+            const s = 0.7 + state.muzzleFlash * 0.65;
+            mf.scale.setScalar(s);
+            mf.rotation.z = state.time * 42.0;
+          }
+        }
+      }
     }
 
     if (muzzleLight) {
-      muzzleLight.intensity = state.muzzleFlash * 4.5;
+      muzzleLight.intensity = state.muzzleFlash * 5.2;
     }
   }
 
@@ -1774,21 +2045,45 @@ function createThreeArcadeEngine(opts) {
   }
 
   function resize(w, h) {
-    if (!active || !renderer || !camera) return;
+    if (!active || !renderer || !cameraWorld) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const aspect = w / Math.max(1, h);
+    lastAspect = aspect;
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
-    camera.aspect = w / Math.max(1, h);
-    camera.updateProjectionMatrix();
+    cameraWorld.aspect = aspect;
+    cameraWorld.updateProjectionMatrix();
+    if (cameraVM) {
+      cameraVM.aspect = aspect;
+      cameraVM.updateProjectionMatrix();
+    }
   }
 
   function render(dt, w, h) {
-    if (!active || !renderer || !scene || !camera) return;
+    if (!active || !renderer || !sceneWorld || !cameraWorld) return;
     updateWorldPositions(dt, w, h);
     updateRoiMaterials(dt);
     updateCameraAndWeapon(dt, w, h);
     updateFx3D(dt);
-    renderer.render(scene, camera);
+    if (typeof renderer.clear === "function") renderer.clear();
+    renderer.render(sceneWorld, cameraWorld);
+    if (sceneVM && cameraVM && weaponPivot && weaponPivot.visible) {
+      if (typeof renderer.clearDepth === "function") renderer.clearDepth();
+      renderer.render(sceneVM, cameraVM);
+    }
+  }
+
+  function disposeSceneResources(scn) {
+    if (!scn) return;
+    scn.traverse((obj) => {
+      if (obj.geometry && typeof obj.geometry.dispose === "function") obj.geometry.dispose();
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m && typeof m.dispose === "function") m.dispose();
+        }
+      }
+    });
   }
 
   function dispose() {
@@ -1798,23 +2093,20 @@ function createThreeArcadeEngine(opts) {
       glCanvas.removeEventListener("webglcontextlost", contextLostHandler);
       contextLostHandler = null;
     }
-    if (scene) {
-      scene.traverse((obj) => {
-        if (obj.geometry && typeof obj.geometry.dispose === "function") obj.geometry.dispose();
-        if (obj.material) {
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const m of mats) {
-            if (m && typeof m.dispose === "function") m.dispose();
-          }
-        }
-      });
+    disposeSceneResources(sceneWorld);
+    disposeSceneResources(sceneVM);
+    if (envRenderTarget && typeof envRenderTarget.dispose === "function") {
+      try { envRenderTarget.dispose(); } catch (_err) { /* ignore */ }
     }
+    envRenderTarget = null;
     if (renderer && typeof renderer.dispose === "function") {
       try { renderer.dispose(); } catch (_err) { /* ignore */ }
     }
     renderer = null;
-    scene = null;
-    camera = null;
+    sceneWorld = null;
+    cameraWorld = null;
+    sceneVM = null;
+    cameraVM = null;
   }
 
   async function boot() {
@@ -1830,12 +2122,24 @@ function createThreeArcadeEngine(opts) {
         return;
       }
       renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, powerPreference: "high-performance", alpha: false });
+      renderer.autoClear = false;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.18;
+      renderer.toneMappingExposure = 1.24;
       if (THREE.SRGBColorSpace) renderer.outputColorSpace = THREE.SRGBColorSpace;
-      scene = new THREE.Scene();
-      camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.04, 48);
+
+      sceneWorld = new THREE.Scene();
+      cameraWorld = new THREE.PerspectiveCamera(58, lastAspect, 0.04, 48);
+      sceneVM = new THREE.Scene();
+      cameraVM = new THREE.PerspectiveCamera(48, lastAspect, 0.015, 8.0);
       raycaster = new THREE.Raycaster();
+
+      envRenderTarget = createStudioEnvironment();
+      if (envRenderTarget && envRenderTarget.texture) {
+        sceneWorld.environment = envRenderTarget.texture;
+        sceneVM.environment = envRenderTarget.texture;
+        if ("environmentIntensity" in sceneWorld) sceneWorld.environmentIntensity = 0.85;
+        if ("environmentIntensity" in sceneVM) sceneVM.environmentIntensity = 1.35;
+      }
 
       buildRangeEnvironment();
       buildWeaponModels3D();
@@ -1872,18 +2176,31 @@ function createThreeArcadeEngine(opts) {
           root.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
           root.scale.setScalar(scale);
 
+          const MatCtor = THREE.MeshPhysicalMaterial || THREE.MeshStandardMaterial;
           root.traverse((obj) => {
             if (obj.isMesh) {
               const name = String(obj.name || "");
+              if (obj.geometry) {
+                if (typeof obj.geometry.computeBoundingBox === "function") obj.geometry.computeBoundingBox();
+                if (!obj.geometry.attributes?.normal && typeof obj.geometry.computeVertexNormals === "function") {
+                  obj.geometry.computeVertexNormals();
+                }
+              }
               obj.userData.roiName = name;
               obj.userData.isSubcortical = subcorticalSet.has(name);
-              obj.material = new THREE.MeshStandardMaterial({
-                color: 0x8ea0b8,
-                metalness: 0.08,
-                roughness: 0.58,
-                emissive: 0x0f172a,
-                emissiveIntensity: 0.14,
-              });
+              const matOpts = {
+                color: 0xc9b5a6,
+                metalness: 0.04,
+                roughness: 0.44,
+                emissive: 0x181312,
+                emissiveIntensity: 0.06,
+                envMapIntensity: 0.72,
+              };
+              if (THREE.MeshPhysicalMaterial && MatCtor === THREE.MeshPhysicalMaterial) {
+                matOpts.clearcoat = 0.28;
+                matOpts.clearcoatRoughness = 0.34;
+              }
+              obj.material = new MatCtor(matOpts);
               if (name) roiMeshes.set(name, obj);
             }
           });
@@ -1911,6 +2228,8 @@ function createThreeArcadeEngine(opts) {
   return {
     isActive: () => active,
     isGlbLoaded: () => glbLoaded,
+    hasEnvMap: () => Boolean(envRenderTarget && envRenderTarget.texture && sceneVM && sceneVM.environment && sceneWorld && sceneWorld.environment),
+    syncCameraPose,
     resize,
     render,
     syncWaveObjects,
@@ -2005,6 +2324,8 @@ export default function (component) {
     menuOpen: false,
     camYaw: 0,
     camPitch: 0,
+    lookVelX: 0,
+    lookVelY: 0,
     adsBlend: 0,
     hovered3d: null,
     weaponUseCounts: {},
@@ -2118,12 +2439,16 @@ export default function (component) {
       rifleVariant: state.rifleVariant,
       policy,
       rendererMode: threeEngine && threeEngine.isActive() ? "three_3d" : "canvas_2d",
+      envMapActive: Boolean(threeEngine && typeof threeEngine.hasEnvMap === "function" && threeEngine.hasEnvMap()),
       brainAtlasUrl: assetUrls.brain_atlas_glb || "",
       scoped: isScoped(),
       adsBlend: Number(state.adsBlend.toFixed(3)),
       sniperZoom: state.sniperZoom,
       sensitivity: state.sensitivity,
       pointerLocked: state.pointerLocked,
+      shotsFired: state.shotsFired,
+      camYaw: Number(state.camYaw.toFixed(4)),
+      camPitch: Number(state.camPitch.toFixed(4)),
       menuOpen: state.menuOpen,
       hipWeaponDrawnLastFrame: state.hipWeaponDrawnLastFrame,
       score: state.score,
@@ -2209,28 +2534,55 @@ export default function (component) {
     }
   }
 
+  function getPointerLockTarget() {
+    return stageEl || canvas;
+  }
+
+  function isStagePointerLocked() {
+    const stage = getPointerLockTarget();
+    if (!stage) return false;
+    const root = typeof stage.getRootNode === "function" ? stage.getRootNode() : null;
+    const rootEl = root && root.pointerLockElement ? root.pointerLockElement : null;
+    const docEl = typeof document !== "undefined" ? document.pointerLockElement : null;
+    return Boolean(
+      (rootEl && (rootEl === stage || rootEl === canvas)) ||
+      (docEl && (docEl === stage || docEl === canvas)),
+    );
+  }
+
+  function hasActivePointerLock() {
+    if (isStagePointerLocked()) return true;
+    const stage = getPointerLockTarget();
+    const root = stage && typeof stage.getRootNode === "function" ? stage.getRootNode() : null;
+    if (root && root.pointerLockElement) return true;
+    return Boolean(typeof document !== "undefined" && document.pointerLockElement);
+  }
+
   function setMenuOpen(open) {
     state.menuOpen = Boolean(open);
     if (menuDrawerEl) menuDrawerEl.hidden = !state.menuOpen;
-    if (state.menuOpen && state.pointerLocked && typeof document !== "undefined" && typeof document.exitPointerLock === "function") {
+    if (state.menuOpen && hasActivePointerLock() && typeof document !== "undefined" && typeof document.exitPointerLock === "function") {
       try { document.exitPointerLock(); } catch (_err) { /* ignore */ }
     }
     if (state.menuOpen) renderMenuLocker();
-    syncDebugSnapshot();
+    updateHud();
   }
 
   function togglePointerLock() {
     if (typeof document === "undefined") return;
-    if (document.pointerLockElement) {
+    if (hasActivePointerLock()) {
       if (typeof document.exitPointerLock === "function") {
         try { document.exitPointerLock(); } catch (_err) { /* ignore */ }
       }
       return;
     }
-    const target = stageEl || canvas;
+    const target = getPointerLockTarget();
     if (target && typeof target.requestPointerLock === "function") {
       setMenuOpen(false);
-      try { target.requestPointerLock(); } catch (_err) { /* ignore */ }
+      try {
+        const res = target.requestPointerLock();
+        if (res && typeof res.catch === "function") res.catch(() => {});
+      } catch (_err) { /* ignore */ }
     }
   }
 
@@ -2258,8 +2610,12 @@ export default function (component) {
     if (menuLockBtn) menuLockBtn.textContent = state.pointerLocked ? "🔓 Release Lock" : "🎯 Engage Lock";
     if (lockHintEl) {
       lockHintEl.textContent = state.pointerLocked
-        ? "FPS POINTER-LOCK ACTIVE · RMB: ADS / Scope · F: 3.5×/8× · ESC: Unlock"
-        : "RMB: ADS / Scope · F: 3.5×/8× Zoom · 1–7: Arsenal · Click FPS Lock for Mouse-Look";
+        ? "FPS POINTER-LOCK ACTIVE · LMB: Fire · RMB: ADS/Scope · F: 3.5×/8× · ESC: Unlock"
+        : "LMB: Fire · RMB: ADS/Scope · F: 3.5×/8× · 1–7: Arsenal · L: FPS Lock";
+    }
+    if (canvas && canvas.style) {
+      const fpsHideCursor = Boolean(threeEngine && threeEngine.isActive() && state.phase === "playing" && !state.menuOpen);
+      canvas.style.cursor = fpsHideCursor ? "none" : "crosshair";
     }
     if (rifleRowEl) rifleRowEl.hidden = nv;
     if (rifleVarBtn) {
@@ -2464,7 +2820,7 @@ export default function (component) {
     state.mouseDown = false;
     state.rmbDown = false;
     state.shiftDown = false;
-    if (typeof document !== "undefined" && document.pointerLockElement && typeof document.exitPointerLock === "function") {
+    if (hasActivePointerLock() && typeof document !== "undefined" && typeof document.exitPointerLock === "function") {
       try { document.exitPointerLock(); } catch (_err) { /* ignore */ }
     }
     const acc = state.shotsFired > 0 ? Math.round((state.shotsHit / state.shotsFired) * 1000) / 10 : 100.0;
@@ -2553,7 +2909,7 @@ export default function (component) {
     state.hitMarkerCrit = isCrit;
     foley.playHit(isCrit);
     spawnParticles(hitX, hitY, isCrit ? "#38bdf8" : wColor, isCrit ? 24 : 15, isCrit ? 235 : 170);
-    addFloat(hitX, hitY - 14, isCrit ? `CRIT ×2! +${pts}` : `+${pts}`, isCrit ? "#38bdf8" : "#4ade80", isCrit ? 1.18 : 1.0);
+    addFloat(hitX, hitY - 14, isCrit ? `CRIT ×2! +${pts}` : `+${pts}`, isCrit ? "#7dd3fc" : "#fde047", isCrit ? 1.20 : 1.04);
   }
 
   function computeWeaponPose(w, h, wid) {
@@ -2612,11 +2968,12 @@ export default function (component) {
     foley.playWeapon(wid);
 
     const { w, h } = resizeCanvas();
-    const x = state.pointerLocked ? w * 0.5 : state.mouseX;
-    const y = state.pointerLocked ? h * 0.5 : state.mouseY;
+    const useThree3d = Boolean(threeEngine && threeEngine.isActive());
+    const x = useThree3d || state.pointerLocked ? w * 0.5 : state.mouseX;
+    const y = useThree3d || state.pointerLocked ? h * 0.5 : state.mouseY;
 
     // Real Three.js 3D Raycast Combat Path
-    if (threeEngine && threeEngine.isActive()) {
+    if (useThree3d) {
       const pick = threeEngine.pickAim(w, h);
       const muzzlePos = threeEngine.getMuzzleWorldPosition();
       const colorInt = parseInt(String(stat.color || "#38bdf8").replace("#", ""), 16) || 0x38bdf8;
@@ -2667,8 +3024,8 @@ export default function (component) {
             state.hitMarkerCrit = false;
             foley.playPenalty();
             threeEngine.spawnSparks3D(endPt, 0xfbbf24, 12);
-            addFloat(sx, sy - 16, "HEALTHY PENALTY!", "#fbbf24", 1.12);
-            showBanner("HEALTHY PENALTY — SPARE EMERALD TISSUE! COMBO RESET", "#f59e0b", 1.2);
+            addFloat(sx, sy - 16, "HEALTHY PENALTY!", "#fde047", 1.16);
+            showBanner("HEALTHY PENALTY — SPARE EMERALD TISSUE! COMBO RESET", "#fde047", 1.35);
           } else {
             state.shotsHit += 1;
             const isCrit = wid === "sniper" && (Boolean(hitTarget.deep) || isScoped());
@@ -2693,7 +3050,7 @@ export default function (component) {
           threeEngine.spawnSparks3D(endPt, isCrit ? 0x38bdf8 : colorInt, isCrit ? 22 : 12);
           const sx = pick.screenPoint ? pick.screenPoint.x : x;
           const sy = pick.screenPoint ? pick.screenPoint.y : y;
-          addFloat(sx, sy - 16, isCrit ? `CRIT ×2! +${pts}` : `+${pts}`, isCrit ? "#38bdf8" : "#4ade80", isCrit ? 1.18 : 1.0);
+          addFloat(sx, sy - 16, isCrit ? `CRIT ×2! +${pts}` : `+${pts}`, isCrit ? "#7dd3fc" : "#fde047", isCrit ? 1.20 : 1.04);
         } else if (pick && pick.worldPoint) {
           threeEngine.spawnSparks3D(pick.worldPoint, 0x64748b, 6);
         }
@@ -2793,8 +3150,8 @@ export default function (component) {
           state.hitMarkerCrit = false;
           foley.playPenalty();
           spawnParticles(hitTarget.x, hitTarget.y, "#fbbf24", 12, 130);
-          addFloat(hitTarget.x, hitTarget.y - 16, "HEALTHY PENALTY!", "#fbbf24", 1.12);
-          showBanner("HEALTHY PENALTY — SPARE EMERALD TISSUE! COMBO RESET", "#f59e0b", 1.2);
+          addFloat(hitTarget.x, hitTarget.y - 16, "HEALTHY PENALTY!", "#fde047", 1.16);
+          showBanner("HEALTHY PENALTY — SPARE EMERALD TISSUE! COMBO RESET", "#fde047", 1.35);
         } else {
           state.shotsHit += 1;
           const isCrit = wid === "sniper" && (Boolean(hitTarget.deep) || isScoped());
@@ -2818,7 +3175,7 @@ export default function (component) {
           state.hitMarkerCrit = isCrit;
           foley.playHit(isCrit);
           spawnParticles(x, y, isCrit ? "#38bdf8" : stat.color, isCrit ? 24 : 13, 195);
-          addFloat(x, y - 16, isCrit ? `CRIT ×2! +${pts}` : `+${pts}`, isCrit ? "#38bdf8" : "#4ade80", isCrit ? 1.18 : 1.0);
+          addFloat(x, y - 16, isCrit ? `CRIT ×2! +${pts}` : `+${pts}`, isCrit ? "#7dd3fc" : "#fde047", isCrit ? 1.20 : 1.04);
         }
       } else {
         spawnParticles(x, y, "#64748b", 6, 85);
@@ -4906,31 +5263,34 @@ export default function (component) {
       c.restore();
     }
 
-    // Compact Bottom-Center Status / Penalty Toast
+    // Upper-Center Feedback / Penalty Toast (below top HUD bar — zero overlap with brain or bottom hint!)
     if (state.bannerTimer > 0 && state.bannerText) {
       c.save();
-      c.globalAlpha = Math.min(1, state.bannerTimer * 1.5);
-      c.font = "700 12px system-ui, sans-serif";
-      const tw = Math.min(w - 36, Math.max(220, measureTextSafe(c, state.bannerText) + 32));
+      c.globalAlpha = Math.min(1, state.bannerTimer * 1.8);
+      c.font = "800 12px system-ui, sans-serif";
+      const tw = Math.min(w - 36, Math.max(220, measureTextSafe(c, state.bannerText) + 36));
       const bx = (w - tw) * 0.5;
-      const by = h - 42;
-      roundRectPath(c, bx, by, tw, 28, 7);
-      c.fillStyle = "rgba(8, 13, 25, 0.88)";
+      let by = state.wave === 5 && state.boss ? 44 : 12;
+      if (state.waveBannerTimer > 0 && state.waveBannerText) {
+        by += state.waveBannerSub ? 64 : 48;
+      }
+      roundRectPath(c, bx, by, tw, 30, 8);
+      c.fillStyle = "rgba(5, 9, 18, 0.92)";
       c.fill();
       c.strokeStyle = state.bannerColor;
-      c.lineWidth = 1.4;
+      c.lineWidth = 1.6;
       c.stroke();
       c.fillStyle = state.bannerColor;
       c.textAlign = "center";
-      c.fillText(state.bannerText, w * 0.5, by + 18);
+      c.fillText(state.bannerText, w * 0.5, by + 19);
       c.restore();
     }
   }
 
   function draw3dHudOverlay(c, w, h) {
     c.clearRect(0, 0, w, h);
-    const x = state.pointerLocked ? w * 0.5 : state.mouseX;
-    const y = state.pointerLocked ? h * 0.5 : state.mouseY;
+    const x = w * 0.5;
+    const y = h * 0.5;
     const stat = WEAPON_STATS[state.weaponId] || WEAPON_STATS.pistol;
 
     // Subtle ambient weapon discharge vignette flash
@@ -4966,16 +5326,27 @@ export default function (component) {
       c.restore();
     }
 
-    // Floating projected score / CRIT / penalty callouts
+    // High-contrast luminous floating projected score / CRIT / penalty callouts
     for (const fl of state.floats) {
+      const frac = Math.max(0, fl.life / Math.max(0.01, fl.maxLife));
+      const pop = frac > 0.86 ? 0.84 + ((1 - frac) / 0.14) * 0.26 : 1.0;
+      const alpha = Math.min(1, frac / 0.35);
       c.save();
-      c.globalAlpha = Math.max(0, Math.min(1, fl.life / fl.maxLife));
-      c.font = `800 ${Math.round(13 * (fl.scale || 1))}px system-ui, sans-serif`;
+      c.translate(fl.x, fl.y);
+      c.scale(pop, pop);
+      c.globalAlpha = Math.max(0, alpha);
+      c.font = `900 ${Math.round(15 * (fl.scale || 1))}px system-ui, sans-serif`;
       c.textAlign = "center";
-      c.fillStyle = "#020617";
-      c.fillText(fl.text, fl.x + 1, fl.y + 1);
-      c.fillStyle = fl.color || "#f8fafc";
-      c.fillText(fl.text, fl.x, fl.y);
+      c.lineJoin = "round";
+      c.shadowColor = "rgba(2, 6, 23, 0.96)";
+      c.shadowBlur = 8;
+      c.shadowOffsetX = 0;
+      c.shadowOffsetY = 2;
+      c.strokeStyle = "rgba(2, 6, 23, 0.96)";
+      c.lineWidth = 4.2;
+      c.strokeText(fl.text, 0, 0);
+      c.fillStyle = fl.color || "#fde047";
+      c.fillText(fl.text, 0, 0);
       c.restore();
     }
 
@@ -5207,13 +5578,38 @@ export default function (component) {
     }
   }
 
+  const handledEvents = new WeakSet();
+  function markEventHandled(e) {
+    if (!e || typeof e !== "object") return true;
+    if (handledEvents.has(e)) return false;
+    handledEvents.add(e);
+    return true;
+  }
+
+  function isOverlayUiTarget(target) {
+    if (!target || target === stageEl || target === canvas || target === glCanvas) return false;
+    if (typeof target.closest === "function") {
+      return Boolean(target.closest(".qa-menu-drawer, .qa-overlay, button, input"));
+    }
+    return false;
+  }
+
   function onPointerLockChange() {
-    const locked = Boolean(typeof document !== "undefined" && document.pointerLockElement && (document.pointerLockElement === stageEl || document.pointerLockElement === canvas));
-    state.pointerLocked = locked;
+    state.pointerLocked = isStagePointerLocked();
+    updateHud();
+  }
+
+  function onPointerLockError() {
+    state.pointerLocked = false;
     updateHud();
   }
 
   function onPointerMove(e) {
+    if (!markEventHandled(e)) return;
+    if (state.menuOpen) return;
+    const rect = canvas.getBoundingClientRect();
+    const rw = Math.max(1, rect.width || 880);
+    const rh = Math.max(1, rect.height || 540);
     if (state.pointerLocked) {
       const mx = Number(e.movementX || 0);
       const my = Number(e.movementY || 0);
@@ -5221,18 +5617,49 @@ export default function (component) {
       const sens = 0.0022 * state.sensitivity * zoomScale;
       state.camYaw = Math.max(-0.62, Math.min(0.62, state.camYaw - mx * sens));
       state.camPitch = Math.max(-0.42, Math.min(0.42, state.camPitch - my * sens));
-      const rect = canvas.getBoundingClientRect();
-      state.mouseX = (rect.width || 880) * 0.5;
-      state.mouseY = (rect.height || 540) * 0.5;
+      state.lookVelX = Math.max(-1.5, Math.min(1.5, mx * 0.04));
+      state.lookVelY = Math.max(-1.5, Math.min(1.5, my * 0.04));
+      state.mouseX = rw * 0.5;
+      state.mouseY = rh * 0.5;
+      if (threeEngine && threeEngine.isActive()) threeEngine.syncCameraPose();
       return;
     }
-    const rect = canvas.getBoundingClientRect();
-    state.mouseX = e.clientX - rect.left;
-    state.mouseY = e.clientY - rect.top;
+    if (isOverlayUiTarget(e.target)) return;
+    if (typeof e.clientX === "number" && typeof e.clientY === "number") {
+      state.mouseX = e.clientX - rect.left;
+      state.mouseY = e.clientY - rect.top;
+    }
+    if (threeEngine && threeEngine.isActive()) {
+      const nx = Math.max(-0.5, Math.min(0.5, state.mouseX / rw - 0.5));
+      const ny = Math.max(-0.5, Math.min(0.5, state.mouseY / rh - 0.5));
+      const sensScale = Math.max(0.55, Math.min(1.4, state.sensitivity));
+      const targetYaw = Math.max(-0.62, Math.min(0.62, -nx * 1.18 * sensScale));
+      const targetPitch = Math.max(-0.42, Math.min(0.42, -ny * 0.78 * sensScale));
+      state.lookVelX = Math.max(-1.5, Math.min(1.5, (state.camYaw - targetYaw) * 6.0));
+      state.lookVelY = Math.max(-1.5, Math.min(1.5, (state.camPitch - targetPitch) * 6.0));
+      state.camYaw = targetYaw;
+      state.camPitch = targetPitch;
+      threeEngine.syncCameraPose();
+    }
   }
   function onPointerDown(e) {
-    if (state.menuOpen) return;
-    onPointerMove(e);
+    if (!markEventHandled(e)) return;
+    if (state.menuOpen || isOverlayUiTarget(e.target)) return;
+    if (!state.pointerLocked && typeof e.clientX === "number" && typeof e.clientY === "number") {
+      const rect = canvas.getBoundingClientRect();
+      const rw = Math.max(1, rect.width || 880);
+      const rh = Math.max(1, rect.height || 540);
+      state.mouseX = e.clientX - rect.left;
+      state.mouseY = e.clientY - rect.top;
+      if (threeEngine && threeEngine.isActive()) {
+        const nx = Math.max(-0.5, Math.min(0.5, state.mouseX / rw - 0.5));
+        const ny = Math.max(-0.5, Math.min(0.5, state.mouseY / rh - 0.5));
+        const sensScale = Math.max(0.55, Math.min(1.4, state.sensitivity));
+        state.camYaw = Math.max(-0.62, Math.min(0.62, -nx * 1.18 * sensScale));
+        state.camPitch = Math.max(-0.42, Math.min(0.42, -ny * 0.78 * sensScale));
+        threeEngine.syncCameraPose();
+      }
+    }
     if (e.button === 2) {
       state.rmbDown = true;
       if (state.weaponId === "sniper") foley.playScope(true);
@@ -5240,6 +5667,7 @@ export default function (component) {
       return;
     }
     if (e.button === 0) {
+      // Never swallow LMB shots: fire immediately down the center reticle (or 2D cursor)
       state.mouseDown = true;
       fireCurrentWeapon(typeof performance !== "undefined" ? performance.now() : Date.now());
     }
@@ -5254,6 +5682,7 @@ export default function (component) {
   }
   function onContextMenu(e) { e.preventDefault(); }
   function onWheel(e) {
+    if (!markEventHandled(e)) return;
     if (isScoped()) {
       e.preventDefault();
       toggleSniperZoom();
@@ -5265,11 +5694,21 @@ export default function (component) {
     const next = (cur + (e.deltaY > 0 ? 1 : -1) + playableWeapons.length) % playableWeapons.length;
     equipWeapon(playableWeapons[next].weapon_id);
   }
+  function onDocumentPointerMove(e) {
+    if (!state.pointerLocked) return;
+    onPointerMove(e);
+  }
   function onKeyDown(e) {
+    if (!markEventHandled(e)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : "";
+    if (tag === "TEXTAREA" || (tag === "INPUT" && String(e.target.type || "").toLowerCase() !== "range")) return;
     if (e.key === "Shift") {
       if (!state.shiftDown && state.weaponId === "sniper") foley.playScope(true);
       state.shiftDown = true;
       syncDebugSnapshot();
+    } else if (e.key === "l" || e.key === "L") {
+      togglePointerLock();
     } else if (e.key === "f" || e.key === "F") {
       toggleSniperZoom();
     } else if (e.key === "v" || e.key === "V") {
@@ -5311,11 +5750,28 @@ export default function (component) {
     }
   };
 
+  const lockRoot = stageEl && typeof stageEl.getRootNode === "function" ? stageEl.getRootNode() : null;
+  const hasSeparateShadowRoot = Boolean(lockRoot && lockRoot !== document && typeof lockRoot.addEventListener === "function");
+
   canvas.addEventListener("pointermove", onPointerMove);
   canvas.addEventListener("pointerdown", onPointerDown);
-  if (typeof window !== "undefined") window.addEventListener("pointerup", onPointerUp);
+  if (stageEl && stageEl !== canvas) {
+    stageEl.addEventListener("pointermove", onPointerMove);
+    stageEl.addEventListener("pointerdown", onPointerDown);
+    stageEl.addEventListener("contextmenu", onContextMenu);
+    stageEl.addEventListener("wheel", onWheel, { passive: false });
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("keydown", onKeyDown);
+  }
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
     document.addEventListener("pointerlockchange", onPointerLockChange);
+    document.addEventListener("pointerlockerror", onPointerLockError);
+    document.addEventListener("pointermove", onDocumentPointerMove);
+  }
+  if (hasSeparateShadowRoot) {
+    lockRoot.addEventListener("pointerlockchange", onPointerLockChange);
   }
   canvas.addEventListener("contextmenu", onContextMenu);
   canvas.addEventListener("wheel", onWheel, { passive: false });
@@ -5365,14 +5821,28 @@ export default function (component) {
     if (typeof document !== "undefined") {
       if (typeof document.removeEventListener === "function") {
         document.removeEventListener("pointerlockchange", onPointerLockChange);
+        document.removeEventListener("pointerlockerror", onPointerLockError);
+        document.removeEventListener("pointermove", onDocumentPointerMove);
       }
-      if (document.pointerLockElement && typeof document.exitPointerLock === "function") {
+      if (hasActivePointerLock() && typeof document.exitPointerLock === "function") {
         try { document.exitPointerLock(); } catch (_err) { /* ignore */ }
       }
     }
+    if (hasSeparateShadowRoot && typeof lockRoot.removeEventListener === "function") {
+      lockRoot.removeEventListener("pointerlockchange", onPointerLockChange);
+    }
     canvas.removeEventListener("pointermove", onPointerMove);
     canvas.removeEventListener("pointerdown", onPointerDown);
-    if (typeof window !== "undefined") window.removeEventListener("pointerup", onPointerUp);
+    if (stageEl && stageEl !== canvas) {
+      stageEl.removeEventListener("pointermove", onPointerMove);
+      stageEl.removeEventListener("pointerdown", onPointerDown);
+      stageEl.removeEventListener("contextmenu", onContextMenu);
+      stageEl.removeEventListener("wheel", onWheel);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("keydown", onKeyDown);
+    }
     canvas.removeEventListener("contextmenu", onContextMenu);
     canvas.removeEventListener("wheel", onWheel);
     shell.removeEventListener("keydown", onKeyDown);

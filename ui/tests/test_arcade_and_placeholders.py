@@ -359,7 +359,7 @@ class TestReturnToQCAndComponentRegistration:
         assert set(waves.keys()) == {"wave_1", "wave_2", "wave_3"}
         for wave_entries in waves.values():
             assert len(wave_entries) >= 6
-            assert all(entry["rois"] and all(r.startswith("roi_") for r in entry["rois"]) for entry in wave_entries)
+            assert all(entry["rois"] and all(r.startswith(("roi_", "dk_")) for r in entry["rois"]) for entry in wave_entries)
 
     def test_show_arcade_page_handles_menu_return_to_qc_action_trigger(self, tmp_path, monkeypatch):
         fake_st = _FakeUI()
@@ -855,6 +855,163 @@ class TestStandaloneArcadeJavaScript:
         assert out["scopedSnap"]["hipWeaponDrawnLastFrame"] is False
         assert out["finalSnap"]["sensitivity"] == pytest.approx(1.6)
         assert any(e["name"] == "arcade_action" and e["val"]["action"] == "return_to_qc" for e in out["emitted"])
+
+    def test_shadow_dom_pointer_lock_instant_lmb_fire_pmrem_env_and_glb_normals_in_node(self, tmp_path):
+        if shutil.which("node") is None:
+            pytest.skip("node is not installed in PATH")
+
+        three_bundle = Path(__file__).resolve().parents[1] / "static" / "gamification" / "three.module.min.js"
+        three_uri = three_bundle.resolve().as_uri()
+        arcade_mjs = tmp_path / "arcade_shadow.mjs"
+        three_wrap = tmp_path / "three_env_wrap.mjs"
+        gltf_wrap = tmp_path / "gltf_nonorm_wrap.mjs"
+
+        arcade_mjs.write_text(STANDALONE_ARCADE_JS, encoding="utf-8")
+        three_wrap.write_text(
+            f"export * from {json.dumps(three_uri)};\n"
+            "export class PMREMGenerator {\n"
+            "  constructor() { globalThis.__pmremCreated = true; }\n"
+            "  compileEquirectangularShader() {}\n"
+            "  fromScene(scn) { globalThis.__envPanelCount = scn.children.length; return { texture: { isStudioEnv: true }, dispose() {} }; }\n"
+            "  dispose() {}\n"
+            "}\n"
+            "export class WebGLRenderer {\n"
+            "  constructor() { this.toneMapping = 0; this.toneMappingExposure = 1; this.outputColorSpace = ''; this.autoClear = true; }\n"
+            "  setPixelRatio() {} setSize() {} clear() {} clearDepth() {} render() {} dispose() {}\n"
+            "  getRenderTarget() { return null; } setRenderTarget() {}\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        gltf_wrap.write_text(
+            f"import * as THREE from {json.dumps(three_uri)};\n"
+            "export class GLTFLoader {\n"
+            "  load(_url, onLoad) {\n"
+            "    const root = new THREE.Group();\n"
+            "    const geo = new THREE.SphereGeometry(12, 8, 6);\n"
+            "    geo.deleteAttribute('normal');\n"
+            "    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial());\n"
+            "    m.name = 'roi_003';\n"
+            "    globalThis.__roiMesh = m;\n"
+            "    root.add(m);\n"
+            "    onLoad({ scene: root });\n"
+            "  }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+        payload = _full_arsenal_payload("standard")
+        payload["asset_urls"] = {
+            "three_js": three_wrap.resolve().as_uri(),
+            "gltf_loader_js": gltf_wrap.resolve().as_uri(),
+            "brain_atlas_glb": "/app/static/gamification/brain_atlas.glb",
+        }
+        payload["atlas_orientation"] = {"rotation_euler_xyz_rad": [-1.5707963267948966, 0.0, 0.0]}
+        payload["subcortical_rois"] = ["roi_215", "roi_231"]
+        payload["arcade_roi_waves"] = build_arcade_roi_waves()
+
+        harness = (
+            f"import initArcade from {json.dumps(arcade_mjs.resolve().as_uri())};\n"
+            f"const data = {json.dumps(payload)};\n"
+            "const docListeners = new Map();\n"
+            "const shadowListeners = new Map();\n"
+            "const shadowHost = { tagName: 'DIV' };\n"
+            "const shadowRoot = {\n"
+            "  pointerLockElement: null,\n"
+            "  addEventListener(k, fn) { shadowListeners.set(k, fn); },\n"
+            "  removeEventListener(k) { shadowListeners.delete(k); },\n"
+            "};\n"
+            "function mkEl() {\n"
+            "  const listeners = new Map();\n"
+            "  return {\n"
+            "    hidden: false, textContent: '', innerHTML: '', style: {}, dataset: {}, className: '', disabled: false, title: '', value: '1.0',\n"
+            "    addEventListener(k, fn) { listeners.set(k, fn); },\n"
+            "    removeEventListener(k) { listeners.delete(k); },\n"
+            "    dispatch(k, e = {}) { const fn = listeners.get(k); if (fn) fn(e); },\n"
+            "    appendChild() {}, focus() {}, querySelectorAll() { return []; },\n"
+            "    getRootNode() { return shadowRoot; },\n"
+            "    requestPointerLock() {\n"
+            "      // W3C Shadow DOM retargeting: document sees shadowHost, shadowRoot sees stage\n"
+            "      globalThis.document.pointerLockElement = shadowHost;\n"
+            "      shadowRoot.pointerLockElement = this;\n"
+            "      docListeners.get('pointerlockchange')?.();\n"
+            "    },\n"
+            "    getBoundingClientRect() { return { left: 0, top: 0, width: 1120, height: 580 }; },\n"
+            "  };\n"
+            "}\n"
+            "const grad = { addColorStop() {} };\n"
+            "const ctx2d = new Proxy({}, {\n"
+            "  get(_t, prop) {\n"
+            "    if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => grad;\n"
+            "    if (prop === 'measureText') return (s) => ({ width: String(s).length * 7 });\n"
+            "    return () => {};\n"
+            "  },\n"
+            "});\n"
+            "let simNow = 1000; let rafCb = null;\n"
+            "globalThis.performance = { now: () => simNow };\n"
+            "globalThis.document = {\n"
+            "  pointerLockElement: null, createElement: () => mkEl(),\n"
+            "  addEventListener(k, fn) { docListeners.set(k, fn); },\n"
+            "  removeEventListener(k) { docListeners.delete(k); },\n"
+            "  exitPointerLock() {\n"
+            "    this.pointerLockElement = null;\n"
+            "    shadowRoot.pointerLockElement = null;\n"
+            "    docListeners.get('pointerlockchange')?.();\n"
+            "  },\n"
+            "};\n"
+            "globalThis.window = {\n"
+            "  devicePixelRatio: 1, WebGL2RenderingContext: function WebGL2RenderingContext() {},\n"
+            "  location: { origin: 'http://localhost:8501', href: 'http://localhost:8501/' },\n"
+            "  addEventListener() {}, removeEventListener() {},\n"
+            "  requestAnimationFrame(cb) { rafCb = cb; return 1; }, cancelAnimationFrame() { rafCb = null; },\n"
+            "};\n"
+            "function step(n = 1, ms = 33) { for (let i = 0; i < n; i += 1) { simNow += ms; if (rafCb) { const fn = rafCb; rafCb = null; fn(simNow); } } }\n"
+            "const startBtn = mkEl(), glCanvas = mkEl(), stageEl = mkEl(), lockBtn = mkEl();\n"
+            "const canvas = { ...mkEl(), width: 1120, height: 580, getContext: () => ctx2d };\n"
+            "const els = { '[data-role=\"stage\"]': stageEl, '[data-role=\"gl-canvas\"]': glCanvas, '[data-action=\"start\"]': startBtn, '[data-action=\"pointer-lock\"]': lockBtn };\n"
+            "const shell = { ...mkEl(), querySelector: (sel) => els[sel] || mkEl() };\n"
+            "const parentElement = { querySelector: (sel) => (sel === '.qa-shell' ? shell : sel === '.qa-canvas' ? canvas : null) };\n"
+            "const cleanup = initArcade({ data, parentElement, setTriggerValue() {} });\n"
+            "await new Promise((r) => setTimeout(r, 80));\n"
+            "startBtn.dispatch('click');\n"
+            "step(2, 33);\n"
+            "// 1. Hovering mouse aims FPS camera without Pointer Lock, and LMB fires immediately (never swallowed!)\n"
+            "canvas.dispatch('pointermove', { clientX: 760, clientY: 220, target: canvas });\n"
+            "step(1, 16);\n"
+            "const yawAfterHover = parentElement.__qcArcadeState.camYaw;\n"
+            "canvas.dispatch('pointerdown', { clientX: 760, clientY: 220, button: 0, target: canvas });\n"
+            "canvas.dispatch('pointerup', { button: 0 });\n"
+            "const shotsUnlocked = parentElement.__qcArcadeState.shotsFired;\n"
+            "// 2. Press L key to toggle Shadow DOM Pointer Lock on & verify Shadow DOM detection\n"
+            "shell.dispatch('keydown', { key: 'l' });\n"
+            "const lockedViaShadowDom = parentElement.__qcArcadeState.pointerLocked;\n"
+            "// 3. Locked mouse-look & LMB shot routed directly to stageEl (W3C Pointer Lock behavior)\n"
+            "simNow += 300;\n"
+            "stageEl.dispatch('pointermove', { movementX: 40, movementY: -20, target: stageEl });\n"
+            "step(1, 16);\n"
+            "const yawAfterLockedMove = parentElement.__qcArcadeState.camYaw;\n"
+            "stageEl.dispatch('pointerdown', { button: 0, target: stageEl });\n"
+            "const shotsLocked = parentElement.__qcArcadeState.shotsFired;\n"
+            "// 4. Press L key again to release Pointer Lock cleanly\n"
+            "shell.dispatch('keydown', { key: 'L' });\n"
+            "const lockedAfterRelease = parentElement.__qcArcadeState.pointerLocked;\n"
+            "const envActive = parentElement.__qcArcadeState.envMapActive;\n"
+            "const hasComputedNormals = Boolean(globalThis.__roiMesh?.geometry?.attributes?.normal);\n"
+            "cleanup();\n"
+            "console.log(JSON.stringify({ yawAfterHover, yawAfterLockedMove, shotsUnlocked, lockedViaShadowDom, shotsLocked, lockedAfterRelease, envActive, pmrem: Boolean(globalThis.__pmremCreated), envPanels: globalThis.__envPanelCount || 0, hasComputedNormals }));\n"
+        )
+        proc = subprocess.run(["node", "--input-type=module", "-e", harness], capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, f"Shadow DOM / PMREM Node check failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        assert out["yawAfterHover"] < 0
+        assert out["yawAfterLockedMove"] < out["yawAfterHover"]
+        assert out["shotsUnlocked"] == 1
+        assert out["lockedViaShadowDom"] is True
+        assert out["shotsLocked"] == 2
+        assert out["lockedAfterRelease"] is False
+        assert out["pmrem"] is True
+        assert out["envPanels"] >= 7
+        assert out["envActive"] is True
+        assert out["hasComputedNormals"] is True
 
 
 class TestPlaceholderPlugins:
