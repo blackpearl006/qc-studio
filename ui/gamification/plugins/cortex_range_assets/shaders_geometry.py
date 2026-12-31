@@ -212,9 +212,9 @@ const RANGE_BRAIN_CENTER = [0.0, 0.08, 0.0];
 const STEEL_TARGETS_SPEC = {
   prev: {
     action: "prev",
-    pos: [-1.18, -0.74, -0.35],
+    pos: [-1.18, -0.52, -0.35],
     rotY: 0.28,
-    size: [0.56, 0.44],
+    size: [0.52, 0.40],
     shape: "plate",
     title: "◀ PREV",
     subtitle: "SUBJECT",
@@ -224,9 +224,9 @@ const STEEL_TARGETS_SPEC = {
   },
   next: {
     action: "next",
-    pos: [1.18, -0.74, -0.35],
+    pos: [1.18, -0.52, -0.35],
     rotY: -0.28,
-    size: [0.56, 0.44],
+    size: [0.52, 0.40],
     shape: "plate",
     title: "NEXT ▶",
     subtitle: "CONFIRM",
@@ -261,10 +261,10 @@ function computeResponsiveRangeLayout(aspect = 0.75) {
   const plateW = STEEL_TARGETS_SPEC.prev.size[0];
   const plateH = STEEL_TARGETS_SPEC.prev.size[1];
   const plateRotY = 0.28; // ~16 deg angled inward toward shooter
-  const halfPlateProj = plateW * 0.5 * Math.cos(plateRotY) + 0.075;
-  const maxSafeX = Math.max(0.68, visHalfW - halfPlateProj);
-  const plateX = Math.min(1.65, Math.min(maxSafeX, Math.max(0.74, visHalfW * 0.68)));
-  const plateY = -0.74;
+  const halfPlateProj = plateW * 0.5 * Math.cos(plateRotY) + 0.07;
+  const maxSafeX = Math.max(0.70, visHalfW - halfPlateProj);
+  const plateX = Math.min(1.68, Math.min(maxSafeX, Math.max(0.76, visHalfW * 0.70)));
+  const plateY = -0.52;
 
   const undoR = STEEL_TARGETS_SPEC.undo.size[0] * 0.5;
   const undoY = clamp(1.18 + Math.max(0, 0.75 - safeAspect) * 0.14, 1.18, 1.24);
@@ -325,6 +325,17 @@ const VIEW_SYNC_DEFAULTS = {
   },
 };
 
+const BILATERAL_MIRROR_MAP = {
+  "lh.pial.left": "rh.pial.right",
+  "rh.pial.right": "lh.pial.left",
+  "lh.pial.right": "rh.pial.left",
+  "rh.pial.left": "lh.pial.right",
+};
+
+function resolveBilateralMirrorView(viewKey) {
+  return BILATERAL_MIRROR_MAP[String(viewKey || "")] || null;
+}
+
 function resolveMontageTabView(tabText) {
   const raw = String(tabText || "").trim().toLowerCase();
   if (!raw) return null;
@@ -334,6 +345,163 @@ function resolveMontageTabView(tabText) {
   if (raw.includes("rh.pial.right") || (raw.includes("rh") && raw.includes("lateral"))) return "rh.pial.right";
   if (raw === "overview" || raw.includes("overview")) return "Overview";
   return null;
+}
+
+function isOuterPanelChromeTab(rawLabel) {
+  const norm = String(rawLabel || "").trim().toLowerCase();
+  if (!norm) return true;
+  if (norm === "montage" || norm === "qc metrics" || norm === "metrics") return true;
+  if (norm.includes("3d mri") || norm.includes("niivue")) return true;
+  return false;
+}
+
+function formatMontageTabChipLabel(rawLabel) {
+  const raw = String(rawLabel || "").trim();
+  if (!raw) return "VIEW";
+  const canonical = resolveMontageTabView(raw);
+  if (canonical === "Overview") return "ALL";
+  if (canonical === "lh.pial.left") return "LH-L";
+  if (canonical === "lh.pial.right") return "LH-M";
+  if (canonical === "rh.pial.left") return "RH-M";
+  if (canonical === "rh.pial.right") return "RH-L";
+
+  let cleaned = raw
+    .replace(/\\s*\\/\\s*sub-[^/\\s]+.*$/i, "")
+    .replace(/\\s*\\/\\s*ses-[^/\\s]+.*$/i, "")
+    .replace(/\\.(png|jpe?g|svg|webp)$/i, "")
+    .trim();
+  if (!cleaned) cleaned = raw;
+
+  const knownAliases = {
+    screenshots: "SCREEN",
+    screenshot: "SCREEN",
+    skullstrip: "SKULL",
+    "skull-strip": "SKULL",
+    skull_strip: "SKULL",
+    hypothalamus: "HYPO",
+    hippocampus: "HIPPO",
+    subcortical: "SUBCORT",
+    cerebellum: "CEREB",
+    brainstem: "STEM",
+    surfaces: "SURF",
+    surface: "SURF",
+    reconall: "RECON",
+    bbregister: "BBREG",
+    coreg: "COREG",
+    brainmask: "MASK",
+  };
+  const lower = cleaned.toLowerCase();
+  if (knownAliases[lower]) return knownAliases[lower];
+
+  if (cleaned.includes("/")) {
+    const parts = cleaned
+      .split("/")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    cleaned = parts[0] || cleaned;
+    if (knownAliases[cleaned.toLowerCase()]) return knownAliases[cleaned.toLowerCase()];
+  }
+
+  cleaned = cleaned
+    .replace(/^sub-[a-z0-9]+[_-]?/i, "")
+    .replace(/^ses-[a-z0-9]+[_-]?/i, "")
+    .replace(/^run-\\d+[_-]?/i, "")
+    .replace(/^desc-/i, "")
+    .replace(/[_-]+/g, " ")
+    .trim();
+  if (!cleaned) cleaned = raw;
+
+  const upper = cleaned.toUpperCase();
+  return upper.length <= 9 ? upper : upper.slice(0, 9).trim();
+}
+
+function isTabElementSelected(el, groupSize) {
+  if (el && typeof el.getAttribute === "function") {
+    const ariaSel = el.getAttribute("aria-selected");
+    if (ariaSel !== null && ariaSel !== undefined) {
+      return String(ariaSel).toLowerCase() === "true";
+    }
+  }
+  if (el && typeof el === "object") {
+    if ("ariaSelected" in el && el.ariaSelected !== undefined && el.ariaSelected !== null) {
+      return String(el.ariaSelected).toLowerCase() === "true";
+    }
+    if ("selected" in el && typeof el.selected === "boolean") {
+      return el.selected;
+    }
+  }
+  return groupSize === 1;
+}
+
+function discoverLeftMontageTabs(excludeRoot = null) {
+  if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") {
+    return [];
+  }
+  const allTabs = Array.from(document.querySelectorAll('[role="tab"]'));
+  if (!allTabs.length) return [];
+
+  const buckets = new Map();
+  const defaultBucketKey = "__default__";
+  for (const el of allTabs) {
+    if (!el) continue;
+    if (excludeRoot && typeof excludeRoot.contains === "function" && excludeRoot.contains(el)) continue;
+    if (typeof el.closest === "function") {
+      if (el.closest(".cr-shell")) continue;
+      if (el.closest('[data-testid="stSidebar"], aside')) continue;
+      if (el.closest('[role="dialog"], [data-testid="stDialog"]')) continue;
+      if (el.closest("[hidden]")) continue;
+    }
+    const rawLabel = String(el.textContent || "").trim();
+    if (!rawLabel || isOuterPanelChromeTab(rawLabel)) continue;
+
+    const tablist = typeof el.closest === "function" ? el.closest('[role="tablist"]') : null;
+    const key = tablist || defaultBucketKey;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push({ el, rawLabel });
+  }
+
+  if (!buckets.size) return [];
+  const groups = Array.from(buckets.values());
+  let chosen = groups[0];
+  for (const group of groups) {
+    if (group.some((item) => resolveMontageTabView(item.rawLabel) !== null)) {
+      chosen = group;
+      break;
+    }
+  }
+
+  const groupSize = chosen.length;
+  return chosen.map((item, idx) => ({
+    index: idx,
+    el: item.el,
+    rawLabel: item.rawLabel,
+    viewKey: resolveMontageTabView(item.rawLabel),
+    chipLabel: formatMontageTabChipLabel(item.rawLabel),
+    active: isTabElementSelected(item.el, groupSize),
+  }));
+}
+
+function stepBrainRotation(curRot, targetRot, dt, reducedMotion = false) {
+  const curRx = Number(curRot && curRot.rx != null ? curRot.rx : 0);
+  const curRy = Number(curRot && curRot.ry != null ? curRot.ry : 0);
+  const tgtRx = Number(targetRot && targetRot.rx != null ? targetRot.rx : curRx);
+  const tgtRy = Number(targetRot && targetRot.ry != null ? targetRot.ry : curRy);
+  if (reducedMotion) {
+    return { rx: tgtRx, ry: tgtRy, settled: true };
+  }
+  const safeDt = clamp(Number(dt) || 0.016, 0.001, 0.05);
+  // Frame-rate-independent exponential smoothing at ~14/s (~180ms settle)
+  const alpha = 1.0 - Math.exp(-14.0 * safeDt);
+  let nextRx = shortestAngleLerp(curRx, tgtRx, alpha);
+  let nextRy = shortestAngleLerp(curRy, tgtRy, alpha);
+  const remX = Math.abs(shortestAngleDelta(nextRx, tgtRx));
+  const remY = Math.abs(shortestAngleDelta(nextRy, tgtRy));
+  const settled = remX <= 0.002 && remY <= 0.002;
+  if (settled) {
+    nextRx = tgtRx;
+    nextRy = tgtRy;
+  }
+  return { rx: nextRx, ry: nextRy, settled };
 }
 
 function computeBrainRotationForView(viewKey, orientation = null) {
@@ -976,17 +1144,17 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
         root.add(chain);
       }
     } else {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.66, 0.075), gunmetalMat);
-      post.position.set(0, -0.56, 0);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.070, 0.88, 0.070), gunmetalMat);
+      post.position.set(0, -0.66, 0);
       root.add(post);
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.28), gunmetalMat);
-      foot.position.set(0, -0.86, 0);
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.06, 0.26), gunmetalMat);
+      foot.position.set(0, -1.07, 0);
       root.add(foot);
     }
 
     // Hinged pivot group for spring-loaded knockback!
     const hingePivot = new THREE.Group();
-    const pivotOffsetY = spec.shape === "disc" ? 0.27 : -0.22;
+    const pivotOffsetY = spec.shape === "disc" ? 0.27 : -0.20;
     hingePivot.position.set(0, pivotOffsetY, 0);
     root.add(hingePivot);
 
@@ -1073,13 +1241,13 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
     let dwellBarFill = null;
     let dwellBarMat = null;
     if (key === "next") {
-      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.068, 0.055), gunmetalMat);
-      housing.position.set(0, -0.30, 0.025);
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.064, 0.055), gunmetalMat);
+      housing.position.set(0, -0.275, 0.025);
       root.add(housing);
 
       dwellBarMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-      dwellBarFill = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.038, 0.024), dwellBarMat);
-      dwellBarFill.position.set(0, -0.30, 0.055);
+      dwellBarFill = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.036, 0.024), dwellBarMat);
+      dwellBarFill.position.set(0, -0.275, 0.055);
       root.add(dwellBarFill);
     }
 
@@ -1237,9 +1405,9 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
 
         obj.material = new THREE.MeshPhysicalMaterial({
           color: 0xdba397,
-          roughness: 0.40,
+          roughness: 0.38,
           metalness: 0.03,
-          clearcoat: 0.34,
+          clearcoat: 0.32,
           clearcoatRoughness: 0.28,
           envMapIntensity: 0.45,
         });
@@ -1611,7 +1779,7 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
       if (k === "next" && st.dwellBarFill && st.dwellBarMat) {
         const pct = clamp(state.dwellProgress, 0.04, 1.0);
         st.dwellBarFill.scale.x = pct;
-        st.dwellBarFill.position.x = -0.25 * (1.0 - pct);
+        st.dwellBarFill.position.x = -0.23 * (1.0 - pct);
         if (flaggedCount > 0) {
           st.dwellBarMat.color.setHex(anyFail ? 0xef4444 : 0xf59e0b);
         } else if (state.dwellArmed) {
@@ -1674,6 +1842,9 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
           mat.transparent = true;
           mat.opacity = state.xrayActive ? 0.045 : 0.15;
           mat.depthWrite = false;
+          mat.roughness = 0.38;
+          mat.clearcoat = 0.32;
+          mat.envMapIntensity = 0.45;
           mat.color.setHex(0xcbd5e1);
           mat.emissive.setHex(0x1e3a5f);
           mat.emissiveIntensity = state.xrayActive ? 0.10 : 0.18;
@@ -1685,6 +1856,16 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
           continue;
         }
         mesh.visible = showBrainVisual;
+        // Dynamically calibrate PBR specular sheen so DK Atlas LUT colors stay rich & saturated
+        if (isVivid) {
+          mat.roughness = 0.64;
+          mat.clearcoat = 0.06;
+          mat.envMapIntensity = 0.22;
+        } else {
+          mat.roughness = 0.38;
+          mat.clearcoat = 0.32;
+          mat.envMapIntensity = 0.45;
+        }
         if (u.isMedialWall) {
           // Neutral FreeSurfer corpus callosum / medial wall (non-targetable occluder)
           mat.transparent = isPreproc;
@@ -1795,10 +1976,18 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
   const raycaster = new THREE.Raycaster();
   const centerNdc = new THREE.Vector2(0, 0);
 
+  function syncBrainRotation(state) {
+    const rot = (state && (state.brainCurrentRot || state.brainTargetRot)) || null;
+    if (!rot) return;
+    brainRotGroup.rotation.x = Number(rot.rx || 0);
+    brainRotGroup.rotation.y = Number(rot.ry || 0);
+  }
+
   function raycastCenter(state, aspect = null) {
     if (aspect && aspect > 0) {
       syncResponsiveLayout(aspect);
     }
+    syncBrainRotation(state);
     cameraWorld.updateMatrixWorld(true);
     rangeGroup.updateMatrixWorld(true);
     brainRootGroup.updateMatrixWorld(true);
@@ -1962,10 +2151,10 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
     for (const st of Object.values(steelTargets)) {
       if (Math.abs(st.hingeAngle) > 0.002 || Math.abs(st.hingeVel) > 0.005) return true;
     }
-    if (state && state.brainTargetRot) {
+    if (state && state.brainTargetRot && !state.reducedMotion) {
       if (
-        Math.abs(shortestAngleDelta(brainRotGroup.rotation.x, state.brainTargetRot.rx)) > 0.004 ||
-        Math.abs(shortestAngleDelta(brainRotGroup.rotation.y, state.brainTargetRot.ry)) > 0.004
+        Math.abs(shortestAngleDelta(brainRotGroup.rotation.x, state.brainTargetRot.rx)) > 0.002 ||
+        Math.abs(shortestAngleDelta(brainRotGroup.rotation.y, state.brainTargetRot.ry)) > 0.002
       ) {
         return true;
       }
@@ -1985,10 +2174,20 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
     }
     syncResponsiveLayout(aspect);
 
-    // Smooth brain rotation sync (from left montage tab or preset)
-    const rotK = clamp(dt * 9.5, 0, 1);
-    brainRotGroup.rotation.x = shortestAngleLerp(brainRotGroup.rotation.x, state.brainTargetRot.rx, rotK);
-    brainRotGroup.rotation.y = shortestAngleLerp(brainRotGroup.rotation.y, state.brainTargetRot.ry, rotK);
+    // Smooth brain rotation sync (controller steps state.brainCurrentRot once per frame; standalone calls step directly)
+    if (state.brainCurrentRot) {
+      brainRotGroup.rotation.x = state.brainCurrentRot.rx;
+      brainRotGroup.rotation.y = state.brainCurrentRot.ry;
+    } else if (state.brainTargetRot) {
+      const stepped = stepBrainRotation(
+        { rx: brainRotGroup.rotation.x, ry: brainRotGroup.rotation.y },
+        state.brainTargetRot,
+        dt,
+        Boolean(state.reducedMotion)
+      );
+      brainRotGroup.rotation.x = stepped.rx;
+      brainRotGroup.rotation.y = stepped.ry;
+    }
 
     // FPS Camera Orientation + Recoil Kick + Sniper Breathing Sway + FOV Zoom
     const breathAmp = state.equippedWeaponId === "sniper" && state.adsBlend > 0.5 && !state.holdBreath && !state.reducedMotion ? 0.0042 : 0.0;
@@ -2081,6 +2280,7 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
     spawnHeavyOrdnance3D,
     triggerSteelImpact,
     getWorldMuzzlePos,
+    syncBrainRotation,
     hasActiveFx,
     render,
     dispose,
@@ -2194,9 +2394,10 @@ function raycastCenterFallback2D(state, width, height) {
     return { hitKind: "brain_target", target: state.targets[0], targetId: state.targets[0].target_id, distance: brainPr.depth };
   }
 
-  // Rotate each target anchor by brainRotGroup (Ry then Rx) into world space
-  const ry = state.brainTargetRot.ry;
-  const rx = state.brainTargetRot.rx;
+  // Rotate each target anchor by current interpolated brain rotation (Ry then Rx) into world space
+  const activeRot = state.brainCurrentRot || state.brainTargetRot;
+  const ry = activeRot.ry;
+  const rx = activeRot.rx;
   const cyR = Math.cos(ry);
   const syR = Math.sin(ry);
   const cxR = Math.cos(rx);

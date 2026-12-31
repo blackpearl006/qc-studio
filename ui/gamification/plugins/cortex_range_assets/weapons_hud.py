@@ -37,9 +37,10 @@ function createThreeViewmodelSystem(THREE) {
     polymer: new THREE.MeshStandardMaterial({ color: 0x2b3340, metalness: 0.12, roughness: 0.68, envMapIntensity: 0.75 }),
     oliveChassis: new THREE.MeshStandardMaterial({ color: 0x3e5243, metalness: 0.18, roughness: 0.56, envMapIntensity: 0.80 }),
     walnut: new THREE.MeshStandardMaterial({ color: 0x8a4f26, metalness: 0.06, roughness: 0.48, envMapIntensity: 0.65 }),
-    gloveDark: new THREE.MeshStandardMaterial({ color: 0x394350, metalness: 0.08, roughness: 0.76, envMapIntensity: 0.65 }),
-    gloveKnuckle: new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.32, roughness: 0.44, envMapIntensity: 1.10 }),
-    skinAccent: new THREE.MeshStandardMaterial({ color: 0xc89a7a, metalness: 0.02, roughness: 0.62, envMapIntensity: 0.50 }),
+    gloveDark: new THREE.MeshStandardMaterial({ color: 0x424e5d, metalness: 0.10, roughness: 0.66, envMapIntensity: 0.80 }),
+    gloveCuff: new THREE.MeshStandardMaterial({ color: 0x556478, metalness: 0.16, roughness: 0.56, envMapIntensity: 0.90 }),
+    gloveKnuckle: new THREE.MeshStandardMaterial({ color: 0x8094ac, metalness: 0.40, roughness: 0.34, envMapIntensity: 1.30 }),
+    skinAccent: new THREE.MeshStandardMaterial({ color: 0xd0a282, metalness: 0.02, roughness: 0.58, envMapIntensity: 0.55 }),
     tritium: new THREE.MeshBasicMaterial({ color: 0x34f599 }),
     holoRed: new THREE.MeshBasicMaterial({ color: 0xff2d38, transparent: true, opacity: 0.96, side: THREE.DoubleSide }),
     holoCyan: new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.96, side: THREE.DoubleSide }),
@@ -85,25 +86,39 @@ function createThreeViewmodelSystem(THREE) {
   function buildGlovedHand(side, nv) {
     const g = new THREE.Group();
     const gMat = nv ? mats.nvGlove : mats.gloveDark;
+    const cMat = nv ? mats.nvWhite : mats.gloveCuff;
     const kMat = nv ? mats.nvCyan : mats.gloveKnuckle;
     const sMat = nv ? mats.nvWhite : mats.skinAccent;
-    // Forearm tactical sleeve + subtle wrist cuff & skin accent
-    const arm = addBox(g, 0.066, 0.060, 0.20, gMat, side * 0.014, -0.052, 0.145);
-    arm.rotation.x = 0.22;
-    arm.rotation.y = -side * 0.16;
-    addBox(g, 0.056, 0.048, 0.020, sMat, side * 0.008, -0.028, 0.052);
-    addBox(g, 0.062, 0.054, 0.016, kMat, side * 0.009, -0.032, 0.066);
-    // Palm & molded tactical knuckle guard plate
-    addBox(g, 0.058, 0.052, 0.084, gMat, 0, -0.014, 0.0);
-    addBox(g, 0.060, 0.016, 0.050, kMat, 0, 0.015, -0.012);
-    // Wrapped fingers with subtle fingerless/tip accent + thumb
-    for (let f = 0; f < 3; f += 1) {
-      addBox(g, 0.016, 0.034, 0.020, gMat, -side * 0.022, -0.016, -0.026 - f * 0.018);
-      addBox(g, 0.014, 0.010, 0.016, sMat, -side * 0.024, -0.030, -0.026 - f * 0.018);
+    // Sculpted tactical forearm sleeve + molded Velcro wrist cuff & subtle skin accent
+    const arm = addBox(g, 0.066, 0.058, 0.14, gMat, side * 0.012, -0.034, 0.110);
+    arm.rotation.x = 0.14;
+    arm.rotation.y = -side * 0.14;
+    addBox(g, 0.058, 0.048, 0.018, sMat, side * 0.008, -0.018, 0.046);
+    addBox(g, 0.066, 0.056, 0.022, cMat, side * 0.009, -0.022, 0.062);
+    // Molded palm & raised carbon-polymer knuckle armor bridge with 4 distinct knuckle ridges
+    const palmCore = new THREE.Group();
+    palmCore.name = "hand_knuckles";
+    g.add(palmCore);
+    addBox(palmCore, 0.064, 0.052, 0.086, gMat, 0, -0.008, 0.0);
+    addBox(palmCore, 0.068, 0.018, 0.046, kMat, 0, 0.020, -0.012);
+    for (let k = 0; k < 4; k += 1) {
+      const kn = new THREE.Mesh(new THREE.SphereGeometry(0.0105, 8, 6), kMat);
+      kn.scale.set(1.0, 0.74, 1.15);
+      kn.position.set(-0.021 + k * 0.014, 0.027, -0.022);
+      palmCore.add(kn);
     }
-    const thumb = addBox(g, 0.018, 0.019, 0.050, gMat, -side * 0.030, 0.015, -0.016);
-    thumb.rotation.x = -0.22;
-    addBox(g, 0.016, 0.014, 0.014, sMat, -side * 0.031, 0.018, -0.042);
+    // Articulated 4-finger wrap with phalanx bends & fingertip grip pads
+    for (let f = 0; f < 4; f += 1) {
+      const fz = -0.020 - f * 0.0165;
+      addBox(palmCore, 0.017, 0.034, 0.015, gMat, -side * 0.026, -0.008, fz);
+      addBox(palmCore, 0.016, 0.012, 0.013, kMat, -side * 0.028, 0.009, fz);
+      addBox(palmCore, 0.015, 0.012, 0.013, sMat, -side * 0.027, -0.025, fz);
+    }
+    // Angled thumb wrapping over upper rail/grip
+    const thumb = addBox(palmCore, 0.020, 0.022, 0.056, gMat, -side * 0.032, 0.020, -0.018);
+    thumb.rotation.x = -0.18;
+    thumb.rotation.z = side * 0.16;
+    addBox(palmCore, 0.018, 0.016, 0.016, sMat, -side * 0.034, 0.023, -0.046);
     return g;
   }
 
@@ -173,15 +188,18 @@ function createThreeViewmodelSystem(THREE) {
       addCyl(root, 0.0175, 0.0175, 0.022, 14, mats.chrome, 0, 0.026, -0.175);
       addCyl(root, 0.009, 0.009, 0.01, 10, mats.polymer, 0, 0.026, -0.352);
 
-      // Dual gloved hands supporting pistol grip
+      // Double-hand weaver tactical grip clearly visible in hip-fire
       const rHand = buildGlovedHand(1, nv);
-      rHand.position.set(0.012, -0.072, 0.065);
+      rHand.name = "firing_hand";
+      rHand.position.set(0.016, -0.026, 0.016);
+      rHand.rotation.set(0.10, -0.06, 0.05);
       const lHand = buildGlovedHand(-1, nv);
-      lHand.position.set(-0.024, -0.082, 0.042);
-      lHand.rotation.y = 0.28;
+      lHand.name = "support_hand";
+      lHand.position.set(-0.028, -0.028, -0.016);
+      lHand.rotation.set(0.08, 0.34, -0.16);
       root.add(rHand, lHand);
 
-      hipPos.set(0.18, -0.18, -0.44);
+      hipPos.set(0.145, -0.232, -0.56);
       adsPos.set(0.0, -0.055, -0.32);
       muzzleLocal.set(0.0, 0.026, -0.37);
     } else if (key === "m15") {
@@ -214,6 +232,7 @@ function createThreeViewmodelSystem(THREE) {
 
       // Sleek, slim, beveled brushed-gunmetal EOTech holographic sight (open glass, crisp red circle+dot!)
       const eotech = new THREE.Group();
+      eotech.name = "eotech_optic";
       eotech.position.set(0, 0.064, -0.055);
       root.add(eotech);
       addBox(eotech, 0.044, 0.010, 0.066, mats.gunmetal, 0, -0.018, 0); // slim rail mount base
@@ -239,15 +258,18 @@ function createThreeViewmodelSystem(THREE) {
       addBox(eotech, 0.0042, 0.0012, 0.001, reticleMat, 0.012, 0.012, -0.002);
       eotech.add(holoRing, holoDot);
 
-      // Gloved hands (right grip, left handguard)
+      // Sculpted tactical gloved hands (right firing grip, left C-clamp handguard hold — clearly visible in hip-fire!)
       const rHand = buildGlovedHand(1, nv);
-      rHand.position.set(0.018, -0.075, 0.095);
+      rHand.name = "firing_hand";
+      rHand.position.set(0.020, -0.024, 0.016);
+      rHand.rotation.set(0.12, -0.08, 0.06);
       const lHand = buildGlovedHand(-1, nv);
-      lHand.position.set(-0.026, -0.042, -0.25);
-      lHand.rotation.y = 0.22;
+      lHand.name = "support_hand";
+      lHand.position.set(-0.042, -0.012, -0.215);
+      lHand.rotation.set(0.06, 0.24, -0.30);
       root.add(rHand, lHand);
 
-      hipPos.set(0.19, -0.19, -0.46);
+      hipPos.set(0.140, -0.246, -0.60);
       adsPos.set(0.0, -0.076, -0.32);
       muzzleLocal.set(0.0, 0.008, -0.68);
     } else if (key === "ak47") {
@@ -286,13 +308,16 @@ function createThreeViewmodelSystem(THREE) {
       addBox(root, 0.004, 0.012, 0.004, mats.tritium, 0, 0.048, -0.59);
 
       const rHand = buildGlovedHand(1, nv);
-      rHand.position.set(0.018, -0.072, 0.10);
+      rHand.name = "firing_hand";
+      rHand.position.set(0.020, -0.024, 0.018);
+      rHand.rotation.set(0.12, -0.08, 0.06);
       const lHand = buildGlovedHand(-1, nv);
-      lHand.position.set(-0.026, -0.044, -0.24);
-      lHand.rotation.y = 0.20;
+      lHand.name = "support_hand";
+      lHand.position.set(-0.042, -0.014, -0.210);
+      lHand.rotation.set(0.06, 0.24, -0.28);
       root.add(rHand, lHand);
 
-      hipPos.set(0.19, -0.19, -0.46);
+      hipPos.set(0.140, -0.246, -0.60);
       adsPos.set(0.0, -0.052, -0.28);
       muzzleLocal.set(0.0, 0.002, -0.69);
     } else if (key === "sniper") {
@@ -324,13 +349,17 @@ function createThreeViewmodelSystem(THREE) {
       addCyl(root, 0.007, 0.007, 0.18, 8, mats.chrome, 0.036, -0.034, -0.34);
 
       const rHand = buildGlovedHand(1, nv);
-      rHand.position.set(0.020, -0.072, 0.11);
+      rHand.name = "firing_hand";
+      rHand.position.set(0.022, -0.024, 0.022);
+      rHand.rotation.set(0.12, -0.06, 0.05);
       const lHand = buildGlovedHand(-1, nv);
-      lHand.position.set(-0.026, -0.048, -0.22);
+      lHand.name = "support_hand";
+      lHand.position.set(-0.044, -0.016, -0.205);
+      lHand.rotation.set(0.06, 0.22, -0.26);
       root.add(rHand, lHand);
 
-      hipPos.set(0.20, -0.19, -0.48);
-      adsPos.set(0.0, -0.084, -0.24);
+      hipPos.set(0.150, -0.246, -0.62);
+      adsPos.set(0.0, -0.084, -0.26);
       muzzleLocal.set(0.0, 0.028, -0.82);
     } else if (key === "bazooka") {
       // RPG-7 Shoulder Launcher looking down the tube + protruding warhead!
@@ -348,12 +377,16 @@ function createThreeViewmodelSystem(THREE) {
       addBox(root, 0.072, 0.006, 0.008, mats.tritium, 0, 0.105, -0.34);
 
       const rHand = buildGlovedHand(1, nv);
-      rHand.position.set(0.024, -0.068, -0.05);
+      rHand.name = "firing_hand";
+      rHand.position.set(0.026, -0.032, -0.045);
+      rHand.rotation.set(0.10, -0.06, 0.05);
       const lHand = buildGlovedHand(-1, nv);
-      lHand.position.set(-0.028, -0.065, -0.24);
+      lHand.name = "support_hand";
+      lHand.position.set(-0.040, -0.028, -0.225);
+      lHand.rotation.set(0.06, 0.24, -0.24);
       root.add(rHand, lHand);
 
-      hipPos.set(0.21, -0.18, -0.46);
+      hipPos.set(0.165, -0.228, -0.56);
       adsPos.set(0.04, -0.10, -0.36);
       muzzleLocal.set(0.0, 0.02, -0.76);
     } else if (key === "tank" || key === "torpedo") {
@@ -370,9 +403,15 @@ function createThreeViewmodelSystem(THREE) {
         root.add(coil);
       }
       const rHand = buildGlovedHand(1, nv);
-      rHand.position.set(0.036, -0.082, 0.04);
-      root.add(rHand);
-      hipPos.set(0.21, -0.19, -0.48);
+      rHand.name = "firing_hand";
+      rHand.position.set(0.046, -0.036, 0.005);
+      rHand.rotation.set(0.10, -0.08, 0.06);
+      const lHand = buildGlovedHand(-1, nv);
+      lHand.name = "support_hand";
+      lHand.position.set(-0.048, -0.032, -0.205);
+      lHand.rotation.set(0.06, 0.24, -0.26);
+      root.add(rHand, lHand);
+      hipPos.set(0.165, -0.235, -0.58);
       adsPos.set(0.06, -0.12, -0.38);
       muzzleLocal.set(0.0, 0.015, -0.70);
     } else {
@@ -392,12 +431,16 @@ function createThreeViewmodelSystem(THREE) {
       screen.position.set(0, 0.002, 0.002);
       root.add(screen);
       const rHand = buildGlovedHand(1, nv);
-      rHand.position.set(0.068, -0.052, -0.04);
+      rHand.name = "firing_hand";
+      rHand.position.set(0.068, -0.032, -0.045);
+      rHand.rotation.set(0.08, -0.10, 0.10);
       const lHand = buildGlovedHand(-1, nv);
-      lHand.position.set(-0.068, -0.052, -0.04);
+      lHand.name = "support_hand";
+      lHand.position.set(-0.068, -0.032, -0.045);
+      lHand.rotation.set(0.08, 0.10, -0.10);
       root.add(rHand, lHand);
 
-      hipPos.set(0.18, -0.18, -0.40);
+      hipPos.set(0.155, -0.205, -0.48);
       adsPos.set(0.0, -0.06, -0.32);
       muzzleLocal.set(0.034, 0.016, -0.25);
     }
@@ -440,7 +483,7 @@ function createThreeViewmodelSystem(THREE) {
     const ads = clamp(state.adsBlend || 0, 0, 1);
 
     // Adaptive CS2/PUBG viewmodel FOV & hip framing across narrow portrait (0.48) to wide desktop (1.3+)
-    const hipFov = clamp(50.0 + Math.max(0, 0.95 - safeAspect) * 30.0, 48.0, 64.0);
+    const hipFov = clamp(52.0 + Math.max(0, 0.95 - safeAspect) * 28.0, 50.0, 65.0);
     const targetVmFov = lerp(hipFov, 46.0, ads);
     if (Math.abs(cameraVM.aspect - safeAspect) > 0.002 || Math.abs(cameraVM.fov - targetVmFov) > 0.05) {
       cameraVM.aspect = safeAspect;
@@ -448,15 +491,16 @@ function createThreeViewmodelSystem(THREE) {
       cameraVM.updateProjectionMatrix();
     }
 
-    const extraBackZ = clamp((0.78 - safeAspect) * 0.20, 0.0, 0.07);
+    const extraBackZ = clamp((0.82 - safeAspect) * 0.18, 0.0, 0.065);
     const hipZ = rig.hipPos.z - extraBackZ;
     const depth = Math.abs(hipZ);
     const halfH = depth * Math.tan((hipFov * Math.PI) / 360.0);
     const halfW = halfH * safeAspect;
-    // Keep receiver, rails, sights, barrel, muzzle AND tactical gloved hands cleanly inside bottom-right
-    const maxHipX = Math.max(0.068, halfW * (safeAspect < 0.72 ? 0.48 : 0.60));
+    // Keep optic 100% clear of NEXT ▶ steel target while framing receiver, rails, barrel & BOTH gloved hands cleanly
+    const xRatio = lerp(0.36, 0.43, clamp((safeAspect - 0.48) / 0.60, 0, 1));
+    const maxHipX = Math.max(0.064, halfW * xRatio);
     const hipX = Math.min(rig.hipPos.x, maxHipX);
-    const hipY = clamp(rig.hipPos.y, -halfH * 0.62, -halfH * 0.46);
+    const hipY = clamp(rig.hipPos.y, -halfH * 0.80, -halfH * 0.70);
     adaptiveHipPos.set(hipX, hipY, hipZ);
 
     // Smooth weapon inertia sway from mouse movement + subtle breathing bob
@@ -476,10 +520,10 @@ function createThreeViewmodelSystem(THREE) {
     rig.root.position.y += swayY * (1.0 - ads * 0.72) + bobY - rec * 0.012;
     rig.root.position.z += kickZ;
 
-    const hipInwardYaw = lerp(0.11, 0.06, clamp((safeAspect - 0.48) / 0.55, 0, 1));
-    rig.root.rotation.x = lerp(0.03, 0.0, ads) + kickPitch + swayY * 0.85;
+    const hipInwardYaw = lerp(0.14, 0.08, clamp((safeAspect - 0.48) / 0.55, 0, 1));
+    rig.root.rotation.x = lerp(-0.045, 0.0, ads) + kickPitch + swayY * 0.85;
     rig.root.rotation.y = lerp(hipInwardYaw, 0.0, ads) + swayX * 0.95;
-    rig.root.rotation.z = swayX * -0.45;
+    rig.root.rotation.z = lerp(-0.04, 0.0, ads) + swayX * -0.45;
 
     // Reciprocating pistol slide & rifle/sniper bolt cycle
     if (rig.slideGroup) {
@@ -516,12 +560,16 @@ function createThreeViewmodelSystem(THREE) {
     return activeRig ? activeRig.root.position.clone() : new THREE.Vector3(0.14, -0.16, -0.48);
   }
 
+  function getActiveRig() {
+    return activeRig;
+  }
+
   function dispose() {
     rigCache.clear();
     activeRig = null;
   }
 
-  return { sceneVM, cameraVM, update, getMuzzleOffsetLocal, getActiveRootPosition, dispose };
+  return { sceneVM, cameraVM, update, getMuzzleOffsetLocal, getActiveRootPosition, getActiveRig, dispose };
 }
 
 // ---------- Target Callout Formatting & Minimal Tactical 2D HUD / Ballistic Sniper Scope ----------

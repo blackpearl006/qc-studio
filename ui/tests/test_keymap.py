@@ -249,6 +249,12 @@ class TestCanonicalKeymapCoverage:
         assert registry.resolve_binding("Shift+1", InputMode.GAMIFICATION_MODE, active_game_id="cortex_range").action == "bulk_rate_pass"
         assert registry.resolve_binding("Enter", InputMode.GAMIFICATION_MODE, active_game_id="cortex_range").action == "commit_and_next"
         assert registry.resolve_binding("Alt+G", InputMode.GAMIFICATION_MODE, active_game_id="cortex_range").action == "toggle_gamification_keys"
+        assert registry.resolve_binding("Q", InputMode.GAMIFICATION_MODE, active_game_id="cortex_range").description == (
+            "Previous view of current subject (tab + 3D)"
+        )
+        assert registry.resolve_binding("E", InputMode.GAMIFICATION_MODE, active_game_id="cortex_range").description == (
+            "Next view of current subject (tab + 3D)"
+        )
 
     def test_neuro_runner_bindings_complete(self):
         registry = KeymapRegistry.default()

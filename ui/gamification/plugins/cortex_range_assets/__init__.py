@@ -98,6 +98,11 @@ function createRangeFoley(initialMuted = false) {
       playSteelRing([210, 320], 0.12, 0.12);
       return;
     }
+    if (cue === "viewTick") {
+      // Subtle crisp mechanical optic/lens detent tick
+      playSteelRing([1920, 3840], 0.045, 0.065);
+      return;
+    }
     base.play(cue, nonViolent);
   }
 
@@ -135,6 +140,8 @@ function createController(parentElement, setTriggerValue) {
   const statusText = q("status-text");
   const coinsPill = q("coins-pill");
   const viewTag = q("view-tag");
+  const viewStrip = q("view-strip");
+  const viewPills = q("view-pills");
   const calibPill = q("calib-pill");
   const menuBtn = q("menu-btn");
   const menuDrawer = q("menu-drawer");
@@ -191,6 +198,15 @@ function createController(parentElement, setTriggerValue) {
     activeViewKey: "Overview",
     visibleHemispheres: ["L", "R"],
     brainTargetRot: { rx: 0.4386, ry: 2.3562 },
+    brainCurrentRot: { rx: 0.4386, ry: 2.3562 },
+    brainRotInitialized: false,
+    discoveredTabs: [],
+    activeLeftTabIndex: 0,
+    activeLeftTabLabel: "",
+    lastViewKeyMs: 0,
+    lastViewKeyDir: 0,
+    lastFlipKeyMs: 0,
+    lastWheelViewMs: 0,
     xrayManual: false,
     xrayActive: false,
     // True FPS Camera & ADS state
@@ -240,6 +256,7 @@ function createController(parentElement, setTriggerValue) {
   let rafId = null;
   let lastFrameMs = performance.now();
   let unmountTimer = null;
+  let tabResyncTimer = null;
   let lastTargetKey = "";
 
   // Initial Fallback 2D visibility until Three.js finishes booting
@@ -354,12 +371,16 @@ function createController(parentElement, setTriggerValue) {
     state.xrayActive = state.targetMode === "volume_21" && (state.xrayManual || sniperScoped);
   }
 
-  function applyAnatomicalView(viewKey) {
+  function applyAnatomicalView(viewKey, { instant = false } = {}) {
     const orientation = state.atlas && state.atlas.orientation ? state.atlas.orientation : null;
     const rot = computeBrainRotationForView(viewKey, orientation);
     state.activeViewKey = rot.viewKey;
     state.visibleHemispheres = rot.visibleHemispheres;
     state.brainTargetRot = { rx: rot.rx, ry: rot.ry };
+    if (instant || !state.brainRotInitialized || state.reducedMotion) {
+      state.brainCurrentRot = { rx: rot.rx, ry: rot.ry };
+      state.brainRotInitialized = true;
+    }
     if (viewTag) viewTag.textContent = rot.tag;
     if (niivueBridge && state.rendererMode === "niivue") {
       niivueBridge.setView(
@@ -372,33 +393,189 @@ function createController(parentElement, setTriggerValue) {
     wakeRender();
   }
 
-  // ---------- Smart Left-Tab View Sync (0ms, Zero Streamlit Rerun) ----------
-  function syncFromDocumentTabs(clickedText = "", force = false) {
-    if (state.viewSyncMode !== "sync") return;
-    if (clickedText) {
-      const resolved = resolveMontageTabView(clickedText);
-      if (resolved && (force || resolved !== state.activeViewKey)) {
-        applyAnatomicalView(resolved);
-        return;
-      }
-    }
-    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") {
-      if (force) applyAnatomicalView(state.activeViewKey);
+  function syncViewStripDom(tabs = state.discoveredTabs, forceActiveIdx = -1) {
+    if (!viewStrip || !viewPills) return;
+    if (!Array.isArray(tabs) || tabs.length <= 1) {
+      viewStrip.hidden = true;
+      viewPills.innerHTML = "";
       return;
     }
-    const selectedTabs = document.querySelectorAll('[role="tab"][aria-selected="true"]');
-    for (const tab of selectedTabs) {
-      const resolved = resolveMontageTabView(tab.textContent || "");
+    viewStrip.hidden = false;
+    let activeIdx = forceActiveIdx;
+    if (activeIdx < 0) activeIdx = tabs.findIndex((t) => t.active);
+    if (activeIdx < 0 && state.activeLeftTabIndex >= 0 && state.activeLeftTabIndex < tabs.length) {
+      activeIdx = state.activeLeftTabIndex;
+    }
+    if (activeIdx < 0) activeIdx = 0;
+
+    viewPills.innerHTML = "";
+    for (let i = 0; i < tabs.length; i += 1) {
+      const tab = tabs[i];
+      const isAct = i === activeIdx;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `cr-view-pill${isAct ? " is-active" : ""}`;
+      btn.setAttribute("data-view-tab-idx", String(i));
+      btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+      btn.title = tab.rawLabel;
+      btn.textContent = tab.chipLabel;
+      viewPills.appendChild(btn);
+    }
+  }
+
+  // ---------- Bidirectional Instant Left-Tab <-> 3D View Switcher (0ms, Zero Rerun) ----------
+  function selectLeftMontageTab(idx) {
+    const tabs = discoverLeftMontageTabs(parentElement);
+    state.discoveredTabs = tabs;
+    if (!tabs.length) {
+      syncViewStripDom(tabs);
+      return null;
+    }
+    const targetIdx = ((Number(idx) % tabs.length) + tabs.length) % tabs.length;
+    const tab = tabs[targetIdx];
+    state.viewSyncMode = "sync";
+    state.activeLeftTabIndex = targetIdx;
+    state.activeLeftTabLabel = tab.rawLabel;
+
+    if (tab.el && typeof tab.el.click === "function") {
+      try {
+        tab.el.click();
+      } catch (_err) {
+        // Ignore stub click errors.
+      }
+    }
+
+    if (tab.viewKey) {
+      applyAnatomicalView(tab.viewKey);
+    } else {
+      if (viewTag) viewTag.textContent = tab.chipLabel;
+      wakeRender();
+    }
+
+    syncViewStripDom(tabs, targetIdx);
+    foley.play("viewTick", state.policy === "non_violent");
+    syncControlsDom();
+    wakeRender();
+    return tab;
+  }
+
+  function stepSubjectView(delta) {
+    const dir = delta >= 0 ? 1 : -1;
+    const tabs = discoverLeftMontageTabs(parentElement);
+    state.discoveredTabs = tabs;
+    if (tabs.length > 1) {
+      let curIdx = tabs.findIndex((t) => t.active);
+      if (curIdx < 0 && state.activeLeftTabIndex >= 0 && state.activeLeftTabIndex < tabs.length) {
+        curIdx = state.activeLeftTabIndex;
+      }
+      if (curIdx < 0) {
+        const matchView = tabs.findIndex((t) => t.viewKey && t.viewKey === state.activeViewKey);
+        curIdx = matchView >= 0 ? matchView : 0;
+      }
+      return selectLeftMontageTab(curIdx + dir);
+    }
+
+    // Fallback when subject has <= 1 left montage tab: cycle canonical 3D views cleanly
+    const cur = VIEW_ORDER.indexOf(state.activeViewKey);
+    const nextView = VIEW_ORDER[(cur + dir + VIEW_ORDER.length) % VIEW_ORDER.length];
+    state.viewSyncMode = nextView;
+    applyAnatomicalView(nextView);
+    foley.play("viewTick", state.policy === "non_violent");
+    syncControlsDom();
+    return { viewKey: nextView, fallback: true };
+  }
+
+  function flipBilateralView() {
+    const mirrorView = resolveBilateralMirrorView(state.activeViewKey);
+    if (mirrorView) {
+      const tabs = discoverLeftMontageTabs(parentElement);
+      state.discoveredTabs = tabs;
+      const matchIdx = tabs.findIndex((t) => t.viewKey === mirrorView);
+      if (matchIdx >= 0) {
+        return selectLeftMontageTab(matchIdx);
+      }
+      applyAnatomicalView(mirrorView);
+      foley.play("viewTick", state.policy === "non_violent");
+      syncControlsDom();
+      return { viewKey: mirrorView, fallback: true };
+    }
+
+    const curIdx = state.visibleHemispheres.length === 2 ? 0 : state.visibleHemispheres[0] === "L" ? 1 : 2;
+    state.visibleHemispheres = HEMI_CYCLE[(curIdx + 1) % HEMI_CYCLE.length].slice();
+    if (viewTag) {
+      viewTag.textContent = state.visibleHemispheres.length === 2 ? "DUAL 3D" : state.visibleHemispheres[0] === "L" ? "LH ISOLATED" : "RH ISOLATED";
+    }
+    foley.play("viewTick", state.policy === "non_violent");
+    wakeRender();
+    return { hemispheres: state.visibleHemispheres.slice() };
+  }
+
+  function handleViewStepKey(delta) {
+    const dir = delta >= 0 ? 1 : -1;
+    const now = Date.now();
+    if (dir === state.lastViewKeyDir && now - state.lastViewKeyMs < 60) {
+      return false;
+    }
+    state.lastViewKeyMs = now;
+    state.lastViewKeyDir = dir;
+    stepSubjectView(dir);
+    return true;
+  }
+
+  function handleBilateralFlipKey() {
+    const now = Date.now();
+    if (now - state.lastFlipKeyMs < 60) {
+      return false;
+    }
+    state.lastFlipKeyMs = now;
+    flipBilateralView();
+    return true;
+  }
+
+  function syncFromDocumentTabs(clickedText = "", force = false) {
+    const tabs = discoverLeftMontageTabs(parentElement);
+    state.discoveredTabs = tabs;
+    syncViewStripDom(tabs);
+
+    if (state.viewSyncMode !== "sync") return;
+    if (clickedText) {
+      const clickedIdx = tabs.findIndex((t) => t.rawLabel === String(clickedText).trim());
+      if (clickedIdx >= 0) {
+        state.activeLeftTabIndex = clickedIdx;
+        state.activeLeftTabLabel = tabs[clickedIdx].rawLabel;
+        syncViewStripDom(tabs, clickedIdx);
+      }
+      const resolved = resolveMontageTabView(clickedText);
       if (resolved) {
-        if (force || resolved !== state.activeViewKey) applyAnatomicalView(resolved);
+        if (force || resolved !== state.activeViewKey) {
+          applyAnatomicalView(resolved, { instant: !state.brainRotInitialized });
+        }
+        return;
+      }
+      if (!isOuterPanelChromeTab(clickedText)) {
+        if (viewTag) viewTag.textContent = formatMontageTabChipLabel(clickedText);
         return;
       }
     }
-    if (force) applyAnatomicalView(state.activeViewKey);
+
+    const activeTab = tabs.find((t) => t.active) || null;
+    if (activeTab) {
+      state.activeLeftTabIndex = activeTab.index;
+      state.activeLeftTabLabel = activeTab.rawLabel;
+      if (activeTab.viewKey) {
+        if (force || activeTab.viewKey !== state.activeViewKey) {
+          applyAnatomicalView(activeTab.viewKey, { instant: !state.brainRotInitialized });
+        }
+        return;
+      }
+      if (force) applyAnatomicalView(state.activeViewKey, { instant: !state.brainRotInitialized });
+      if (viewTag) viewTag.textContent = activeTab.chipLabel;
+      return;
+    }
+    if (force) applyAnatomicalView(state.activeViewKey, { instant: !state.brainRotInitialized });
   }
 
   function onDocumentTabClick(e) {
-    if (state.viewSyncMode !== "sync") return;
     const target = e && e.target;
     const tabNode = target && typeof target.closest === "function" ? target.closest('[role="tab"]') : null;
     if (tabNode) {
@@ -635,7 +812,7 @@ function createController(parentElement, setTriggerValue) {
     const hide = state.pointerLocked || state.menuOpen || isAdsActive();
     aimCue.classList.toggle("is-hidden", hide);
     if (!hide) {
-      aimCue.textContent = "LMB FIRE · RMB ADS · TAB MENU · L LOCK";
+      aimCue.textContent = "Q/E VIEW · LMB FIRE · RMB ADS · TAB MENU";
     }
   }
 
@@ -740,7 +917,9 @@ function createController(parentElement, setTriggerValue) {
       btn.classList.toggle("is-active", btn.getAttribute("data-shading") === state.shadingMode);
     }
     for (const btn of parentElement.querySelectorAll("[data-view]")) {
-      btn.classList.toggle("is-active", btn.getAttribute("data-view") === state.viewSyncMode);
+      const v = btn.getAttribute("data-view");
+      const isActiveView = state.viewSyncMode === "sync" ? v === "sync" || v === state.activeViewKey : v === state.viewSyncMode;
+      btn.classList.toggle("is-active", isActiveView);
     }
     for (const btn of parentElement.querySelectorAll("[data-policy]")) {
       btn.classList.toggle("is-active", btn.getAttribute("data-policy") === state.policy);
@@ -1159,6 +1338,10 @@ function createController(parentElement, setTriggerValue) {
   function hasActiveAnimations() {
     const adsTarget = isAdsActive() ? 1.0 : 0.0;
     const adsMoving = Math.abs(state.adsBlend - adsTarget) > 0.005;
+    const brainRotating =
+      !state.reducedMotion &&
+      (Math.abs(shortestAngleDelta(state.brainCurrentRot.rx, state.brainTargetRot.rx)) > 0.002 ||
+        Math.abs(shortestAngleDelta(state.brainCurrentRot.ry, state.brainTargetRot.ry)) > 0.002);
     const fxActive =
       state.recoil > 0.005 ||
       state.shake > 0.01 ||
@@ -1175,7 +1358,7 @@ function createController(parentElement, setTriggerValue) {
     const sniperBreath = state.equippedWeaponId === "sniper" && state.adsBlend > 0.5 && !state.holdBreath && !state.reducedMotion;
     const dwellTicking = !state.dwellArmed;
     const hasPulse = Object.keys(state.ratingsMap).length > 0;
-    return adsMoving || fxActive || dronesMoving || sniperBreath || dwellTicking || hasPulse;
+    return adsMoving || brainRotating || fxActive || dronesMoving || sniperBreath || dwellTicking || hasPulse;
   }
 
   function renderFrame(nowMs) {
@@ -1185,6 +1368,11 @@ function createController(parentElement, setTriggerValue) {
     if (!state.motionPaused) state.timeSec += dt;
 
     updateDwellMetrics();
+
+    // Smoothly interpolate 3D brain rotation toward target view before raycasting & rendering
+    const steppedRot = stepBrainRotation(state.brainCurrentRot, state.brainTargetRot, dt, state.reducedMotion);
+    state.brainCurrentRot.rx = steppedRot.rx;
+    state.brainCurrentRot.ry = steppedRot.ry;
 
     const adsTarget = isAdsActive() ? 1.0 : 0.0;
     state.adsBlend = lerp(state.adsBlend, adsTarget, clamp(dt * 14.0, 0, 1));
@@ -1272,7 +1460,7 @@ function createController(parentElement, setTriggerValue) {
   // ---------- Pointer Lock + Mouse-Look Fallback + ADS + Menu Controls ----------
   function isClickOnUiOverlay(target) {
     if (!target || typeof target.closest !== "function") return false;
-    return Boolean(target.closest('[data-el="menu-drawer"], [data-el="bottom-bar"], [data-act="toggle-menu"]'));
+    return Boolean(target.closest('[data-el="menu-drawer"], [data-el="bottom-bar"], [data-el="view-strip"], [data-act="toggle-menu"]'));
   }
 
   function onStagePointerDown(e) {
@@ -1354,11 +1542,20 @@ function createController(parentElement, setTriggerValue) {
   function onWheel(e) {
     if (state.menuOpen) return;
     if (state.equippedWeaponId === "sniper" && isAdsActive()) {
-      e.preventDefault();
+      if (typeof e.preventDefault === "function") e.preventDefault();
       const delta = e.deltaY < 0 ? 0.5 : -0.5;
       state.sniperZoom = clamp(state.sniperZoom + delta, 3.5, 8.0);
       wakeRender();
+      return;
     }
+    const dy = Number((e && e.deltaY) || 0);
+    const dx = Number((e && e.deltaX) || 0);
+    if (Math.abs(dy) < 1 || Math.abs(dx) > Math.abs(dy)) return;
+    if (typeof e.preventDefault === "function") e.preventDefault();
+    const now = Date.now();
+    if (now - state.lastWheelViewMs < 150) return;
+    state.lastWheelViewMs = now;
+    stepSubjectView(dy > 0 ? 1 : -1);
   }
 
   function onContextMenu(e) {
@@ -1434,6 +1631,19 @@ function createController(parentElement, setTriggerValue) {
       equipWeapon("f35");
       return;
     }
+    // Instant same-subject view cycling (Q/E) & bilateral mirror flip (X) with 60ms dedup guard
+    if ((e.key === "q" || e.key === "Q") && !e.repeat) {
+      handleViewStepKey(-1);
+      return;
+    }
+    if ((e.key === "e" || e.key === "E") && !e.repeat) {
+      handleViewStepKey(1);
+      return;
+    }
+    if ((e.key === "x" || e.key === "X") && !e.repeat) {
+      handleBilateralFlipKey();
+      return;
+    }
     // Opt-in browser Pointer Lock toggle via key L
     if ((e.key === "l" || e.key === "L") && !e.repeat) {
       toggleStagePointerLock();
@@ -1487,14 +1697,32 @@ function createController(parentElement, setTriggerValue) {
       wakeRender();
       return;
     }
+    const viewTabBtn = target.closest("[data-view-tab-idx]");
+    if (viewTabBtn) {
+      selectLeftMontageTab(Number(viewTabBtn.getAttribute("data-view-tab-idx")));
+      return;
+    }
+    const viewStepBtn = target.closest("[data-view-step]");
+    if (viewStepBtn) {
+      stepSubjectView(Number(viewStepBtn.getAttribute("data-view-step")) || 1);
+      return;
+    }
     const viewBtn = target.closest("[data-view]");
     if (viewBtn) {
       const v = viewBtn.getAttribute("data-view");
-      state.viewSyncMode = v;
       if (v === "sync") {
-        syncFromDocumentTabs();
+        state.viewSyncMode = "sync";
+        syncFromDocumentTabs("", true);
       } else {
-        applyAnatomicalView(v);
+        const tabs = discoverLeftMontageTabs(parentElement);
+        const matchIdx = tabs.findIndex((t) => t.viewKey === v);
+        if (matchIdx >= 0) {
+          selectLeftMontageTab(matchIdx);
+        } else {
+          state.viewSyncMode = v;
+          applyAnatomicalView(v);
+          foley.play("viewTick", state.policy === "non_violent");
+        }
       }
       syncControlsDom();
       return;
@@ -1607,19 +1835,9 @@ function createController(parentElement, setTriggerValue) {
       syncControlsDom();
       wakeRender();
     } else if (act === "fps_camera_prev" || act === "fps_camera_next") {
-      const cur = VIEW_ORDER.indexOf(state.activeViewKey);
-      const delta = act === "fps_camera_next" ? 1 : -1;
-      const nextView = VIEW_ORDER[(cur + delta + VIEW_ORDER.length) % VIEW_ORDER.length];
-      state.viewSyncMode = nextView;
-      applyAnatomicalView(nextView);
-      syncControlsDom();
+      handleViewStepKey(act === "fps_camera_next" ? 1 : -1);
     } else if (act === "fps_flip_hemisphere") {
-      const curIdx = state.visibleHemispheres.length === 2 ? 0 : state.visibleHemispheres[0] === "L" ? 1 : 2;
-      state.visibleHemispheres = HEMI_CYCLE[(curIdx + 1) % HEMI_CYCLE.length].slice();
-      if (viewTag) {
-        viewTag.textContent = state.visibleHemispheres.length === 2 ? "DUAL 3D" : state.visibleHemispheres[0] === "L" ? "LH ISOLATED" : "RH ISOLATED";
-      }
-      wakeRender();
+      handleBilateralFlipKey();
     } else if (act === "fps_pause_motion") {
       state.motionPaused = !state.motionPaused;
       wakeRender();
@@ -1760,6 +1978,9 @@ function createController(parentElement, setTriggerValue) {
       state.holdBreath = false;
       state.fpsYaw = 0;
       state.fpsPitch = 0;
+      state.viewSyncMode = "sync";
+      state.activeLeftTabIndex = 0;
+      state.activeLeftTabLabel = "";
       if (threeEngine) threeEngine.clearDecals3D();
       if (state.isRecording) recorder.cancel();
     }
@@ -1821,7 +2042,17 @@ function createController(parentElement, setTriggerValue) {
 
     ensureThreeBooted();
     if (state.viewSyncMode === "sync") syncFromDocumentTabs("", true);
-    else applyAnatomicalView(state.viewSyncMode);
+    else {
+      syncViewStripDom(discoverLeftMontageTabs(parentElement));
+      applyAnatomicalView(state.viewSyncMode);
+    }
+    if (tokenChanged) {
+      if (tabResyncTimer !== null) clearTimeout(tabResyncTimer);
+      tabResyncTimer = setTimeout(() => {
+        tabResyncTimer = null;
+        if (parentElement.isConnected) syncFromDocumentTabs("", false);
+      }, 80);
+    }
     updateDwellMetrics();
     updateXrayState();
     updateEngineBadge();
@@ -1831,6 +2062,10 @@ function createController(parentElement, setTriggerValue) {
 
   function scheduleCleanup() {
     detachListeners();
+    if (tabResyncTimer !== null) {
+      clearTimeout(tabResyncTimer);
+      tabResyncTimer = null;
+    }
     if (rafId !== null && typeof globalThis.cancelAnimationFrame === "function") {
       globalThis.cancelAnimationFrame(rafId);
       rafId = null;
@@ -1858,6 +2093,7 @@ function createController(parentElement, setTriggerValue) {
 }
 
 export {
+  BILATERAL_MIRROR_MAP,
   DEFAULT_ASSET_URLS,
   STEEL_TARGETS_SPEC,
   VIEW_SYNC_DEFAULTS,
@@ -1870,11 +2106,16 @@ export {
   createNiiVueBridge,
   createThreeRangeEngine,
   createThreeViewmodelSystem,
+  discoverLeftMontageTabs,
+  formatMontageTabChipLabel,
   formatTargetCalloutTitle,
+  isOuterPanelChromeTab,
   projectFpsWorldPoint2D,
   raycastCenterFallback2D,
   resolveAbsoluteAssetUrl,
+  resolveBilateralMirrorView,
   resolveMontageTabView,
+  stepBrainRotation,
 };
 
 export default function (component) {

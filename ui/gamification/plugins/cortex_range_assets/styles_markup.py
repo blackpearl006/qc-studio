@@ -25,11 +25,18 @@ CORTEX_RANGE_HTML = """\
       <button type="button" class="cr-menu-trigger" data-act="toggle-menu" data-el="menu-btn" aria-expanded="false" title="Open Range Menu (Tab)">☰ MENU</button>
     </div>
 
+    <!-- Sleek 1-Tap In-Range Same-Subject View Switcher Strip (auto-hides when <= 1 view tab) -->
+    <div class="cr-view-strip" data-el="view-strip" role="group" aria-label="Subject Views" hidden>
+      <button type="button" class="cr-view-arrow" data-view-step="-1" title="Previous Subject View (Q / Wheel Up)" aria-label="Previous Subject View">‹</button>
+      <div class="cr-view-pills" data-el="view-pills"></div>
+      <button type="button" class="cr-view-arrow" data-view-step="1" title="Next Subject View (E / Wheel Down)" aria-label="Next Subject View">›</button>
+    </div>
+
     <!-- Transient Overlays -->
     <div class="cr-sentinel-banner" data-el="sentinel-banner" hidden></div>
     <div class="cr-target-lock" data-el="target-lock" hidden></div>
     <div class="cr-mic-toast" data-el="mic-toast" hidden></div>
-    <div class="cr-aim-cue" data-el="aim-cue">LMB FIRE · RMB ADS · TAB MENU · L LOCK</div>
+    <div class="cr-aim-cue" data-el="aim-cue">Q/E VIEW · LMB FIRE · RMB ADS · TAB MENU</div>
 
     <!-- Minimal Bottom Translucent Weapon Strip + PTT Icon -->
     <div class="cr-bottom-bar" data-el="bottom-bar">
@@ -201,7 +208,8 @@ CORTEX_RANGE_CSS = """\
   gap: 6px;
   pointer-events: none;
   max-width: calc(100% - 108px);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 .cr-status-pill {
   display: inline-flex;
@@ -286,6 +294,75 @@ CORTEX_RANGE_CSS = """\
   border-color: rgba(255, 255, 255, 0.34);
 }
 
+/* Sleek 1-Tap In-Range Same-Subject View Switcher Strip */
+.cr-view-strip {
+  position: absolute;
+  top: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 3px;
+  border-radius: 5px;
+  background: rgba(8, 12, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  backdrop-filter: blur(10px);
+  max-width: calc(100% - 20px);
+  pointer-events: auto;
+  transition: opacity 180ms ease;
+}
+.cr-stage.is-scoped .cr-view-strip {
+  opacity: 0;
+  pointer-events: none;
+}
+.cr-view-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cr-view-pills::-webkit-scrollbar {
+  display: none;
+}
+.cr-view-arrow,
+.cr-view-pill {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: #94a3b8;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: clamp(8.5px, 1.9cqw, 9.5px);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.15;
+  padding: 3px 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+.cr-view-arrow {
+  padding: 2px 5px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+.cr-view-arrow:hover,
+.cr-view-pill:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+.cr-view-pill.is-active {
+  background: rgba(56, 189, 248, 0.20);
+  border-color: rgba(125, 211, 252, 0.58);
+  color: #f0f9ff;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.22);
+}
+
 /* Center 1-Line Target Lock Readout */
 .cr-target-lock {
   position: absolute;
@@ -330,7 +407,7 @@ CORTEX_RANGE_CSS = """\
 
 .cr-sentinel-banner {
   position: absolute;
-  top: 46px;
+  top: 66px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 7;
@@ -385,12 +462,14 @@ CORTEX_RANGE_CSS = """\
   background: rgba(6, 9, 14, 0.58);
   color: rgba(226, 232, 240, 0.74);
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 9px;
-  letter-spacing: 0.07em;
+  font-size: clamp(8px, 1.95cqw, 10px);
+  letter-spacing: 0.05em;
   line-height: 1.25;
   text-align: center;
   max-width: calc(100% - 16px);
-  white-space: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: none;
   transition: opacity 320ms ease;
 }
@@ -698,6 +777,13 @@ CORTEX_RANGE_CSS = """\
 .cr-calib-tag.is-escalated { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
 
 @container crshell (max-width: 380px) {
+  .cr-hud-tl {
+    gap: 4px;
+  }
+  .cr-status-pill {
+    padding: 3px 6px;
+    font-size: 9px;
+  }
   .cr-weapon-slot-btn {
     font-size: 9.5px;
     padding: 4px 3px;
@@ -706,9 +792,17 @@ CORTEX_RANGE_CSS = """\
     font-size: 9px;
     padding: 3px 6px;
   }
+  .cr-view-pill {
+    padding: 2px 4px;
+    font-size: 8.5px;
+    letter-spacing: 0.03em;
+  }
+  .cr-view-arrow {
+    padding: 2px 4px;
+  }
   .cr-aim-cue {
-    font-size: 8px;
-    letter-spacing: 0.04em;
+    font-size: clamp(8px, 1.95cqw, 10px);
+    letter-spacing: 0.03em;
     padding: 2px 6px;
   }
 }

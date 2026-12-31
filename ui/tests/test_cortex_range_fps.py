@@ -307,18 +307,25 @@ def test_offline_assets_minimal_menu_markup_and_v2_component_safety(monkeypatch)
     assert "@import url(" not in combined.lower()
     assert "https://" not in combined or "walkie-talkie requires a secure context" in combined.lower()
 
-    # Minimal HUD + single [ ☰ MENU ] drawer markup (no cluttered stacked camera/lobe bars).
+    # Minimal HUD + single [ ☰ MENU ] drawer markup + 1-tap view switcher strip.
     assert 'data-el="menu-btn"' in CORTEX_RANGE_HTML
     assert 'data-el="menu-drawer"' in CORTEX_RANGE_HTML
+    assert 'data-el="view-strip"' in CORTEX_RANGE_HTML
+    assert 'data-el="view-pills"' in CORTEX_RANGE_HTML
     assert 'data-renderer="niivue"' in CORTEX_RANGE_HTML
     assert 'data-act="toggle-pointer-lock"' in CORTEX_RANGE_HTML
     assert 'data-act="open-arcade"' in CORTEX_RANGE_HTML
     assert 'data-act="open-reference"' in CORTEX_RANGE_HTML
     assert 'data-act="open-controls"' in CORTEX_RANGE_HTML
-    assert "LMB FIRE · RMB ADS · TAB MENU · L LOCK" in CORTEX_RANGE_HTML
+    assert "Q/E VIEW · LMB FIRE · RMB ADS · TAB MENU" in CORTEX_RANGE_HTML
     assert ".cr-shell [hidden]" in CORTEX_RANGE_CSS and "display: none !important;" in CORTEX_RANGE_CSS
     assert ".cr-stage.is-scoped .cr-target-lock" in CORTEX_RANGE_CSS
+    assert "white-space: nowrap;" in CORTEX_RANGE_CSS
+    assert "clamp(8px, 1.95cqw, 10px)" in CORTEX_RANGE_CSS
     assert "PMREMGenerator" in CORTEX_RANGE_JS
+    assert "mat.roughness = 0.64;" in CORTEX_RANGE_JS
+    assert "mat.clearcoat = 0.06;" in CORTEX_RANGE_JS
+    assert "mat.envMapIntensity = 0.22;" in CORTEX_RANGE_JS
     assert "new THREE.CircleGeometry(gongRadius" in CORTEX_RANGE_JS
     assert "if (!isVol || !hemiOk || !showBrainVisual)" in CORTEX_RANGE_JS
     assert "syncMouseLook" in CORTEX_RANGE_JS
@@ -389,6 +396,7 @@ function makeEl(tag = "div") {
     createRadialGradient: () => gradStub,
     createLinearGradient: () => gradStub,
   }, { get(t, p) { return p in t ? t[p] : () => {}; } });
+  let _innerHTML = "";
   const el = {
     tagName: tag.toUpperCase(),
     hidden: false,
@@ -400,7 +408,8 @@ function makeEl(tag = "div") {
     clientWidth: 440,
     clientHeight: 600,
     textContent: "",
-    innerHTML: "",
+    get innerHTML() { return _innerHTML; },
+    set innerHTML(v) { _innerHTML = String(v || ""); if (_innerHTML === "") children.length = 0; },
     className: "",
     isConnected: true,
     children,
@@ -409,6 +418,7 @@ function makeEl(tag = "div") {
     setAttribute(k, v) { attrs.set(k, String(v)); },
     getAttribute(k) { return attrs.get(k) ?? null; },
     appendChild(child) { children.push(child); return child; },
+    contains(node) { return node === el || children.some((c) => c === node || (c.contains && c.contains(node))); },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, new Set());
       listeners.get(type).add(fn);
@@ -465,7 +475,7 @@ function setupDomEnv({ initialTabs = [] } = {}) {
   const els = new Map();
   for (const name of [
     "shell", "stage", "nv-canvas", "gl-canvas", "fb-canvas", "hud-canvas",
-    "status-pill", "status-text", "coins-pill", "view-tag", "calib-pill",
+    "status-pill", "status-text", "coins-pill", "view-tag", "view-strip", "view-pills", "calib-pill",
     "menu-btn", "menu-drawer", "target-lock", "sentinel-banner", "mic-toast",
     "aim-cue", "weapon-row", "heavy-row", "ptt-btn", "mute-btn", "undo-btn",
     "lock-btn", "xray-btn", "chips", "sens-slider", "sens-val", "engine-badge"
@@ -473,6 +483,7 @@ function setupDomEnv({ initialTabs = [] } = {}) {
     els.set(name, makeEl(name.includes("canvas") ? "canvas" : "div"));
   }
   els.get("menu-drawer").hidden = true;
+  els.get("view-strip").hidden = true;
   els.get("mic-toast").hidden = true;
 
   const parentElement = makeEl("div");
@@ -498,7 +509,7 @@ def test_embedded_js_passes_node_esm_syntax_and_exports_key_primitives():
         f"const src = {json.dumps(CORTEX_RANGE_JS)};\n"
         'const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");\n'
         "const mod = await import(url);\n"
-        'for (const name of ["default", "resolveMontageTabView", "computeBrainRotationForView", "computeResponsiveRangeLayout", "createThreeRangeEngine", "createThreeViewmodelSystem", "createNiiVueBridge", "raycastCenterFallback2D", "createWalkieTalkieRecorder"]) {\n'
+        'for (const name of ["default", "resolveMontageTabView", "discoverLeftMontageTabs", "formatMontageTabChipLabel", "resolveBilateralMirrorView", "stepBrainRotation", "computeBrainRotationForView", "computeResponsiveRangeLayout", "createThreeRangeEngine", "createThreeViewmodelSystem", "createNiiVueBridge", "raycastCenterFallback2D", "createWalkieTalkieRecorder"]) {\n'
         '  if (typeof mod[name] !== "function") throw new Error("Missing export: " + name);\n'
         "}\n"
         'console.log("ESM_OK");\n'
@@ -613,12 +624,12 @@ for (const [w, h] of [[321, 660], [420, 660], [622, 660], [825, 660]]) {{
     const hh = spec.size[1] * 0.5 * pr.scalePx;
     assert.ok(pr.visible, `${{key}} must be visible at ${{w}}x${{h}}`);
     assert.ok(pr.sx - hw >= 2 && pr.sx + hw <= w - 2, `${{key}} clipped horizontally at ${{w}}x${{h}}`);
-    assert.ok(pr.sy - hh >= 46 && pr.sy + hh <= h - 60, `${{key}} clipped vertically at ${{w}}x${{h}}`);
+    assert.ok(pr.sy - hh >= 64 && pr.sy + hh <= h - 60, `${{key}} clipped vertically or overlaps top view strip at ${{w}}x${{h}}`);
   }}
 }}
 
 // 1. LMB fires IMMEDIATELY without being swallowed by requestPointerLock; aim-cue is concise!
-assert.equal(els.get("aim-cue").textContent, "LMB FIRE · RMB ADS · TAB MENU · L LOCK");
+assert.equal(els.get("aim-cue").textContent, "Q/E VIEW · LMB FIRE · RMB ADS · TAB MENU");
 stage.dispatch("pointerdown", {{ button: 0, clientX: 220, clientY: 300 }});
 assert.equal(lockRequests, 0, "LMB must NEVER swallow clicks to requestPointerLock");
 const brainShot = emitted.find((e) => e.value && e.value.action_type === "flag_region");
@@ -658,7 +669,7 @@ assert.equal(els.get("status-text").textContent, "ALL CLEAR");
 
 // 3. Reset aim -> pan DOWN & LEFT to ◀ PREV steel plate -> shooting emits CommitAndNavigateAction(direction="previous")!
 for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "reset_zoom", phase: "keydown" }} }});
-for (let k = 0; k < 3; k += 1) {{
+for (let k = 0; k < 2; k += 1) {{
   for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_aim_down", phase: "keydown" }} }});
 }}
 for (let k = 0; k < 4; k += 1) {{
@@ -672,7 +683,7 @@ assert.equal(prevShot.value.explicit_all_clear, false);
 
 // 4. Reset aim -> pan DOWN & RIGHT to NEXT ▶ steel plate -> shooting emits CommitAndNavigateAction(direction="next", explicit_all_clear=true)!
 for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "reset_zoom", phase: "keydown" }} }});
-for (let k = 0; k < 3; k += 1) {{
+for (let k = 0; k < 2; k += 1) {{
   for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_aim_down", phase: "keydown" }} }});
 }}
 for (let k = 0; k < 4; k += 1) {{
@@ -823,17 +834,55 @@ import {{ GLTFLoader }} from {json.dumps(str(STATIC_ASSET_FILES["gltf_loader_js"
 
 const crMod = await import("data:text/javascript;base64," + Buffer.from({json.dumps(CORTEX_RANGE_JS)}, "utf8").toString("base64"));
 
-// 1. All 7 down-the-barrel PBR weapons build cleanly and stay framed inside frustum across narrow & wide aspects.
+// 1. All 7 down-the-barrel PBR weapons build cleanly, keep NEXT ▶ 100% unobstructed, and show both gloved hands in hip-fire.
+function projBoxNdc(obj, cam) {{
+  obj.updateWorldMatrix(true, true);
+  cam.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  const pts = [];
+  for (const x of [box.min.x, box.max.x])
+    for (const y of [box.min.y, box.max.y])
+      for (const z of [box.min.z, box.max.z])
+        pts.push(new THREE.Vector3(x, y, z).project(cam));
+  return {{
+    minX: Math.min(...pts.map((p) => p.x)),
+    maxX: Math.max(...pts.map((p) => p.x)),
+    minY: Math.min(...pts.map((p) => p.y)),
+    maxY: Math.max(...pts.map((p) => p.y)),
+  }};
+}}
+
 const vm = crMod.createThreeViewmodelSystem(THREE);
-for (const aspect of [0.486, 0.72, 1.25]) {{
+for (const aspect of [0.486, 0.72, 0.94, 1.25]) {{
   for (const policy of ["standard", "non_violent"]) {{
     for (const [wid, variant] of [["pistol","m15"],["rifle","m15"],["rifle","ak47"],["sniper","m15"],["bazooka","m15"],["tank","m15"],["torpedo","m15"],["f35","m15"]]) {{
       vm.update(0.016, {{ policy, equippedWeaponId: wid, rifleVariant: variant, adsBlend: 0.0, recoil: 0.0, muzzleFlash: 0.0, timeSec: 0.5 }}, aspect);
       const pos = vm.getActiveRootPosition();
       const halfW = Math.abs(pos.z) * Math.tan((vm.cameraVM.fov * Math.PI) / 360.0) * aspect;
       assert.ok(pos.x < halfW * 0.85, `Expected ${{wid}}/${{variant}} hipPos.x inside frustum at aspect ${{aspect}}`);
+      const rig = vm.getActiveRig();
+      const fh = projBoxNdc(rig.root.getObjectByName("firing_hand").getObjectByName("hand_knuckles"), vm.cameraVM);
+      const sh = projBoxNdc(rig.root.getObjectByName("support_hand").getObjectByName("hand_knuckles"), vm.cameraVM);
+      assert.ok(fh.maxY > -0.78 && fh.maxY < -0.25, `Expected visible firing hand knuckles for ${{wid}}/${{variant}} at aspect ${{aspect}}`);
+      assert.ok(sh.maxY > -0.72 && sh.maxY < -0.20, `Expected visible support hand knuckles for ${{wid}}/${{variant}} at aspect ${{aspect}}`);
+      if (wid === "rifle" && variant === "m15" && policy === "standard") {{
+        const eo = projBoxNdc(rig.root.getObjectByName("eotech_optic"), vm.cameraVM);
+        const layout = crMod.computeResponsiveRangeLayout(aspect);
+        const w = Math.round(660 * aspect), h = 660;
+        const spec = crMod.STEEL_TARGETS_SPEC.next;
+        const pr = crMod.projectFpsWorldPoint2D(layout.steelPos.next, {{ fpsYaw: 0, fpsPitch: 0, adsBlend: 0, equippedWeaponId: "rifle" }}, w, h);
+        const nextMinX = ((pr.sx - spec.size[0] * 0.5 * pr.scalePx) / w) * 2 - 1;
+        const nextMaxX = ((pr.sx + spec.size[0] * 0.5 * pr.scalePx) / w) * 2 - 1;
+        const nextMinY = 1 - ((pr.sy + spec.size[1] * 0.5 * pr.scalePx) / h) * 2;
+        const nextMaxY = 1 - ((pr.sy - spec.size[1] * 0.5 * pr.scalePx) / h) * 2;
+        const overlap = Math.min(eo.maxX, nextMaxX) > Math.max(eo.minX, nextMinX) && Math.min(eo.maxY, nextMaxY) > Math.max(eo.minY, nextMinY);
+        assert.equal(overlap, false, `M4A1-S EOTech must not overlap NEXT ▶ at aspect ${{aspect}}`);
+      }}
       vm.update(0.016, {{ policy, equippedWeaponId: wid, rifleVariant: variant, adsBlend: 1.0, recoil: 0.4, muzzleFlash: 0.6, timeSec: 0.5 }}, aspect);
       assert.ok(vm.getMuzzleOffsetLocal().z < -0.2, `Expected barrel along -Z for ${{wid}}/${{variant}}`);
+      const fhAds = projBoxNdc(rig.root.getObjectByName("firing_hand").getObjectByName("hand_knuckles"), vm.cameraVM);
+      const shAds = projBoxNdc(rig.root.getObjectByName("support_hand").getObjectByName("hand_knuckles"), vm.cameraVM);
+      assert.ok(fhAds.maxY < -0.05 && shAds.maxY < -0.05, `Expected hands clear of sightline in ADS for ${{wid}}/${{variant}}`);
     }}
   }}
 }}
@@ -884,3 +933,287 @@ for (const viewKey of ["Overview", "lh.pial.left", "lh.pial.right", "rh.pial.lef
 console.log("THREE_GLB_OK");
 """
     assert "THREE_GLB_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_view_switcher_tab_discovery_pill_click_and_menu_sync_in_node(fsqc_schema):
+    surf_payload = build_renderer_payload(
+        page_token="itm_vswitch",
+        slot_token="slot_vswitch",
+        qc_task="FS_surface_workflow",
+        pipeline="fsqc",
+        targets=build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"]),
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+
+function makeTabGroup(labels, activeIdx = 0, {{ containerSel = null }} = {{}}) {{
+  const tablist = {{ role: "tablist" }};
+  const tabs = labels.map((label, idx) => {{
+    const tab = {{
+      textContent: label,
+      clickCount: 0,
+      ariaSelected: idx === activeIdx ? "true" : "false",
+      getAttribute(k) {{ return k === "aria-selected" ? this.ariaSelected : null; }},
+      closest(sel) {{
+        if (sel === '[role="tablist"]') return tablist;
+        if (containerSel && sel.includes(containerSel)) return {{}};
+        return null;
+      }},
+      click() {{
+        this.clickCount += 1;
+        for (const t of tabs) t.ariaSelected = t === this ? "true" : "false";
+      }},
+    }};
+    return tab;
+  }});
+  return tabs;
+}}
+
+// 1. Dynamic tab discovery filters outer panel chrome & sidebar tabs, formats surface & volume chip labels cleanly!
+const outerChromeTabs = makeTabGroup(["3D MRI (Niivue)", "Montage", "QC Metrics"], 1);
+const sidebarTabs = makeTabGroup(["Sidebar Tab A", "Sidebar Tab B"], 0, {{ containerSel: "stSidebar" }});
+const surfaceTabs = makeTabGroup(["Overview", "lh.pial.left", "lh.pial.right", "rh.pial.left", "rh.pial.right"], 0);
+const {{ els, parentElement, setActiveTabs }} = setupDomEnv({{
+  initialTabs: [...outerChromeTabs, ...sidebarTabs, ...surfaceTabs],
+}});
+
+const discovered = mod.discoverLeftMontageTabs(parentElement);
+assert.deepEqual(discovered.map((t) => t.chipLabel), ["ALL", "LH-L", "LH-M", "RH-M", "RH-L"]);
+assert.equal(mod.formatMontageTabChipLabel("screenshots / sub-ED01"), "SCREEN");
+assert.equal(mod.formatMontageTabChipLabel("skullstrip / sub-ED01"), "SKULL");
+assert.equal(mod.formatMontageTabChipLabel("hypothalamus"), "HYPO");
+
+// 2. Mounting populates 1-tap view strip pills and clicking a pill switches left [role="tab"] + syncs 3D view!
+const cleanup = mod.default({{ data: {json.dumps(surf_payload)}, parentElement, setTriggerValue: () => {{}} }});
+assert.equal(els.get("view-strip").hidden, false);
+assert.deepEqual(els.get("view-pills").children.map((b) => b.textContent), ["ALL", "LH-L", "LH-M", "RH-M", "RH-L"]);
+
+// Click pill #1 (LH-L) -> triggers exact left tab click + switches view-tag to LH LATERAL!
+parentElement.dispatch("click", {{
+  target: {{ closest: (sel) => (sel === "[data-view-tab-idx]" ? {{ getAttribute: () => "1" }} : null) }},
+}});
+assert.equal(surfaceTabs[1].clickCount, 1);
+assert.equal(surfaceTabs[1].ariaSelected, "true");
+assert.equal(els.get("view-tag").textContent, "LH LATERAL");
+
+// 3. Clicking a view button inside [ ☰ MENU ] ALSO clicks matching left Streamlit tab so left & right never diverge!
+parentElement.dispatch("click", {{
+  target: {{ closest: (sel) => (sel === "[data-view]" ? {{ getAttribute: () => "rh.pial.left" }} : null) }},
+}});
+assert.equal(surfaceTabs[3].clickCount, 1);
+assert.equal(surfaceTabs[3].ariaSelected, "true");
+assert.equal(els.get("view-tag").textContent, "RH MEDIAL");
+
+// 4. Generic Volume workflow tabs work cleanly; <= 1 tab hides strip with zero wasted chrome!
+const volumeTabs = makeTabGroup(["Overview", "screenshots / sub-ED01", "skullstrip / sub-ED01", "hypothalamus"], 0);
+setActiveTabs(volumeTabs);
+assert.equal(els.get("view-strip").hidden, false);
+assert.deepEqual(els.get("view-pills").children.map((b) => b.textContent), ["ALL", "SCREEN", "SKULL", "HYPO"]);
+parentElement.dispatch("click", {{
+  target: {{ closest: (sel) => (sel === "[data-view-tab-idx]" ? {{ getAttribute: () => "2" }} : null) }},
+}});
+assert.equal(volumeTabs[2].clickCount, 1);
+assert.equal(els.get("view-tag").textContent, "SKULL");
+
+setActiveTabs(makeTabGroup(["Overview"], 0));
+assert.equal(els.get("view-strip").hidden, true);
+
+parentElement.isConnected = false;
+cleanup();
+console.log("VIEW_STRIP_OK");
+"""
+    assert "VIEW_STRIP_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_keyboard_qe_wheel_debounce_scoped_zoom_and_x_bilateral_flip_in_node(fsqc_schema):
+    surf_payload = build_renderer_payload(
+        page_token="itm_qe_wheel",
+        slot_token="slot_qe_wheel",
+        qc_task="FS_surface_workflow",
+        pipeline="fsqc",
+        targets=build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"]),
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+
+let fakeNow = 10000;
+const origNow = Date.now;
+Date.now = () => fakeNow;
+try {{
+  const tablist = {{ role: "tablist" }};
+  const labels = ["Overview", "lh.pial.left", "lh.pial.right", "rh.pial.left", "rh.pial.right"];
+  const tabs = labels.map((label, idx) => ({{
+    textContent: label,
+    clickCount: 0,
+    ariaSelected: idx === 0 ? "true" : "false",
+    getAttribute(k) {{ return k === "aria-selected" ? this.ariaSelected : null; }},
+    closest(sel) {{ return sel === '[role="tablist"]' ? tablist : null; }},
+    click() {{
+      this.clickCount += 1;
+      for (const t of tabs) t.ariaSelected = t === this ? "true" : "false";
+    }},
+  }}));
+
+  const {{ winListeners, els, parentElement }} = setupDomEnv({{ initialTabs: tabs }});
+  let queuedRaf = null;
+  globalThis.requestAnimationFrame = (cb) => {{ queuedRaf = cb; return 1; }};
+  const stage = els.get("stage");
+  const cleanup = mod.default({{ data: {json.dumps(surf_payload)}, parentElement, setTriggerValue: () => {{}} }});
+
+  // 1. E via qcstudio:input + immediate keydown("e") within 60ms dedups cleanly (steps ONCE: Overview -> lh.pial.left)!
+  for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_camera_next", phase: "keydown" }} }});
+  fakeNow += 5;
+  for (const fn of winListeners.get("keydown") || []) fn({{ key: "e", repeat: false, target: stage }});
+  assert.equal(tabs[1].ariaSelected, "true");
+  assert.equal(tabs[1].clickCount, 1);
+  assert.equal(els.get("view-tag").textContent, "LH LATERAL");
+
+  // 2. X bilateral flip jumps lh.pial.left <-> rh.pial.right, clicking matching left Streamlit tab too!
+  fakeNow += 100;
+  for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_flip_hemisphere", phase: "keydown" }} }});
+  assert.equal(tabs[4].ariaSelected, "true");
+  assert.equal(els.get("view-tag").textContent, "RH LATERAL");
+  fakeNow += 100;
+  for (const fn of winListeners.get("keydown") || []) fn({{ key: "x", repeat: false, target: stage }});
+  assert.equal(tabs[1].ariaSelected, "true");
+  assert.equal(els.get("view-tag").textContent, "LH LATERAL");
+
+  // Also verify medial bilateral flip lh.pial.right <-> rh.pial.left!
+  fakeNow += 100;
+  for (const fn of winListeners.get("keydown") || []) fn({{ key: "e", repeat: false, target: stage }});
+  assert.equal(tabs[2].ariaSelected, "true"); // lh.pial.right
+  fakeNow += 100;
+  for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_flip_hemisphere", phase: "keydown" }} }});
+  assert.equal(tabs[3].ariaSelected, "true"); // rh.pial.left
+  assert.equal(els.get("view-tag").textContent, "RH MEDIAL");
+
+  // 3. Q wraps backward cleanly (rh.pial.left -> lh.pial.right).
+  fakeNow += 100;
+  for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_camera_prev", phase: "keydown" }} }});
+  assert.equal(tabs[2].ariaSelected, "true");
+
+  // 4. Non-scoped mouse wheel cycles views with 150ms debounce (inertia burst steps only once!).
+  fakeNow += 200;
+  stage.dispatch("wheel", {{ deltaY: 120, deltaX: 0, preventDefault() {{}} }});
+  fakeNow += 40;
+  stage.dispatch("wheel", {{ deltaY: 120, deltaX: 0, preventDefault() {{}} }}); // debounced!
+  assert.equal(tabs[3].ariaSelected, "true");
+  fakeNow += 160;
+  stage.dispatch("wheel", {{ deltaY: -120, deltaX: 0, preventDefault() {{}} }}); // reverse after cooldown!
+  assert.equal(tabs[2].ariaSelected, "true");
+
+  // 5. When in AWP sniper optical scope, wheel zooms optics (3.5x -> 4.0x) instead of switching left tabs!
+  for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_scope_fire", phase: "keydown" }} }});
+  assert.equal(stage.classList.contains("is-scoped"), true);
+  fakeNow += 200;
+  const clicksBefore = tabs.reduce((acc, t) => acc + t.clickCount, 0);
+  stage.dispatch("wheel", {{ deltaY: -120, deltaX: 0, preventDefault() {{}} }});
+  assert.equal(tabs.reduce((acc, t) => acc + t.clickCount, 0), clicksBefore, "AWP scoped wheel must NOT switch tabs");
+  assert.equal(tabs[2].ariaSelected, "true");
+
+  // Verify sniper optical magnification increased from 3.5x to 4.5x via HUD scope telemetry
+  const hudCtx = els.get("hud-canvas").getContext("2d");
+  stage.dispatch("wheel", {{ deltaY: -120, deltaX: 0, preventDefault() {{}} }});
+  assert.equal(tabs[2].ariaSelected, "true");
+  let tNow = performance.now();
+  for (let i = 0; i < 20 && queuedRaf; i += 1) {{
+    const fn = queuedRaf;
+    queuedRaf = null;
+    tNow += 40;
+    fn(tNow);
+  }}
+  assert.ok(hudCtx.drawnTexts.some((txt) => txt.includes("OPTIC 4.5×")), "Expected AWP optical scope zoom telemetry to reach 4.5×");
+
+  parentElement.isConnected = false;
+  cleanup();
+}} finally {{
+  Date.now = origNow;
+}}
+console.log("QE_WHEEL_FLIP_OK");
+"""
+    assert "QE_WHEEL_FLIP_OK" in _run_node_esm(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_smooth_brain_rotation_interpolation_and_reduced_motion_in_node(fsqc_schema):
+    surf_payload = build_renderer_payload(
+        page_token="itm_rot_lerp",
+        slot_token="slot_rot_lerp",
+        qc_task="FS_surface_workflow",
+        pipeline="fsqc",
+        targets=build_targets_for_task("FS_surface_workflow", fsqc_schema["FS_surface_workflow"]["rating"]),
+    )
+    script = f"""
+import assert from "node:assert/strict";
+const src = {json.dumps(CORTEX_RANGE_JS)};
+const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");
+const mod = await import(url);
+{_node_dom_harness_prelude()}
+
+// 1. stepBrainRotation interpolates smoothly via shortest-angle wrap and settles within ~400ms (~92% by 180ms).
+const orient = {json.dumps(ATLAS_GLB_ORIENTATION)};
+const startRot = mod.computeBrainRotationForView("Overview", orient);
+const targetRot = mod.computeBrainRotationForView("lh.pial.left", orient);
+let cur = {{ rx: startRot.rx, ry: startRot.ry }};
+const firstStep = mod.stepBrainRotation(cur, targetRot, 0.016, false);
+assert.equal(firstStep.settled, false, "First 16ms frame must interpolate instead of snapping");
+assert.ok(Math.abs(firstStep.ry - startRot.ry) > 0.05 && Math.abs(firstStep.ry - targetRot.ry) > 0.1);
+
+cur = {{ rx: startRot.rx, ry: startRot.ry }};
+let settledFrame = -1;
+for (let f = 1; f <= 40; f += 1) {{
+  const res = mod.stepBrainRotation(cur, targetRot, 0.016, false);
+  cur = {{ rx: res.rx, ry: res.ry }};
+  if (f === 11) {{
+    // ~176ms -> >=90% settled!
+    assert.ok(Math.abs(cur.ry - targetRot.ry) < 0.12, `Expected >=90% settled by 180ms, got delta ${{Math.abs(cur.ry - targetRot.ry)}}`);
+  }}
+  if (res.settled && settledFrame < 0) settledFrame = f;
+}}
+assert.ok(settledFrame > 10 && settledFrame <= 40, `Expected smooth settle within 40 frames, got ${{settledFrame}}`);
+assert.equal(cur.rx, targetRot.rx);
+assert.equal(cur.ry, targetRot.ry);
+
+// 2. reducedMotion snaps immediately on frame 1!
+const instant = mod.stepBrainRotation(startRot, targetRot, 0.016, true);
+assert.equal(instant.settled, true);
+assert.equal(instant.rx, targetRot.rx);
+assert.equal(instant.ry, targetRot.ry);
+
+// 3. Mounted controller keeps rAF animation loop alive after view switch until rotation settles!
+let rafCount = 0;
+let queuedRaf = null;
+const {{ winListeners, els, parentElement }} = setupDomEnv();
+globalThis.requestAnimationFrame = (cb) => {{ rafCount += 1; queuedRaf = cb; return rafCount; }};
+const cleanup = mod.default({{
+  data: {{ ...{json.dumps(surf_payload)}, dwell_required_sec: 0.0 }},
+  parentElement,
+  setTriggerValue: () => {{}},
+}});
+let now = performance.now();
+if (queuedRaf) {{ const fn = queuedRaf; queuedRaf = null; now += 16; fn(now); }}
+// Switch view via E -> triggers smooth rotation -> queuedRaf must stay scheduled across intermediate frames!
+for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_camera_next", phase: "keydown" }} }});
+assert.ok(queuedRaf, "View change must wake render loop");
+const fn1 = queuedRaf; queuedRaf = null; now += 16; fn1(now);
+assert.ok(queuedRaf, "Render loop must stay alive while 3D brain rotation is still settling");
+for (let i = 0; i < 45 && queuedRaf; i += 1) {{
+  const stepFn = queuedRaf; queuedRaf = null; now += 16; stepFn(now);
+}}
+assert.equal(queuedRaf, null, "Render loop must sleep cleanly once brain rotation settles");
+
+parentElement.isConnected = false;
+cleanup();
+console.log("SMOOTH_ROT_OK");
+"""
+    assert "SMOOTH_ROT_OK" in _run_node_esm(script)
