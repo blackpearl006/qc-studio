@@ -515,7 +515,7 @@ function createController(parentElement, setTriggerValue) {
       engineBadge.classList.remove("is-fallback");
     } else if (!useFallback2D && threeEngine) {
       engineBadge.textContent = threeEngine.isGlbLoaded()
-        ? "Three.js 0.169 · Brainnetome 246"
+        ? "Three.js 0.169 · Desikan-Killiany (FS)"
         : "Three.js 0.169 · Loading Atlas...";
       engineBadge.classList.remove("is-fallback");
     } else {

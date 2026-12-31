@@ -133,7 +133,7 @@ CORTEX_RANGE_HTML = """\
         </div>
 
         <div class="cr-drawer-foot">
-          <span class="cr-engine-badge" data-el="engine-badge">Three.js · Brainnetome 246</span>
+          <span class="cr-engine-badge" data-el="engine-badge">Three.js · Desikan-Killiany (FS)</span>
           <span class="cr-calib-tag" data-el="calib-pill">CALIB</span>
         </div>
       </div>

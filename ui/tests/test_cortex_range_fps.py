@@ -153,10 +153,11 @@ def test_renderer_payload_bundles_brain_atlas_map_and_never_leaks_sentinel_field
     )
     payload = plugin.build_viewport_payload(ctx)
     assert payload["static_asset_urls"] == STATIC_ASSET_URLS
-    assert payload["atlas"]["atlas"] == "brainnetome_246"
-    assert payload["atlas"]["roi_count"] == 246
+    assert payload["atlas"]["atlas"] == "desikan_killiany_aparc"
+    assert payload["atlas"]["roi_count"] == 104
     assert len(payload["atlas"]["dk68_to_rois"]) == 68
     assert len(payload["atlas"]["vol21_to_rois"]) == 21
+    assert len(payload["atlas"]["dk_aparc_colors"]) >= 68
     assert set(payload["atlas"]["orientation"]["camera_views"].keys()) == set(ATLAS_GLB_ORIENTATION["camera_views"].keys())
 
     serialized = json.dumps(payload)
@@ -854,20 +855,29 @@ wrap.add(gltf.scene);
 mni.add(wrap);
 brainRot.add(mni);
 
+const medialWalls = new Set(atlas.medial_wall_rois || []);
 const cortical = [];
-gltf.scene.traverse((o) => {{ if (o.isMesh && !atlas.subcortical_rois.includes(o.name)) cortical.push(o); }});
-assert.equal(cortical.length, 210);
+gltf.scene.traverse((o) => {{ if (o.isMesh && !atlas.subcortical_rois.includes(o.name) && !medialWalls.has(o.name)) cortical.push(o); }});
+assert.equal(cortical.length, 68);
 
 const cam = new THREE.PerspectiveCamera(50, 0.75, 0.08, 40);
 cam.position.set(0, 0.08, 4.10);
 cam.updateMatrixWorld(true);
 const rc = new THREE.Raycaster();
+const viewRayNdc = {{
+  Overview: [0, 0],
+  "lh.pial.left": [0, 0],
+  "lh.pial.right": [0, 0.14],
+  "rh.pial.left": [0, 0.14],
+  "rh.pial.right": [0, 0],
+}};
 for (const viewKey of ["Overview", "lh.pial.left", "lh.pial.right", "rh.pial.left", "rh.pial.right"]) {{
   const rot = crMod.computeBrainRotationForView(viewKey, atlas.orientation);
   brainRot.rotation.set(rot.rx, rot.ry, 0);
   brainRot.updateMatrixWorld(true);
   const vis = cortical.filter((m) => rot.visibleHemispheres.includes(atlas.roi_hemi[m.name]));
-  rc.setFromCamera(new THREE.Vector2(0, 0), cam);
+  const [nx, ny] = viewRayNdc[viewKey];
+  rc.setFromCamera(new THREE.Vector2(nx, ny), cam);
   const hits = rc.intersectObjects(vis, false);
   assert.ok(hits.length > 0 && atlas.roi_to_dk68[hits[0].object.name], `Expected DK68 hit for ${{viewKey}}`);
 }}

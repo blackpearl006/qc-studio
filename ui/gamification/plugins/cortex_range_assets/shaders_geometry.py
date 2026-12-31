@@ -1160,6 +1160,8 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
   const roiToVol21 = (atlasData && atlasData.roi_to_vol21) || {};
   const roiHemi = (atlasData && atlasData.roi_hemi) || {};
   const subcorticalSet = new Set((atlasData && atlasData.subcortical_rois) || []);
+  const medialWallSet = new Set((atlasData && atlasData.medial_wall_rois) || []);
+  const dkAparcColors = (atlasData && atlasData.dk_aparc_colors) || {};
   const volAnchors = (atlasData && atlasData.vol21_procedural_anchors) || {};
 
   // Build 7 MNI-aligned procedural volumetric anchors (ventral DC, brainstem, cerebellum WM/CX)
@@ -1198,15 +1200,26 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
     proceduralVolMeshes.push(mesh);
   }
 
-  // Async load the real 246-ROI Brainnetome GLB and bind each roi_001..roi_246 mesh
+  // Async load the native FreeSurfer fsaverage5 Desikan-Killiany (aparc) + SCGM GLB
   const glbLoadPromise = loadBrainAtlasGlb(GLTFLoader, atlasData && atlasData.asset_urls)
     .then((rawScene) => {
       const cloned = rawScene.clone(true);
+      let meshOrdinal = 0;
       cloned.traverse((obj) => {
         if (!obj.isMesh) return;
+        meshOrdinal += 1;
         const roiName = String(obj.name || "").trim();
         const isSub = subcorticalSet.has(roiName);
-        const hemi = roiHemi[roiName] || (parseInt(roiName.replace("roi_", ""), 10) % 2 === 1 ? "L" : "R");
+        const isMedialWall = medialWallSet.has(roiName);
+        const hemi =
+          roiHemi[roiName] ||
+          (roiName.startsWith("dk_lh_")
+            ? "L"
+            : roiName.startsWith("dk_rh_")
+              ? "R"
+              : parseInt(roiName.replace("roi_", ""), 10) % 2 === 1
+                ? "L"
+                : "R");
         const dk68 = roiToDk68[roiName] || "";
         const vol21 = roiToVol21[roiName] || "";
 
@@ -1235,11 +1248,12 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
           roiName,
           hemi,
           isSubcortical: isSub,
+          isMedialWall,
           dk68Facet: dk68,
           vol21Facet: vol21,
           homePos: obj.position.clone(),
           outDir,
-          seed: (parseInt(roiName.replace("roi_", ""), 10) || 1) * 0.37,
+          seed: meshOrdinal * 0.37,
         };
         roiMeshes.push(obj);
       });
@@ -1671,8 +1685,19 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
           continue;
         }
         mesh.visible = showBrainVisual;
+        if (u.isMedialWall) {
+          // Neutral FreeSurfer corpus callosum / medial wall (non-targetable occluder)
+          mat.transparent = isPreproc;
+          mat.opacity = isPreproc ? 0.65 : 1.0;
+          mat.depthWrite = !isPreproc;
+          mat.color.setHex(isVivid ? 0x6b7280 : 0x8f7470);
+          mat.emissive.setHex(0x111827);
+          mat.emissiveIntensity = 0.08;
+          continue;
+        }
         const facetId = u.dk68Facet;
         const tMeta = targetById.get(facetId);
+        const aparcHex = dkAparcColors[facetId] || dkAparcColors[u.roiName] || (tMeta && tMeta.color);
         const rating = isSingle ? singleRating : state.ratingsMap[facetId];
         const isHov = isSingle
           ? Boolean(hoveredId)
@@ -1690,15 +1715,15 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
           mat.color.setHex(0xf59e0b);
           mat.emissive.setHex(0x92400e);
           mat.emissiveIntensity = 0.52 * pulseUnc;
-        } else if (isVivid && tMeta && tMeta.color) {
-          mat.color.set(tMeta.color);
+        } else if (isVivid && aparcHex) {
+          mat.color.set(aparcHex);
           mat.emissive.setHex(isHov ? 0x38bdf8 : 0x000000);
           mat.emissiveIntensity = isHov ? 0.42 : 0.0;
         } else {
-          // Realistic warm wet clinical pial tissue with subtle anatomical hue
+          // Realistic warm wet clinical pial tissue with subtle FreeSurfer aparc tint
           const baseCol = new THREE.Color(0xd7a095);
-          if (tMeta && tMeta.color) {
-            baseCol.lerp(new THREE.Color(tMeta.color), 0.12);
+          if (aparcHex) {
+            baseCol.lerp(new THREE.Color(aparcHex), 0.14);
           }
           mat.color.copy(baseCol);
           mat.emissive.setHex(isHov ? 0x38bdf8 : 0x220c0e);
@@ -1839,6 +1864,9 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
       if (bHits.length > 0) {
         const h = bHits[0];
         const u = h.object.userData;
+        if (u.isMedialWall && state.targetMode !== "single_core") {
+          return null;
+        }
         let tid = "";
         if (state.targetMode === "single_core") {
           tid = state.targets[0] ? state.targets[0].target_id : state.qcTask;

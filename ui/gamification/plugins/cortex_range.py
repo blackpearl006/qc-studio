@@ -472,7 +472,7 @@ class CortexRangePlugin(BaseGamificationPlugin):
         display_name="Cortex Range FPS",
         version="2.0.0",
         description=(
-            "First-person 3D Brainnetome-246 neuro-QC firing range with down-the-barrel PBR weapons, "
+            "First-person 3D FreeSurfer Desikan-Killiany neuro-QC firing range with down-the-barrel PBR weapons, "
             "ADS optics & AWP ballistic scope, diegetic AR500 PREV/NEXT targets, and 0ms left-tab sync."
         ),
         author="Nipoppy QC-Studio",
