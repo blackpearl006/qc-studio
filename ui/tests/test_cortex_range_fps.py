@@ -310,10 +310,17 @@ def test_offline_assets_minimal_menu_markup_and_v2_component_safety(monkeypatch)
     assert 'data-el="menu-btn"' in CORTEX_RANGE_HTML
     assert 'data-el="menu-drawer"' in CORTEX_RANGE_HTML
     assert 'data-renderer="niivue"' in CORTEX_RANGE_HTML
+    assert 'data-act="toggle-pointer-lock"' in CORTEX_RANGE_HTML
     assert 'data-act="open-arcade"' in CORTEX_RANGE_HTML
     assert 'data-act="open-reference"' in CORTEX_RANGE_HTML
     assert 'data-act="open-controls"' in CORTEX_RANGE_HTML
+    assert "LMB FIRE · RMB ADS · TAB MENU · L LOCK" in CORTEX_RANGE_HTML
     assert ".cr-shell [hidden]" in CORTEX_RANGE_CSS and "display: none !important;" in CORTEX_RANGE_CSS
+    assert ".cr-stage.is-scoped .cr-target-lock" in CORTEX_RANGE_CSS
+    assert "PMREMGenerator" in CORTEX_RANGE_JS
+    assert "new THREE.CircleGeometry(gongRadius" in CORTEX_RANGE_JS
+    assert "if (!isVol || !hemiOk || !showBrainVisual)" in CORTEX_RANGE_JS
+    assert "syncMouseLook" in CORTEX_RANGE_JS
     assert "createFoleySynth" in SHARED_AUDIO_FOLEY_JS and "createFoleySynth" in CORTEX_RANGE_JS
 
     # Lazy mock-safe registration + prev direction normalization + dedup.
@@ -460,7 +467,7 @@ function setupDomEnv({ initialTabs = [] } = {}) {
     "status-pill", "status-text", "coins-pill", "view-tag", "calib-pill",
     "menu-btn", "menu-drawer", "target-lock", "sentinel-banner", "mic-toast",
     "aim-cue", "weapon-row", "heavy-row", "ptt-btn", "mute-btn", "undo-btn",
-    "xray-btn", "chips", "sens-slider", "sens-val", "engine-badge"
+    "lock-btn", "xray-btn", "chips", "sens-slider", "sens-val", "engine-badge"
   ]) {
     els.set(name, makeEl(name.includes("canvas") ? "canvas" : "div"));
   }
@@ -490,7 +497,7 @@ def test_embedded_js_passes_node_esm_syntax_and_exports_key_primitives():
         f"const src = {json.dumps(CORTEX_RANGE_JS)};\n"
         'const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64");\n'
         "const mod = await import(url);\n"
-        'for (const name of ["default", "resolveMontageTabView", "computeBrainRotationForView", "createThreeRangeEngine", "createThreeViewmodelSystem", "createNiiVueBridge", "raycastCenterFallback2D", "createWalkieTalkieRecorder"]) {\n'
+        'for (const name of ["default", "resolveMontageTabView", "computeBrainRotationForView", "computeResponsiveRangeLayout", "createThreeRangeEngine", "createThreeViewmodelSystem", "createNiiVueBridge", "raycastCenterFallback2D", "createWalkieTalkieRecorder"]) {\n'
         '  if (typeof mod[name] !== "function") throw new Error("Missing export: " + name);\n'
         "}\n"
         'console.log("ESM_OK");\n'
@@ -566,23 +573,80 @@ const url = "data:text/javascript;base64," + Buffer.from(src, "utf8").toString("
 const mod = await import(url);
 {_node_dom_harness_prelude()}
 
-const {{ winListeners, els, parentElement }} = setupDomEnv();
+const {{ winListeners, docListeners, els, parentElement }} = setupDomEnv();
 const emitted = [];
+const stage = els.get("stage");
+const shadowHost = {{ tagName: "DIV" }};
+const shadowRoot = {{ pointerLockElement: null }};
+let lockRequests = 0;
+let exitLockCalls = 0;
+stage.getRootNode = () => shadowRoot;
+stage.requestPointerLock = () => {{
+  lockRequests += 1;
+  shadowRoot.pointerLockElement = stage;
+  globalThis.document.pointerLockElement = shadowHost; // W3C Shadow DOM retargeting!
+  for (const fn of docListeners.get("pointerlockchange") || []) fn();
+}};
+globalThis.document.exitPointerLock = () => {{
+  exitLockCalls += 1;
+  shadowRoot.pointerLockElement = null;
+  globalThis.document.pointerLockElement = null;
+  for (const fn of docListeners.get("pointerlockchange") || []) fn();
+}};
+
 const cleanup = mod.default({{
   data: {json.dumps(surf_payload)},
   parentElement,
   setTriggerValue: (name, value) => emitted.push({{ name, value }}),
 }});
-const stage = els.get("stage");
 
-// 1. Center reticle at yaw=0, pitch=0 fires at center brain -> emits FlagRegionAction!
+// 0. Responsive framing keeps ◀ PREV, NEXT ▶, and ↺ UNDO 100% visible on first load at 35%, 45%, 50%, and wide!
+const zeroState = {{ fpsYaw: 0, fpsPitch: 0, adsBlend: 0, equippedWeaponId: "rifle" }};
+for (const [w, h] of [[321, 660], [420, 660], [622, 660], [825, 660]]) {{
+  const layout = mod.computeResponsiveRangeLayout(w / h);
+  assert.ok(layout.droneOrbitBase >= 0.72 && layout.droneOrbitBase <= 1.22);
+  for (const key of ["prev", "next", "undo"]) {{
+    const spec = mod.STEEL_TARGETS_SPEC[key];
+    const pr = mod.projectFpsWorldPoint2D(layout.steelPos[key], zeroState, w, h);
+    const hw = spec.size[0] * 0.5 * pr.scalePx;
+    const hh = spec.size[1] * 0.5 * pr.scalePx;
+    assert.ok(pr.visible, `${{key}} must be visible at ${{w}}x${{h}}`);
+    assert.ok(pr.sx - hw >= 2 && pr.sx + hw <= w - 2, `${{key}} clipped horizontally at ${{w}}x${{h}}`);
+    assert.ok(pr.sy - hh >= 46 && pr.sy + hh <= h - 60, `${{key}} clipped vertically at ${{w}}x${{h}}`);
+  }}
+}}
+
+// 1. LMB fires IMMEDIATELY without being swallowed by requestPointerLock; aim-cue is concise!
+assert.equal(els.get("aim-cue").textContent, "LMB FIRE · RMB ADS · TAB MENU · L LOCK");
 stage.dispatch("pointerdown", {{ button: 0, clientX: 220, clientY: 300 }});
+assert.equal(lockRequests, 0, "LMB must NEVER swallow clicks to requestPointerLock");
 const brainShot = emitted.find((e) => e.value && e.value.action_type === "flag_region");
-assert.ok(brainShot, "Center reticle shot at (0,0) must flag a brain region");
+assert.ok(brainShot, "Center reticle shot at (0,0) must flag a brain region immediately");
 assert.equal(els.get("status-text").textContent, "1 FLAGGED");
 
-// 2. Aim UP at overhead ↺ UNDO steel disc via keyboard/mouse-look -> shooting undoes last shot!
-for (let k = 0; k < 5; k += 1) {{
+// 1b. Opt-in Pointer Lock via key L works cleanly through Shadow DOM retargeting and exits on Esc!
+for (const fn of winListeners.get("keydown") || []) fn({{ key: "l", repeat: false }});
+assert.equal(lockRequests, 1);
+assert.equal(stage.classList.contains("is-locked"), true);
+assert.ok(els.get("lock-btn").textContent.includes("ON"));
+for (const fn of winListeners.get("keydown") || []) fn({{ key: "Escape" }});
+assert.equal(exitLockCalls, 1);
+assert.equal(stage.classList.contains("is-locked"), false);
+
+// 1c. Direct heavy ordnance hotkeys 5 (Tank), 6 (Torpedo), 7 (F-35) work and respect editable fields!
+for (const [key, expected] of [["5", "tank"], ["6", "torpedo"], ["7", "f35"]]) {{
+  for (const fn of winListeners.get("keydown") || []) fn({{ key, target: stage }});
+  const pref = emitted[emitted.length - 1];
+  assert.equal(pref.value.action_type, "update_plugin_pref");
+  assert.equal(pref.value.value, expected);
+}}
+const beforeEditable = emitted.length;
+for (const fn of winListeners.get("keydown") || []) fn({{ key: "5", target: {{ tagName: "TEXTAREA" }} }});
+assert.equal(emitted.length, beforeEditable, "Keys 5-7 must not fire while typing in notes");
+for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_equip_rifle", phase: "keydown" }} }});
+
+// 2. Aim UP at overhead ↺ UNDO steel disc -> shooting undoes last shot!
+for (let k = 0; k < 4; k += 1) {{
   for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_aim_up", phase: "keydown" }} }});
 }}
 stage.dispatch("pointerdown", {{ button: 0, clientX: 220, clientY: 300 }});
@@ -591,9 +655,12 @@ assert.equal(undoShot.value.action_type, "flag_region");
 assert.equal(undoShot.value.undo, true);
 assert.equal(els.get("status-text").textContent, "ALL CLEAR");
 
-// 3. Reset aim -> pan LEFT to ◀ PREV steel plate -> shooting emits CommitAndNavigateAction(direction="previous")!
+// 3. Reset aim -> pan DOWN & LEFT to ◀ PREV steel plate -> shooting emits CommitAndNavigateAction(direction="previous")!
 for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "reset_zoom", phase: "keydown" }} }});
-for (let k = 0; k < 8; k += 1) {{
+for (let k = 0; k < 3; k += 1) {{
+  for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_aim_down", phase: "keydown" }} }});
+}}
+for (let k = 0; k < 4; k += 1) {{
   for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_aim_left", phase: "keydown" }} }});
 }}
 stage.dispatch("pointerdown", {{ button: 0, clientX: 220, clientY: 300 }});
@@ -602,9 +669,12 @@ assert.equal(prevShot.value.action_type, "commit_and_navigate");
 assert.equal(prevShot.value.direction, "previous");
 assert.equal(prevShot.value.explicit_all_clear, false);
 
-// 4. Reset aim -> pan RIGHT to NEXT ▶ steel plate -> shooting emits CommitAndNavigateAction(direction="next", explicit_all_clear=true)!
+// 4. Reset aim -> pan DOWN & RIGHT to NEXT ▶ steel plate -> shooting emits CommitAndNavigateAction(direction="next", explicit_all_clear=true)!
 for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "reset_zoom", phase: "keydown" }} }});
-for (let k = 0; k < 8; k += 1) {{
+for (let k = 0; k < 3; k += 1) {{
+  for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_aim_down", phase: "keydown" }} }});
+}}
+for (let k = 0; k < 4; k += 1) {{
   for (const fn of winListeners.get("qcstudio:input") || []) fn({{ detail: {{ action: "fps_aim_right", phase: "keydown" }} }});
 }}
 stage.dispatch("pointerdown", {{ button: 0, clientX: 220, clientY: 300 }});
@@ -752,12 +822,18 @@ import {{ GLTFLoader }} from {json.dumps(str(STATIC_ASSET_FILES["gltf_loader_js"
 
 const crMod = await import("data:text/javascript;base64," + Buffer.from({json.dumps(CORTEX_RANGE_JS)}, "utf8").toString("base64"));
 
-// 1. All 7 down-the-barrel PBR weapons (plus M4A1-S & AK-47, standard & non-violent, hip & ADS) build cleanly in Three.js 0.169.
+// 1. All 7 down-the-barrel PBR weapons build cleanly and stay framed inside frustum across narrow & wide aspects.
 const vm = crMod.createThreeViewmodelSystem(THREE);
-for (const policy of ["standard", "non_violent"]) {{
-  for (const [wid, variant] of [["pistol","m15"],["rifle","m15"],["rifle","ak47"],["sniper","m15"],["bazooka","m15"],["tank","m15"],["torpedo","m15"],["f35","m15"]]) {{
-    vm.update(0.016, {{ policy, equippedWeaponId: wid, rifleVariant: variant, adsBlend: 1.0, recoil: 0.4, muzzleFlash: 0.6, timeSec: 0.5 }}, 0.75);
-    assert.ok(vm.getMuzzleOffsetLocal().z < -0.2, `Expected barrel along -Z for ${{wid}}/${{variant}}`);
+for (const aspect of [0.486, 0.72, 1.25]) {{
+  for (const policy of ["standard", "non_violent"]) {{
+    for (const [wid, variant] of [["pistol","m15"],["rifle","m15"],["rifle","ak47"],["sniper","m15"],["bazooka","m15"],["tank","m15"],["torpedo","m15"],["f35","m15"]]) {{
+      vm.update(0.016, {{ policy, equippedWeaponId: wid, rifleVariant: variant, adsBlend: 0.0, recoil: 0.0, muzzleFlash: 0.0, timeSec: 0.5 }}, aspect);
+      const pos = vm.getActiveRootPosition();
+      const halfW = Math.abs(pos.z) * Math.tan((vm.cameraVM.fov * Math.PI) / 360.0) * aspect;
+      assert.ok(pos.x < halfW * 0.85, `Expected ${{wid}}/${{variant}} hipPos.x inside frustum at aspect ${{aspect}}`);
+      vm.update(0.016, {{ policy, equippedWeaponId: wid, rifleVariant: variant, adsBlend: 1.0, recoil: 0.4, muzzleFlash: 0.6, timeSec: 0.5 }}, aspect);
+      assert.ok(vm.getMuzzleOffsetLocal().z < -0.2, `Expected barrel along -Z for ${{wid}}/${{variant}}`);
+    }}
   }}
 }}
 vm.dispose();

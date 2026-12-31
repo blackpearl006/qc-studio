@@ -212,38 +212,85 @@ const RANGE_BRAIN_CENTER = [0.0, 0.08, 0.0];
 const STEEL_TARGETS_SPEC = {
   prev: {
     action: "prev",
-    pos: [-2.35, 0.06, -0.35],
-    rotY: 0.34,
-    size: [1.06, 1.18],
+    pos: [-1.18, -0.74, -0.35],
+    rotY: 0.28,
+    size: [0.56, 0.44],
     shape: "plate",
     title: "◀ PREV",
     subtitle: "SUBJECT",
     lockLabel: "◀ PREV SUBJECT",
     accent: "#eab308",
+    subColor: "#fde68a",
   },
   next: {
     action: "next",
-    pos: [2.35, 0.06, -0.35],
-    rotY: -0.34,
-    size: [1.06, 1.18],
+    pos: [1.18, -0.74, -0.35],
+    rotY: -0.28,
+    size: [0.56, 0.44],
     shape: "plate",
     title: "NEXT ▶",
     subtitle: "CONFIRM",
     lockLabel: "CONFIRM & NEXT ▶",
     accent: "#10b981",
+    subColor: "#a7f3d0",
   },
   undo: {
     action: "undo",
-    pos: [0.0, 1.55, -0.35],
+    pos: [0.0, 1.20, -0.35],
     rotY: 0.0,
-    size: [0.72, 0.72],
+    size: [0.48, 0.48],
     shape: "disc",
     title: "↺ UNDO",
     subtitle: "LAST SHOT",
     lockLabel: "↺ UNDO LAST SHOT",
     accent: "#38bdf8",
+    subColor: "#bae6fd",
   },
 };
+
+function computeResponsiveRangeLayout(aspect = 0.75) {
+  const safeAspect = Math.max(0.32, Number(aspect) || 0.75);
+  const camZ = RANGE_CAMERA_ORIGIN[2] + clamp(0.85 - safeAspect, 0, 0.45) * 1.45;
+  const camY = RANGE_CAMERA_ORIGIN[1];
+  const targetZ = -0.35;
+  const dist = camZ - targetZ;
+  const fovRad = (50.0 * Math.PI) / 180.0;
+  const visHalfH = Math.tan(fovRad * 0.5) * dist;
+  const visHalfW = visHalfH * safeAspect;
+
+  const plateW = STEEL_TARGETS_SPEC.prev.size[0];
+  const plateH = STEEL_TARGETS_SPEC.prev.size[1];
+  const plateRotY = 0.28; // ~16 deg angled inward toward shooter
+  const halfPlateProj = plateW * 0.5 * Math.cos(plateRotY) + 0.075;
+  const maxSafeX = Math.max(0.68, visHalfW - halfPlateProj);
+  const plateX = Math.min(1.65, Math.min(maxSafeX, Math.max(0.74, visHalfW * 0.68)));
+  const plateY = -0.74;
+
+  const undoR = STEEL_TARGETS_SPEC.undo.size[0] * 0.5;
+  const undoY = clamp(1.18 + Math.max(0, 0.75 - safeAspect) * 0.14, 1.18, 1.24);
+  const droneOrbitBase = Math.min(1.22, Math.max(0.72, visHalfW * 0.72));
+
+  return {
+    aspect: safeAspect,
+    camZ,
+    camY,
+    dist,
+    visHalfW,
+    visHalfH,
+    plateX,
+    plateY,
+    plateRotY,
+    plateSize: [plateW, plateH],
+    undoY,
+    undoR,
+    droneOrbitBase,
+    steelPos: {
+      prev: [-plateX, plateY, targetZ],
+      next: [plateX, plateY, targetZ],
+      undo: [0.0, undoY, targetZ],
+    },
+  };
+}
 
 const VIEW_SYNC_DEFAULTS = {
   Overview: {
@@ -327,11 +374,12 @@ function resolveAbsoluteAssetUrl(url) {
   return str;
 }
 
-function computeDrone3DPos(target, timeSec, reducedMotion) {
+function computeDrone3DPos(target, timeSec, reducedMotion, orbitBase = null) {
   const t = reducedMotion ? 0 : timeSec;
   const ang = (target.phase || 0) + t * (target.speed || 0.25);
-  const r = target.orbit_r || 1.38;
-  const y = (target.orbit_y || 0) + Math.sin(ang * 2.0) * (reducedMotion ? 0 : 0.08);
+  const rawR = target.orbit_r || 1.38;
+  const r = orbitBase && orbitBase > 0 ? (rawR / 1.40) * orbitBase : rawR;
+  const y = (target.orbit_y || 0) + Math.sin(ang * 2.0) * (reducedMotion ? 0 : 0.07);
   return [Math.cos(ang) * r, y + RANGE_BRAIN_CENTER[1], Math.sin(ang) * r];
 }
 
@@ -409,7 +457,29 @@ function createNiiVueBridge(canvas, assetUrls) {
   let loaded = false;
   let loading = false;
   let disposed = false;
-  let pendingView = { azimuth: 135, elevation: 22 };
+  let baseView = { azimuth: 135, elevation: 22 };
+  let lastApplied = { azimuth: NaN, elevation: NaN };
+
+  function applyRenderAngles(azimuth, elevation, force = false) {
+    const normAz = ((Number(azimuth || 0) % 360) + 360) % 360;
+    const clampedEl = clamp(Number(elevation || 0), -85, 85);
+    if (!force && Number.isFinite(lastApplied.azimuth) && Number.isFinite(lastApplied.elevation)) {
+      const rawDiff = Math.abs(normAz - lastApplied.azimuth);
+      const azDelta = Math.min(rawDiff, 360 - rawDiff);
+      const elDelta = Math.abs(clampedEl - lastApplied.elevation);
+      if (azDelta <= 0.25 && elDelta <= 0.25) return false;
+    }
+    lastApplied = { azimuth: normAz, elevation: clampedEl };
+    if (loaded && nv && typeof nv.setRenderAzimuthElevation === "function") {
+      try {
+        nv.setRenderAzimuthElevation(normAz, clampedEl);
+        return true;
+      } catch (_err) {
+        // Ignore transient resize/render errors.
+      }
+    }
+    return false;
+  }
 
   async function ensureLoaded() {
     if (loaded || loading || disposed || !canvas) return loaded;
@@ -430,10 +500,8 @@ function createNiiVueBridge(canvas, assetUrls) {
       await nv.loadVolumes([{ url: volHref, colormap: "gray" }]);
       const renderType = (mod.SLICE_TYPE && mod.SLICE_TYPE.RENDER) !== undefined ? mod.SLICE_TYPE.RENDER : 4;
       if (typeof nv.setSliceType === "function") nv.setSliceType(renderType);
-      if (typeof nv.setRenderAzimuthElevation === "function") {
-        nv.setRenderAzimuthElevation(pendingView.azimuth, pendingView.elevation);
-      }
       loaded = true;
+      applyRenderAngles(baseView.azimuth, baseView.elevation, true);
       return true;
     } catch (_err) {
       loaded = false;
@@ -443,15 +511,13 @@ function createNiiVueBridge(canvas, assetUrls) {
     }
   }
 
-  function setView(azimuth, elevation) {
-    pendingView = { azimuth, elevation };
-    if (loaded && nv && typeof nv.setRenderAzimuthElevation === "function") {
-      try {
-        nv.setRenderAzimuthElevation(azimuth, elevation);
-      } catch (_err) {
-        // Ignore transient resize/render errors.
-      }
-    }
+  function setView(azimuth, elevation, offsetYawDeg = 0, offsetPitchDeg = 0) {
+    baseView = { azimuth: Number(azimuth || 0), elevation: Number(elevation || 0) };
+    applyRenderAngles(baseView.azimuth + Number(offsetYawDeg || 0), baseView.elevation + Number(offsetPitchDeg || 0), true);
+  }
+
+  function syncMouseLook(fpsYawDeg, fpsPitchDeg) {
+    return applyRenderAngles(baseView.azimuth + Number(fpsYawDeg || 0), baseView.elevation + Number(fpsPitchDeg || 0), false);
   }
 
   function resize() {
@@ -477,7 +543,7 @@ function createNiiVueBridge(canvas, assetUrls) {
     loaded = false;
   }
 
-  return { ensureLoaded, setView, resize, dispose, isLoaded: () => loaded };
+  return { ensureLoaded, setView, syncMouseLook, resize, dispose, isLoaded: () => loaded };
 }
 
 // ---------- Offscreen Procedural Textures for Architectural Range & Steel Targets ----------
@@ -527,7 +593,7 @@ function createConcreteFloorTexture(THREE) {
   return tex;
 }
 
-function createSteelPlateTexture(THREE, title, subtitle, accentHex, shape) {
+function createSteelPlateTexture(THREE, title, subtitle, accentHex, shape, subColorHex = null) {
   if (typeof document === "undefined") return null;
   const c = document.createElement("canvas");
   c.width = 512;
@@ -535,24 +601,24 @@ function createSteelPlateTexture(THREE, title, subtitle, accentHex, shape) {
   const ctx = c.getContext("2d");
   if (!ctx) return null;
 
-  // Brushed AR500 steel base
+  // Brushed dark AR500 steel base for crisp high-contrast stencil legibility
   const grad = ctx.createLinearGradient(0, 0, 512, 512);
-  grad.addColorStop(0, "#3d4654");
-  grad.addColorStop(0.45, "#272e3a");
-  grad.addColorStop(1, "#181d26");
+  grad.addColorStop(0, "#2f3847");
+  grad.addColorStop(0.5, "#1d2430");
+  grad.addColorStop(1, "#121720");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
   // Horizontal brushed metallic streaks & subtle impact scuffs
   for (let y = 0; y < 512; y += 3) {
-    const a = 0.02 + ((y * 17) % 9) * 0.006;
+    const a = 0.024 + ((y * 17) % 9) * 0.006;
     ctx.fillStyle = `rgba(226, 232, 240, ${a})`;
     ctx.fillRect(0, y, 512, 1);
   }
-  for (let i = 0; i < 18; i += 1) {
+  for (let i = 0; i < 16; i += 1) {
     const px = 70 + ((i * 89) % 372);
     const py = 70 + ((i * 137) % 372);
-    ctx.fillStyle = "rgba(15, 23, 42, 0.35)";
+    ctx.fillStyle = "rgba(8, 12, 20, 0.38)";
     ctx.beginPath();
     ctx.arc(px, py, 5 + (i % 5), 0, Math.PI * 2);
     ctx.fill();
@@ -560,24 +626,24 @@ function createSteelPlateTexture(THREE, title, subtitle, accentHex, shape) {
 
   // Border framing
   ctx.strokeStyle = accentHex;
-  ctx.lineWidth = 14;
+  ctx.lineWidth = shape === "disc" ? 18 : 16;
   if (shape === "disc") {
     ctx.beginPath();
-    ctx.arc(256, 256, 230, 0, Math.PI * 2);
+    ctx.arc(256, 256, 232, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.strokeStyle = "rgba(255,255,255,0.24)";
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.arc(256, 256, 198, 0, Math.PI * 2);
+    ctx.arc(256, 256, 200, 0, Math.PI * 2);
     ctx.stroke();
   } else {
-    ctx.strokeRect(20, 20, 472, 472);
+    ctx.strokeRect(18, 18, 476, 476);
     ctx.fillStyle = accentHex;
-    ctx.fillRect(20, 20, 472, 18);
-    ctx.fillRect(20, 474, 472, 18);
+    ctx.fillRect(18, 18, 476, 24);
+    ctx.fillRect(18, 470, 476, 24);
     // Corner bolts
     ctx.fillStyle = "#94a3b8";
-    for (const [bx, by] of [[48, 56], [464, 56], [48, 456], [464, 456]]) {
+    for (const [bx, by] of [[48, 64], [464, 64], [48, 448], [464, 448]]) {
       ctx.beginPath();
       ctx.arc(bx, by, 10, 0, Math.PI * 2);
       ctx.fill();
@@ -585,26 +651,120 @@ function createSteelPlateTexture(THREE, title, subtitle, accentHex, shape) {
   }
 
   // Center sighting bullseye ring
-  ctx.strokeStyle = "rgba(255,255,255,0.16)";
+  ctx.strokeStyle = "rgba(255,255,255,0.14)";
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.arc(256, 245, shape === "disc" ? 132 : 118, 0, Math.PI * 2);
+  ctx.arc(256, 245, shape === "disc" ? 136 : 122, 0, Math.PI * 2);
   ctx.stroke();
 
-  // High-contrast military stencil text
-  ctx.fillStyle = "#f8fafc";
-  ctx.font = shape === "disc" ? "900 74px system-ui, sans-serif" : "900 84px system-ui, sans-serif";
+  // Dark contrast pill behind subtitle so hover emissive never washes out CONFIRM/SUBJECT/LAST SHOT
+  ctx.fillStyle = "rgba(6, 10, 16, 0.78)";
+  if (shape === "disc") {
+    roundedRectPath(ctx, 104, 292, 304, 66, 14);
+  } else {
+    roundedRectPath(ctx, 78, 298, 356, 74, 12);
+  }
+  ctx.fill();
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // High-contrast military stencil text with crisp drop shadow
+  ctx.save();
+  ctx.shadowColor = "rgba(0, 0, 0, 0.92)";
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = "#ffffff";
+  ctx.font = shape === "disc" ? "900 88px system-ui, sans-serif" : "900 94px system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(title, 256, 232);
+  ctx.fillText(title, 256, shape === "disc" ? 216 : 212);
 
-  ctx.fillStyle = accentHex;
-  ctx.font = "800 34px monospace";
-  ctx.fillText(subtitle, 256, 326);
+  ctx.fillStyle = subColorHex || accentHex;
+  ctx.font = shape === "disc" ? "900 42px monospace" : "900 46px monospace";
+  ctx.fillText(subtitle, 256, shape === "disc" ? 326 : 336);
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(c);
   tex.anisotropy = 4;
   return tex;
+}
+
+// ---------- Procedural Tactical-Bay PMREM Studio Reflection Environment ----------
+function createRangePmremEnvironment(THREE, renderer) {
+  if (!THREE || !THREE.PMREMGenerator || !renderer) return null;
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    if (typeof pmrem.compileEquirectangularShader === "function") {
+      pmrem.compileEquirectangularShader();
+    }
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x161f2e);
+
+    // Subtle matte slate tactical enclosure
+    const boxMat = new THREE.MeshBasicMaterial({ color: 0x202b3d, side: THREE.BackSide });
+    envScene.add(new THREE.Mesh(new THREE.BoxGeometry(12, 8, 12), boxMat));
+
+    // Bright HDR overhead cool-white fluorescent bars (crisp specular highlights on gun rails/barrels)
+    const barMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xf4f8ff).multiplyScalar(3.2) });
+    for (const z of [-2.8, 0.0, 2.8]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.16, 0.78), barMat);
+      bar.position.set(0, 3.65, z);
+      envScene.add(bar);
+    }
+    const overheadSoft = new THREE.Mesh(
+      new THREE.PlaneGeometry(8.5, 4.4),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xdbeafe).multiplyScalar(1.8), side: THREE.DoubleSide })
+    );
+    overheadSoft.rotation.x = Math.PI / 2;
+    overheadSoft.position.set(0, 3.85, 0);
+    envScene.add(overheadSoft);
+
+    // Warm tungsten left reflector + cool steel-blue right reflector for realistic edge separation
+    const warmPanel = new THREE.Mesh(
+      new THREE.PlaneGeometry(6.8, 3.2),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffd7a8).multiplyScalar(2.0), side: THREE.DoubleSide })
+    );
+    warmPanel.rotation.y = Math.PI / 2;
+    warmPanel.position.set(-5.6, 1.15, 0.8);
+    envScene.add(warmPanel);
+
+    const coolPanel = new THREE.Mesh(
+      new THREE.PlaneGeometry(6.8, 3.2),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x93c5fd).multiplyScalar(1.9), side: THREE.DoubleSide })
+    );
+    coolPanel.rotation.y = -Math.PI / 2;
+    coolPanel.position.set(5.6, 1.15, 0.4);
+    envScene.add(coolPanel);
+
+    // Front soft studio fill card behind viewer so rear sights/receiver/EOTech hood gleam cleanly
+    const frontFill = new THREE.Mesh(
+      new THREE.PlaneGeometry(7.2, 3.4),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xe2ecff).multiplyScalar(1.6), side: THREE.DoubleSide })
+    );
+    frontFill.position.set(0.3, 1.35, 5.6);
+    frontFill.rotation.y = Math.PI;
+    envScene.add(frontFill);
+
+    // Subtle cyan range-floor bounce
+    const floorBounce = new THREE.Mesh(
+      new THREE.PlaneGeometry(10.0, 10.0),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x164e63).multiplyScalar(1.3), side: THREE.DoubleSide })
+    );
+    floorBounce.rotation.x = -Math.PI / 2;
+    floorBounce.position.set(0, -3.7, 0);
+    envScene.add(floorBounce);
+
+    const rt = pmrem.fromScene(envScene, 0.04);
+    envScene.traverse((obj) => {
+      if (obj.geometry && typeof obj.geometry.dispose === "function") obj.geometry.dispose();
+      if (obj.material && typeof obj.material.dispose === "function") obj.material.dispose();
+    });
+    pmrem.dispose();
+    return rt;
+  } catch (_err) {
+    return null;
+  }
 }
 
 // ---------- Full Three.js 0.169 Firing Range Engine ----------
@@ -638,6 +798,13 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
   // Dedicated 3D Foreground Weapon Viewmodel System (from weapons_hud.py)
   const vmSystem = createThreeViewmodelSystem(THREE);
 
+  // Procedural Tactical-Bay PMREM reflection environment for realistic PBR metals & cortical sheen
+  const pmremRT = createRangePmremEnvironment(THREE, renderer);
+  if (pmremRT && pmremRT.texture) {
+    vmSystem.sceneVM.environment = pmremRT.texture;
+    sceneWorld.environment = pmremRT.texture;
+  }
+
   // ---------- Architectural Lighting (Christopher Nolan Tenet x CS2 Dark Lab) ----------
   const hemiLight = new THREE.HemisphereLight(0xdbe7ff, 0x161b26, 0.72);
   sceneWorld.add(hemiLight);
@@ -656,12 +823,12 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
   rimDir.position.set(-3.0, 1.8, -2.6);
   sceneWorld.add(rimDir);
 
-  const leftPlateLight = new THREE.PointLight(0xfef08a, 4.5, 6.0, 1.6);
-  leftPlateLight.position.set(-2.35, 1.65, 0.8);
+  const leftPlateLight = new THREE.PointLight(0xfef08a, 4.8, 6.0, 1.6);
+  leftPlateLight.position.set(-1.18, 0.55, 0.85);
   sceneWorld.add(leftPlateLight);
 
-  const rightPlateLight = new THREE.PointLight(0x6ee7b7, 4.5, 6.0, 1.6);
-  rightPlateLight.position.set(2.35, 1.65, 0.8);
+  const rightPlateLight = new THREE.PointLight(0x6ee7b7, 4.8, 6.0, 1.6);
+  rightPlateLight.position.set(1.18, 0.55, 0.85);
   sceneWorld.add(rightPlateLight);
 
   const muzzleWorldLight = new THREE.PointLight(0xffb454, 0.0, 9.0, 1.5);
@@ -680,21 +847,25 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
     map: floorTex,
     roughness: 0.86,
     metalness: 0.14,
+    envMapIntensity: 0.28,
   });
   const wallMat = new THREE.MeshStandardMaterial({
     color: 0x0e131b,
     roughness: 0.90,
     metalness: 0.18,
+    envMapIntensity: 0.24,
   });
   const gunmetalMat = new THREE.MeshStandardMaterial({
-    color: 0x222936,
-    roughness: 0.36,
-    metalness: 0.84,
+    color: 0x333d4e,
+    roughness: 0.34,
+    metalness: 0.72,
+    envMapIntensity: 0.85,
   });
   const baffleMat = new THREE.MeshStandardMaterial({
     color: 0x141a24,
     roughness: 0.82,
     metalness: 0.25,
+    envMapIntensity: 0.28,
   });
 
   // Floor & Ceiling
@@ -739,7 +910,7 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
     truss.position.set(0, 2.92, zBeam);
     bayShellGroup.add(truss);
   }
-  for (const [lx, col] of [[-2.35, 0xfef08a], [0.0, 0xf8fafc], [2.35, 0x6ee7b7]]) {
+  for (const [lx, col] of [[-1.55, 0xfef08a], [0.0, 0xf8fafc], [1.55, 0x6ee7b7]]) {
     const hood = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.22, 14), gunmetalMat);
     hood.position.set(lx, 2.74, -0.2);
     bayShellGroup.add(hood);
@@ -782,6 +953,7 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
   // ---------- Diegetic Shootable Hinged AR500 Steel Range Targets ----------
   const steelTargets = {};
   const steelRaycastMeshes = [];
+  let activeLayout = computeResponsiveRangeLayout(0.75);
 
   for (const key of ["prev", "next", "undo"]) {
     const spec = STEEL_TARGETS_SPEC[key];
@@ -790,79 +962,124 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
     root.rotation.y = spec.rotY;
     rangeGroup.add(root);
 
-    // Mount frame / stanchion
+    // Mount frame / stanchion sized cleanly for pedestal-flanking plates and overhead gong
     if (spec.shape === "disc") {
-      const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.45, 10), gunmetalMat);
-      hanger.position.set(0, 0.88, 0);
+      const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.65, 10), gunmetalMat);
+      hanger.position.set(0, 1.12, 0);
       root.add(hanger);
-      const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.06, 0.08), gunmetalMat);
-      crossbar.position.set(0, 0.40, 0);
+      const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.044, 0.055), gunmetalMat);
+      crossbar.position.set(0, 0.30, 0);
       root.add(crossbar);
+      for (const sx of [-0.11, 0.11]) {
+        const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.12, 8), gunmetalMat);
+        chain.position.set(sx, 0.24, 0);
+        root.add(chain);
+      }
     } else {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.25, 0.11), gunmetalMat);
-      post.position.set(0, -1.06, 0);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.66, 0.075), gunmetalMat);
+      post.position.set(0, -0.56, 0);
       root.add(post);
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.08, 0.44), gunmetalMat);
-      foot.position.set(0, -1.64, 0);
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.28), gunmetalMat);
+      foot.position.set(0, -0.86, 0);
       root.add(foot);
     }
 
     // Hinged pivot group for spring-loaded knockback!
     const hingePivot = new THREE.Group();
-    const pivotOffsetY = spec.shape === "disc" ? 0.38 : -0.60;
+    const pivotOffsetY = spec.shape === "disc" ? 0.27 : -0.22;
     hingePivot.position.set(0, pivotOffsetY, 0);
     root.add(hingePivot);
 
-    const tex = createSteelPlateTexture(THREE, spec.title, spec.subtitle, spec.accent, spec.shape);
+    const tex = createSteelPlateTexture(THREE, spec.title, spec.subtitle, spec.accent, spec.shape, spec.subColor);
     const faceMat = new THREE.MeshStandardMaterial({
-      color: 0xdbe2ec,
+      color: 0xe6edf6,
       map: tex,
-      metalness: 0.78,
-      roughness: 0.30,
+      metalness: 0.52,
+      roughness: 0.36,
+      envMapIntensity: 0.72,
       emissive: new THREE.Color(spec.accent),
-      emissiveIntensity: 0.06,
+      emissiveIntensity: 0.03,
     });
     const edgeMat = new THREE.MeshStandardMaterial({
-      color: 0x384152,
-      metalness: 0.88,
-      roughness: 0.25,
+      color: 0x475569,
+      metalness: 0.74,
+      roughness: 0.28,
+      envMapIntensity: 0.95,
+    });
+    const rimAccentMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(spec.accent),
+      emissive: new THREE.Color(spec.accent),
+      emissiveIntensity: 0.25,
+      metalness: 0.45,
+      roughness: 0.32,
     });
 
-    let plateMesh = null;
-    if (spec.shape === "disc") {
-      plateMesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(spec.size[0] * 0.5, spec.size[0] * 0.5, 0.05, 32),
-        [edgeMat, faceMat, edgeMat]
-      );
-      plateMesh.rotation.x = Math.PI / 2;
-      plateMesh.position.set(0, -pivotOffsetY, 0);
-    } else {
-      plateMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(spec.size[0], spec.size[1], 0.055),
-        [edgeMat, edgeMat, edgeMat, edgeMat, faceMat, edgeMat]
-      );
-      plateMesh.position.set(0, -pivotOffsetY, 0);
-    }
-    plateMesh.userData = {
+    const hitData = {
       hitKind: "steel_target",
       rangeAction: spec.action,
       label: spec.lockLabel,
       accent: spec.accent,
     };
-    hingePivot.add(plateMesh);
-    steelRaycastMeshes.push(plateMesh);
+
+    let plateMesh = null;
+    if (spec.shape === "disc") {
+      const gongRadius = spec.size[0] * 0.5;
+      // 3D brushed steel gong cylinder body + upright front-facing CircleGeometry face (never rotated 90 deg!)
+      const gongBody = new THREE.Mesh(
+        new THREE.CylinderGeometry(gongRadius, gongRadius, 0.048, 32),
+        edgeMat
+      );
+      gongBody.rotation.x = Math.PI / 2;
+      gongBody.position.set(0, -pivotOffsetY, 0);
+      gongBody.userData = hitData;
+      hingePivot.add(gongBody);
+      steelRaycastMeshes.push(gongBody);
+
+      plateMesh = new THREE.Mesh(new THREE.CircleGeometry(gongRadius * 0.985, 32), faceMat);
+      plateMesh.position.set(0, -pivotOffsetY, 0.0255);
+      plateMesh.userData = hitData;
+      hingePivot.add(plateMesh);
+      steelRaycastMeshes.push(plateMesh);
+
+      const gongRim = new THREE.Mesh(new THREE.TorusGeometry(gongRadius, 0.012, 8, 32), rimAccentMat);
+      gongRim.position.set(0, -pivotOffsetY, 0.022);
+      hingePivot.add(gongRim);
+    } else {
+      plateMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(spec.size[0], spec.size[1], 0.048),
+        [edgeMat, edgeMat, edgeMat, edgeMat, faceMat, edgeMat]
+      );
+      plateMesh.position.set(0, -pivotOffsetY, 0);
+      plateMesh.userData = hitData;
+      hingePivot.add(plateMesh);
+      steelRaycastMeshes.push(plateMesh);
+
+      // Sleek metallic hover trim bezel around outer edge so hover glows crisp without washing out text!
+      const bw = spec.size[0] + 0.024;
+      const bh = spec.size[1] + 0.024;
+      const t = 0.016;
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(bw, t, 0.056), rimAccentMat);
+      topBar.position.set(0, -pivotOffsetY + bh * 0.5, 0.002);
+      const botBar = new THREE.Mesh(new THREE.BoxGeometry(bw, t, 0.056), rimAccentMat);
+      botBar.position.set(0, -pivotOffsetY - bh * 0.5, 0.002);
+      const leftBar = new THREE.Mesh(new THREE.BoxGeometry(t, bh, 0.056), rimAccentMat);
+      leftBar.position.set(-bw * 0.5, -pivotOffsetY, 0.002);
+      const rightBar = new THREE.Mesh(new THREE.BoxGeometry(t, bh, 0.056), rimAccentMat);
+      rightBar.position.set(bw * 0.5, -pivotOffsetY, 0.002);
+      hingePivot.add(topBar, botBar, leftBar, rightBar);
+    }
 
     // Diegetic LED Dwell-Arming Strip underneath the right NEXT ▶ steel target
     let dwellBarFill = null;
     let dwellBarMat = null;
     if (key === "next") {
-      const housing = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.11, 0.07), gunmetalMat);
-      housing.position.set(0, -0.71, 0.03);
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.068, 0.055), gunmetalMat);
+      housing.position.set(0, -0.30, 0.025);
       root.add(housing);
 
       dwellBarMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-      dwellBarFill = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.055, 0.03), dwellBarMat);
-      dwellBarFill.position.set(0, -0.71, 0.068);
+      dwellBarFill = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.038, 0.024), dwellBarMat);
+      dwellBarFill.position.set(0, -0.30, 0.055);
       root.add(dwellBarFill);
     }
 
@@ -873,11 +1090,32 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
       hingePivot,
       plateMesh,
       faceMat,
+      rimAccentMat,
       dwellBarFill,
       dwellBarMat,
       hingeAngle: 0.0,
       hingeVel: 0.0,
     };
+  }
+
+  function syncResponsiveLayout(aspect) {
+    activeLayout = computeResponsiveRangeLayout(aspect);
+    cameraWorld.position.set(RANGE_CAMERA_ORIGIN[0], activeLayout.camY, activeLayout.camZ);
+
+    if (steelTargets.prev) {
+      steelTargets.prev.root.position.set(-activeLayout.plateX, activeLayout.plateY, -0.35);
+      steelTargets.prev.root.rotation.y = activeLayout.plateRotY;
+    }
+    if (steelTargets.next) {
+      steelTargets.next.root.position.set(activeLayout.plateX, activeLayout.plateY, -0.35);
+      steelTargets.next.root.rotation.y = -activeLayout.plateRotY;
+    }
+    if (steelTargets.undo) {
+      steelTargets.undo.root.position.set(0.0, activeLayout.undoY, -0.35);
+    }
+    leftPlateLight.position.set(-activeLayout.plateX, 0.55, 0.85);
+    rightPlateLight.position.set(activeLayout.plateX, 0.55, 0.85);
+    return activeLayout;
   }
 
   // ---------- Real 3D Brain Specimen Assembly (Brainnetome-246 GLB + Procedural MNI Anchors) ----------
@@ -944,6 +1182,7 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
       metalness: 0.04,
       clearcoat: 0.25,
       clearcoatRoughness: 0.35,
+      envMapIntensity: 0.45,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(cen[0], cen[1], cen[2]);
@@ -989,6 +1228,7 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
           metalness: 0.03,
           clearcoat: 0.34,
           clearcoatRoughness: 0.28,
+          envMapIntensity: 0.45,
         });
         obj.userData = {
           hitKind: "brain_roi",
@@ -1347,14 +1587,17 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
     else if (anyUnc) pedLedMat.color.setHex(0xf59e0b);
     else pedLedMat.color.setHex(0x10b981);
 
-    // Steel targets highlight + NEXT diegetic dwell-arming LED strip
+    // Steel targets highlight (crisp bezel rim glow without washing out stencil contrast) + NEXT LED dwell bar
     for (const [k, st] of Object.entries(steelTargets)) {
       const isHov = hoveredSteel === k;
-      st.faceMat.emissiveIntensity = isHov ? 0.34 : 0.06;
+      st.faceMat.emissiveIntensity = isHov ? 0.11 : 0.03;
+      if (st.rimAccentMat) {
+        st.rimAccentMat.emissiveIntensity = isHov ? 1.15 : 0.25;
+      }
       if (k === "next" && st.dwellBarFill && st.dwellBarMat) {
         const pct = clamp(state.dwellProgress, 0.04, 1.0);
         st.dwellBarFill.scale.x = pct;
-        st.dwellBarFill.position.x = -0.48 * (1.0 - pct);
+        st.dwellBarFill.position.x = -0.25 * (1.0 - pct);
         if (flaggedCount > 0) {
           st.dwellBarMat.color.setHex(anyFail ? 0xef4444 : 0xf59e0b);
         } else if (state.dwellArmed) {
@@ -1464,7 +1707,7 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
       }
     }
 
-    // 7 Procedural volumetric anchors (cerebellum + brainstem + ventral DC)
+    // 7 Procedural volumetric anchors (cerebellum + brainstem + ventral DC) — strictly exclusive to volume_21!
     for (const mesh of proceduralVolMeshes) {
       const u = mesh.userData;
       const hemiOk = u.hemi === "M" ? true : (u.hemi === "L" ? showL : showR);
@@ -1473,50 +1716,40 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
       } else {
         mesh.position.copy(u.homePos);
       }
-      if (!hemiOk || !showBrainVisual) {
-        mesh.visible = false;
-        continue;
-      }
-      if (!isVol && u.cluster === "diencephalon") {
+      if (!isVol || !hemiOk || !showBrainVisual) {
         mesh.visible = false;
         continue;
       }
       mesh.visible = true;
       const mat = mesh.material;
-      if (isVol) {
-        const tMeta = targetById.get(u.facetId);
-        const rating = state.ratingsMap[u.facetId];
-        const isHov = hoveredId === u.facetId;
-        if (rating === "FAIL") {
-          mat.color.setHex(0xef4444);
-          mat.emissive.setHex(0x991b1b);
-          mat.emissiveIntensity = 0.65 * pulseFail;
-        } else if (rating === "UNCERTAIN") {
-          mat.color.setHex(0xf59e0b);
-          mat.emissive.setHex(0x92400e);
-          mat.emissiveIntensity = 0.58 * pulseUnc;
-        } else {
-          mat.color.set(tMeta ? tMeta.color : "#cbd5e1");
-          mat.emissive.set(isHov ? "#7dd3fc" : (tMeta ? tMeta.color : "#64748b"));
-          mat.emissiveIntensity = isHov ? 0.62 : 0.16;
-        }
+      const tMeta = targetById.get(u.facetId);
+      const rating = state.ratingsMap[u.facetId];
+      const isHov = hoveredId === u.facetId;
+      if (rating === "FAIL") {
+        mat.color.setHex(0xef4444);
+        mat.emissive.setHex(0x991b1b);
+        mat.emissiveIntensity = 0.65 * pulseFail;
+      } else if (rating === "UNCERTAIN") {
+        mat.color.setHex(0xf59e0b);
+        mat.emissive.setHex(0x92400e);
+        mat.emissiveIntensity = 0.58 * pulseUnc;
       } else {
-        // Anatomical reference cerebellum & brainstem beneath cerebrum
-        mat.color.setHex(u.cluster === "midline" ? 0xd9ccc6 : 0xc7958b);
-        mat.emissive.setHex(0x160a0c);
-        mat.emissiveIntensity = 0.05;
+        mat.color.set(tMeta ? tMeta.color : "#cbd5e1");
+        mat.emissive.set(isHov ? "#7dd3fc" : (tMeta ? tMeta.color : "#64748b"));
+        mat.emissiveIntensity = isHov ? 0.62 : 0.16;
       }
     }
 
-    // Orbiting Drones / Generic Multi targets
+    // Orbiting Drones / Generic Multi targets (responsively scaled so all 6 stay inside narrow viewports)
+    const genericScale = Math.min(1.05, Math.max(0.68, activeLayout.droneOrbitBase / 1.15));
     for (const dm of droneMeshes) {
       const pos3 =
         state.targetMode === "preproc_drones"
-          ? computeDrone3DPos(dm.target, state.timeSec, state.reducedMotion)
+          ? computeDrone3DPos(dm.target, state.timeSec, state.reducedMotion, activeLayout.droneOrbitBase)
           : [
-              (dm.target.pos ? dm.target.pos[0] : 1.2) * 1.05,
-              (dm.target.pos ? dm.target.pos[1] : 0.0) + RANGE_BRAIN_CENTER[1],
-              (dm.target.pos ? dm.target.pos[2] : 0.0) * 1.05,
+              (dm.target.pos ? dm.target.pos[0] : 1.2) * genericScale,
+              (dm.target.pos ? dm.target.pos[1] : 0.0) * genericScale + RANGE_BRAIN_CENTER[1],
+              (dm.target.pos ? dm.target.pos[2] : 0.0) * genericScale,
             ];
       dm.group.position.set(pos3[0], pos3[1], pos3[2]);
       if (!state.reducedMotion) {
@@ -1537,8 +1770,12 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
   const raycaster = new THREE.Raycaster();
   const centerNdc = new THREE.Vector2(0, 0);
 
-  function raycastCenter(state) {
+  function raycastCenter(state, aspect = null) {
+    if (aspect && aspect > 0) {
+      syncResponsiveLayout(aspect);
+    }
     cameraWorld.updateMatrixWorld(true);
+    rangeGroup.updateMatrixWorld(true);
     brainRootGroup.updateMatrixWorld(true);
     raycaster.setFromCamera(centerNdc, cameraWorld);
 
@@ -1718,6 +1955,7 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
     if (canvas.width !== Math.round(width * renderer.getPixelRatio()) || canvas.height !== Math.round(height * renderer.getPixelRatio())) {
       renderer.setSize(width, height, false);
     }
+    syncResponsiveLayout(aspect);
 
     // Smooth brain rotation sync (from left montage tab or preset)
     const rotK = clamp(dt * 9.5, 0, 1);
@@ -1791,6 +2029,7 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
       };
       disposeTree(sceneWorld);
       disposeTree(vmSystem.sceneVM);
+      if (pmremRT && typeof pmremRT.dispose === "function") pmremRT.dispose();
       vmSystem.dispose();
       renderer.dispose();
     } catch (_err) {
@@ -1823,6 +2062,7 @@ function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
 // ---------- Graceful Canvas 2D Fallback Firing Range (Headless Tests & Non-WebGL Fallback) ----------
 function projectFpsWorldPoint2D(worldPos, state, width, height) {
   const aspect = Math.max(0.25, width / Math.max(1, height));
+  const layout = computeResponsiveRangeLayout(aspect);
   let fov = 50.0;
   if (state.adsBlend > 0.001) {
     if (state.equippedWeaponId === "sniper") {
@@ -1834,8 +2074,8 @@ function projectFpsWorldPoint2D(worldPos, state, width, height) {
     }
   }
   const dx = worldPos[0] - RANGE_CAMERA_ORIGIN[0];
-  const dy = worldPos[1] - RANGE_CAMERA_ORIGIN[1];
-  const dz = worldPos[2] - RANGE_CAMERA_ORIGIN[2];
+  const dy = worldPos[1] - layout.camY;
+  const dz = worldPos[2] - layout.camZ;
 
   // Apply inverse camera YXZ rotation: Ry(-fpsYaw), then Rx(-fpsPitch)
   const cy = Math.cos(-state.fpsYaw);
@@ -1865,14 +2105,17 @@ function projectFpsWorldPoint2D(worldPos, state, width, height) {
 function raycastCenterFallback2D(state, width, height) {
   const cx = width * 0.5;
   const cy = height * 0.5;
+  const aspect = Math.max(0.25, width / Math.max(1, height));
+  const layout = computeResponsiveRangeLayout(aspect);
 
-  // 1. Diegetic steel range targets (prev, next, undo)
+  // 1. Diegetic steel range targets (prev, next, undo) at responsive coordinates
   for (const key of ["prev", "next", "undo"]) {
     const spec = STEEL_TARGETS_SPEC[key];
-    const pr = projectFpsWorldPoint2D(spec.pos, state, width, height);
+    const pos = layout.steelPos[key] || spec.pos;
+    const pr = projectFpsWorldPoint2D(pos, state, width, height);
     if (!pr.visible) continue;
-    const hw = spec.size[0] * 0.52 * pr.scalePx;
-    const hh = spec.size[1] * 0.52 * pr.scalePx;
+    const hw = spec.size[0] * 0.54 * pr.scalePx;
+    const hh = spec.size[1] * 0.54 * pr.scalePx;
     if (Math.abs(cx - pr.sx) <= hw && Math.abs(cy - pr.sy) <= hh) {
       return {
         hitKind: "steel_target",
@@ -1884,18 +2127,19 @@ function raycastCenterFallback2D(state, width, height) {
     }
   }
 
-  // 2. Orbiting drones or generic multi targets
+  // 2. Orbiting drones or generic multi targets (responsive orbit radius)
   if (state.targetMode === "preproc_drones" || state.targetMode === "generic_multi") {
     let best = null;
+    const genericScale = Math.min(1.05, Math.max(0.68, layout.droneOrbitBase / 1.15));
     for (let i = 0; i < state.targets.length; i += 1) {
       const t = state.targets[i];
       const pos3 =
         state.targetMode === "preproc_drones"
-          ? computeDrone3DPos(t, state.timeSec, state.reducedMotion)
+          ? computeDrone3DPos(t, state.timeSec, state.reducedMotion, layout.droneOrbitBase)
           : [
-              (t.pos ? t.pos[0] : 1.2) * 1.05,
-              (t.pos ? t.pos[1] : 0.0) + RANGE_BRAIN_CENTER[1],
-              (t.pos ? t.pos[2] : 0.0) * 1.05,
+              (t.pos ? t.pos[0] : 1.2) * genericScale,
+              (t.pos ? t.pos[1] : 0.0) * genericScale + RANGE_BRAIN_CENTER[1],
+              (t.pos ? t.pos[2] : 0.0) * genericScale,
             ];
       const pr = projectFpsWorldPoint2D(pos3, state, width, height);
       if (!pr.visible) continue;
@@ -1976,10 +2220,11 @@ function renderFallback2DRange(ctx, state, width, height) {
   ctx.lineTo(width, floorY);
   ctx.stroke();
 
-  // Draw the 3 diegetic steel targets (◀ PREV, NEXT ▶, ↺ UNDO)
+  // Draw the 3 diegetic steel targets (◀ PREV, NEXT ▶, ↺ UNDO) at responsive coordinates
+  const layout = computeResponsiveRangeLayout(Math.max(0.25, width / Math.max(1, height)));
   for (const key of ["prev", "next", "undo"]) {
     const spec = STEEL_TARGETS_SPEC[key];
-    const pr = projectFpsWorldPoint2D(spec.pos, state, width, height);
+    const pr = projectFpsWorldPoint2D(layout.steelPos[key] || spec.pos, state, width, height);
     if (!pr.visible) continue;
     const pw = spec.size[0] * pr.scalePx;
     const ph = spec.size[1] * pr.scalePx;

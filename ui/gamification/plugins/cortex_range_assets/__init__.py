@@ -147,6 +147,7 @@ function createController(parentElement, setTriggerValue) {
   const pttBtn = q("ptt-btn");
   const muteBtn = q("mute-btn");
   const undoBtn = q("undo-btn");
+  const lockBtn = q("lock-btn");
   const xrayBtn = q("xray-btn");
   const chipsEl = q("chips");
   const sensSlider = q("sens-slider");
@@ -361,7 +362,12 @@ function createController(parentElement, setTriggerValue) {
     state.brainTargetRot = { rx: rot.rx, ry: rot.ry };
     if (viewTag) viewTag.textContent = rot.tag;
     if (niivueBridge && state.rendererMode === "niivue") {
-      niivueBridge.setView(rot.niivue.azimuth, rot.niivue.elevation);
+      niivueBridge.setView(
+        rot.niivue.azimuth,
+        rot.niivue.elevation,
+        (state.fpsYaw * 180) / Math.PI,
+        (state.fpsPitch * 180) / Math.PI
+      );
     }
     wakeRender();
   }
@@ -483,7 +489,12 @@ function createController(parentElement, setTriggerValue) {
       const ok = await niivueBridge.ensureLoaded();
       if (ok) {
         const rot = computeBrainRotationForView(state.activeViewKey, state.atlas && state.atlas.orientation);
-        niivueBridge.setView(rot.niivue.azimuth, rot.niivue.elevation);
+        niivueBridge.setView(
+          rot.niivue.azimuth,
+          rot.niivue.elevation,
+          (state.fpsYaw * 180) / Math.PI,
+          (state.fpsPitch * 180) / Math.PI
+        );
       } else {
         showMicToast("NiiVue 3D unavailable — staying on 3D Brain Mesh");
         state.rendererMode = "three";
@@ -541,18 +552,73 @@ function createController(parentElement, setTriggerValue) {
     );
   }
 
+  function isStagePointerLocked() {
+    if (!stage || typeof document === "undefined") return false;
+    const rn = typeof stage.getRootNode === "function" ? stage.getRootNode() : document;
+    return (rn && rn.pointerLockElement === stage) || document.pointerLockElement === stage;
+  }
+
+  function exitStagePointerLock() {
+    if (typeof document === "undefined") return;
+    const rn = stage && typeof stage.getRootNode === "function" ? stage.getRootNode() : null;
+    if (rn && rn.pointerLockElement && typeof rn.exitPointerLock === "function") {
+      try {
+        rn.exitPointerLock();
+      } catch (_err) {
+        // Ignore.
+      }
+      return;
+    }
+    if ((isStagePointerLocked() || document.pointerLockElement) && typeof document.exitPointerLock === "function") {
+      try {
+        document.exitPointerLock();
+      } catch (_err) {
+        // Ignore.
+      }
+    }
+  }
+
+  function requestStagePointerLock() {
+    if (!stage || typeof stage.requestPointerLock !== "function") {
+      state.pointerLockFallback = true;
+      showMicToast("Pointer Lock unavailable — smooth mouse-look active");
+      syncAimCue();
+      return;
+    }
+    try {
+      const res = stage.requestPointerLock();
+      if (res && typeof res.catch === "function") {
+        res.catch(() => {
+          state.pointerLocked = false;
+          state.pointerLockFallback = true;
+          showMicToast("Pointer Lock blocked — smooth mouse-look active");
+          syncControlsDom();
+        });
+      }
+    } catch (_err) {
+      state.pointerLocked = false;
+      state.pointerLockFallback = true;
+      syncControlsDom();
+    }
+  }
+
+  function toggleStagePointerLock() {
+    if (isStagePointerLocked()) {
+      exitStagePointerLock();
+    } else {
+      if (state.menuOpen) setMenuOpen(false);
+      requestStagePointerLock();
+    }
+  }
+
   function setMenuOpen(nextOpen) {
     state.menuOpen = Boolean(nextOpen);
     if (state.menuOpen) {
       state.adsHeld = false;
       state.adsToggled = false;
       updateXrayState();
-      if (typeof document !== "undefined" && document.pointerLockElement && typeof document.exitPointerLock === "function") {
-        try {
-          document.exitPointerLock();
-        } catch (_err) {
-          // Ignore.
-        }
+      if (isStagePointerLocked()) {
+        exitStagePointerLock();
       }
     }
     if (menuDrawer) menuDrawer.hidden = !state.menuOpen;
@@ -569,9 +635,7 @@ function createController(parentElement, setTriggerValue) {
     const hide = state.pointerLocked || state.menuOpen || isAdsActive();
     aimCue.classList.toggle("is-hidden", hide);
     if (!hide) {
-      aimCue.textContent = state.pointerLockFallback
-        ? "AIM WITH MOUSE · LMB FIRE · RMB ADS · TAB MENU"
-        : "CLICK RANGE TO AIM · RMB ADS · ESC EXIT · TAB MENU";
+      aimCue.textContent = "LMB FIRE · RMB ADS · TAB MENU · L LOCK";
     }
   }
 
@@ -654,11 +718,13 @@ function createController(parentElement, setTriggerValue) {
 
     if (heavyRow) {
       heavyRow.innerHTML = "";
+      const heavyKeys = { bazooka: "4", tank: "5", torpedo: "6", f35: "7" };
       for (const hId of HEAVY_IDS) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = `cr-seg-btn${state.heavyWeaponId === hId ? " is-active" : ""}`;
         btn.setAttribute("data-heavy", hId);
+        btn.title = `Equip ${shortWeaponLabel(hId)} (Key ${heavyKeys[hId] || "4"})`;
         btn.textContent = shortWeaponLabel(hId);
         heavyRow.appendChild(btn);
       }
@@ -691,6 +757,10 @@ function createController(parentElement, setTriggerValue) {
     }
     if (muteBtn) {
       muteBtn.textContent = state.muted ? "🔇 Audio: MUTED" : "🔊 Audio: ON";
+    }
+    if (lockBtn) {
+      lockBtn.classList.toggle("is-active", state.pointerLocked);
+      lockBtn.textContent = state.pointerLocked ? "🔒 FPS Pointer Lock [L]: ON" : "🔒 FPS Pointer Lock [L]: OFF";
     }
     if (undoBtn) {
       const hasUndo = state.localUndoStack.length > 0 || state.undoDepth > 0 || flagged.length > 0;
@@ -755,7 +825,8 @@ function createController(parentElement, setTriggerValue) {
     const rect = stage.getBoundingClientRect();
     const w = Math.max(1, rect.width || stage.clientWidth || 420);
     const h = Math.max(1, rect.height || stage.clientHeight || 600);
-    const hit = !useFallback2D && threeEngine ? threeEngine.raycastCenter(state) : raycastCenterFallback2D(state, w, h);
+    const aspect = Math.max(0.25, w / h);
+    const hit = !useFallback2D && threeEngine ? threeEngine.raycastCenter(state, aspect) : raycastCenterFallback2D(state, w, h);
     state.hoveredHit = hit;
     state.hoveredTarget = hit && hit.hitKind === "brain_target" ? hit.target : null;
     state.hoveredRangeAction = hit && hit.hitKind === "steel_target" ? hit.rangeAction : null;
@@ -1150,6 +1221,18 @@ function createController(parentElement, setTriggerValue) {
     const pxW = Math.round(width * dpr);
     const pxH = Math.round(height * dpr);
 
+    // Keep AWP optical scope target-lock pill cleanly below the lower vertical stadia tick
+    const scopeR = Math.min(width, height) * 0.43;
+    const scopeLockY = Math.round(Math.min(height * 0.5 - 74, Math.max(scopeR * 0.52, scopeR + 10)));
+    if (stage.style && typeof stage.style.setProperty === "function") {
+      stage.style.setProperty("--cr-scope-lock-y", `${scopeLockY}px`);
+    }
+
+    // Keep NiiVue 3D camera synced with fpsYaw / fpsPitch mouse-look (throttled >0.25 deg)
+    if (state.rendererMode === "niivue" && niivueBridge && niivueBridge.isLoaded()) {
+      niivueBridge.syncMouseLook((state.fpsYaw * 180) / Math.PI, (state.fpsPitch * 180) / Math.PI);
+    }
+
     evaluateCenterHit();
 
     if (!useFallback2D && threeEngine) {
@@ -1210,25 +1293,15 @@ function createController(parentElement, setTriggerValue) {
     }
     if (e.button !== 0) return;
 
-    const canLock = typeof stage.requestPointerLock === "function";
-    if (state.pointerLocked || state.pointerLockFallback || !canLock) {
-      fireCenterReticle();
-      return;
-    }
-    try {
-      const res = stage.requestPointerLock();
-      if (res && typeof res.catch === "function") {
-        res.catch(() => {
-          state.pointerLockFallback = true;
-          syncAimCue();
-          fireCenterReticle();
-        });
+    // NEVER swallow LMB clicks: smooth mouse-look is always active, and every LMB click fires immediately!
+    if (typeof stage.focus === "function") {
+      try {
+        stage.focus({ preventScroll: true });
+      } catch (_err) {
+        // Ignore headless stubs.
       }
-    } catch (_err) {
-      state.pointerLockFallback = true;
-      syncAimCue();
-      fireCenterReticle();
     }
+    fireCenterReticle();
   }
 
   function onStagePointerUp(e) {
@@ -1292,8 +1365,21 @@ function createController(parentElement, setTriggerValue) {
     e.preventDefault();
   }
 
+  function isEditableTarget(el) {
+    const checkNode = (node) => {
+      if (!node || typeof node !== "object") return false;
+      const tag = String(node.tagName || "").toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+      if (node.isContentEditable) return true;
+      return false;
+    };
+    if (checkNode(el)) return true;
+    if (typeof document !== "undefined" && checkNode(document.activeElement)) return true;
+    return false;
+  }
+
   function onPointerLockChange() {
-    const locked = typeof document !== "undefined" && document.pointerLockElement === stage;
+    const locked = isStagePointerLocked();
     state.pointerLocked = Boolean(locked);
     if (!locked) {
       state.adsHeld = false;
@@ -1305,7 +1391,7 @@ function createController(parentElement, setTriggerValue) {
   function onPointerLockError() {
     state.pointerLocked = false;
     state.pointerLockFallback = true;
-    syncAimCue();
+    syncControlsDom();
   }
 
   function onWindowKeyDown(e) {
@@ -1324,8 +1410,33 @@ function createController(parentElement, setTriggerValue) {
       }
       return;
     }
-    if (e.key === "Escape" && state.menuOpen) {
-      setMenuOpen(false);
+    if (e.key === "Escape") {
+      if (isStagePointerLocked()) {
+        exitStagePointerLock();
+      }
+      if (state.menuOpen) {
+        setMenuOpen(false);
+      }
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey || isEditableTarget(e.target)) return;
+
+    // Direct heavy ordnance hotkeys: 5 (Tank), 6 (Torpedo), 7 (F-35)
+    if (e.key === "5") {
+      equipWeapon("tank");
+      return;
+    }
+    if (e.key === "6") {
+      equipWeapon("torpedo");
+      return;
+    }
+    if (e.key === "7") {
+      equipWeapon("f35");
+      return;
+    }
+    // Opt-in browser Pointer Lock toggle via key L
+    if ((e.key === "l" || e.key === "L") && !e.repeat) {
+      toggleStagePointerLock();
     }
   }
 
@@ -1425,6 +1536,8 @@ function createController(parentElement, setTriggerValue) {
       updateXrayState();
       syncControlsDom();
       wakeRender();
+    } else if (act === "toggle-pointer-lock") {
+      toggleStagePointerLock();
     } else if (act === "toggle-ptt") {
       toggleWalkieTalkie();
     } else if (act === "undo") {
@@ -1463,6 +1576,9 @@ function createController(parentElement, setTriggerValue) {
     if (act === "fps_equip_pistol") equipWeapon("pistol");
     else if (act === "fps_equip_rifle") equipWeapon("rifle");
     else if (act === "fps_equip_sniper") equipWeapon("sniper");
+    else if (act === "fps_equip_tank") equipWeapon("tank");
+    else if (act === "fps_equip_torpedo") equipWeapon("torpedo");
+    else if (act === "fps_equip_f35") equipWeapon("f35");
     else if (act === "fps_cycle_heavy") {
       if (HEAVY_IDS.includes(state.equippedWeaponId)) {
         const nextIdx = (HEAVY_IDS.indexOf(state.heavyWeaponId) + 1) % HEAVY_IDS.length;
@@ -1747,6 +1863,7 @@ export {
   VIEW_SYNC_DEFAULTS,
   computeBrainRotationForView,
   computeDrone3DPos,
+  computeResponsiveRangeLayout,
   computeShatterEnvelope,
   createFoleyEngine,
   createFoleySynth,
