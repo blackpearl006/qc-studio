@@ -1,0 +1,3069 @@
+{
+  "atlas": "desikan_killiany_aparc",
+  "atlas_label": "FreeSurfer Desikan-Killiany (aparc)",
+  "surface_template": "fsaverage5",
+  "coordinate_system": "FSAVERAGE5_RAS_MM_Z_UP",
+  "sources": {
+    "pial_left": "https://raw.githubusercontent.com/nilearn/nilearn/main/nilearn/datasets/data/fsaverage5/pial_left.gii.gz",
+    "pial_right": "https://raw.githubusercontent.com/nilearn/nilearn/main/nilearn/datasets/data/fsaverage5/pial_right.gii.gz",
+    "lh_aparc_annot": "https://raw.githubusercontent.com/ThomasYeoLab/CBIG/master/stable_projects/brain_parcellation/Schaefer2018_LocalGlobal/Parcellations/FreeSurfer5.3/fsaverage5/label/lh.aparc.annot",
+    "rh_aparc_annot": "https://raw.githubusercontent.com/ThomasYeoLab/CBIG/master/stable_projects/brain_parcellation/Schaefer2018_LocalGlobal/Parcellations/FreeSurfer5.3/fsaverage5/label/rh.aparc.annot",
+    "scgm_subcortical": "Brainnetome-246 SCGM subcortical meshes (roi_211..roi_246)"
+  },
+  "counts": {
+    "total_meshes": 106,
+    "cortical_dk68_meshes": 68,
+    "medial_wall_meshes": 2,
+    "subcortical_scgm_meshes": 36,
+    "targetable_rois": 104,
+    "glb_bytes": 1573772
+  },
+  "bounds": {
+    "bbox_min": [
+      -68.7888,
+      -104.692,
+      -48.3923
+    ],
+    "bbox_max": [
+      69.8464,
+      69.1561,
+      79.211
+    ],
+    "center": [
+      0.5288,
+      -17.768,
+      15.4093
+    ],
+    "extents": [
+      138.6352,
+      173.8481,
+      127.6032
+    ],
+    "bounding_radius": 91.7431,
+    "lh_bbox_min": [
+      -68.7888,
+      -104.692,
+      -48.3244
+    ],
+    "lh_bbox_max": [
+      1.2216,
+      68.9474,
+      78.124
+    ],
+    "rh_bbox_min": [
+      -0.1246,
+      -104.4311,
+      -48.3923
+    ],
+    "rh_bbox_max": [
+      69.8464,
+      69.1561,
+      79.211
+    ],
+    "scgm_bbox_min": [
+      -38.7266,
+      -44.5884,
+      -31.7143
+    ],
+    "scgm_bbox_max": [
+      39.5236,
+      27.6261,
+      26.3277
+    ],
+    "scgm_translation_offset_mm": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "cortex_vs_mni152_center_diff_mm": [
+      -0.2945,
+      -0.7515,
+      1.1141
+    ],
+    "cortex_vs_mni152_center_diff_norm_mm": 1.3758
+  },
+  "cortical_regions": [
+    {
+      "mesh_name": "dk_lh_bankssts",
+      "aparc_name": "bankssts",
+      "aparc_index": 1,
+      "hemi": "L",
+      "fsqc_facet": "L banks sts",
+      "color_rgb": [
+        25,
+        100,
+        40
+      ],
+      "color_hex": "#196428",
+      "centroid_ras": [
+        -54.74,
+        -45.21,
+        4.85
+      ],
+      "bbox_min": [
+        -67.66,
+        -59.68,
+        -5.12
+      ],
+      "bbox_max": [
+        -44.13,
+        -33.04,
+        15.22
+      ],
+      "vertex_count": 160,
+      "triangle_count": 252
+    },
+    {
+      "mesh_name": "dk_lh_caudalanteriorcingulate",
+      "aparc_name": "caudalanteriorcingulate",
+      "aparc_index": 2,
+      "hemi": "L",
+      "fsqc_facet": "L caudl ACC",
+      "color_rgb": [
+        125,
+        100,
+        160
+      ],
+      "color_hex": "#7d64a0",
+      "centroid_ras": [
+        -5.13,
+        19.87,
+        28.63
+      ],
+      "bbox_min": [
+        -11.42,
+        5.22,
+        12.52
+      ],
+      "bbox_max": [
+        -1.65,
+        38.23,
+        40.0
+      ],
+      "vertex_count": 91,
+      "triangle_count": 133
+    },
+    {
+      "mesh_name": "dk_lh_caudalmiddlefrontal",
+      "aparc_name": "caudalmiddlefrontal",
+      "aparc_index": 3,
+      "hemi": "L",
+      "fsqc_facet": "L caudl MFG",
+      "color_rgb": [
+        100,
+        25,
+        0
+      ],
+      "color_hex": "#641900",
+      "centroid_ras": [
+        -35.39,
+        10.53,
+        43.44
+      ],
+      "bbox_min": [
+        -48.46,
+        -8.05,
+        24.83
+      ],
+      "bbox_max": [
+        -22.05,
+        30.1,
+        59.34
+      ],
+      "vertex_count": 280,
+      "triangle_count": 464
+    },
+    {
+      "mesh_name": "dk_lh_cuneus",
+      "aparc_name": "cuneus",
+      "aparc_index": 5,
+      "hemi": "L",
+      "fsqc_facet": "L cuneus cx",
+      "color_rgb": [
+        220,
+        20,
+        100
+      ],
+      "color_hex": "#dc1464",
+      "centroid_ras": [
+        -7.9,
+        -79.91,
+        17.94
+      ],
+      "bbox_min": [
+        -19.61,
+        -101.28,
+        4.13
+      ],
+      "bbox_max": [
+        -0.45,
+        -63.53,
+        36.28
+      ],
+      "vertex_count": 137,
+      "triangle_count": 203
+    },
+    {
+      "mesh_name": "dk_lh_entorhinal",
+      "aparc_name": "entorhinal",
+      "aparc_index": 6,
+      "hemi": "L",
+      "fsqc_facet": "L entorhinl",
+      "color_rgb": [
+        220,
+        20,
+        10
+      ],
+      "color_hex": "#dc140a",
+      "centroid_ras": [
+        -23.62,
+        -7.86,
+        -34.8
+      ],
+      "bbox_min": [
+        -32.39,
+        -21.16,
+        -46.15
+      ],
+      "bbox_max": [
+        -16.5,
+        6.58,
+        -24.14
+      ],
+      "vertex_count": 70,
+      "triangle_count": 96
+    },
+    {
+      "mesh_name": "dk_lh_fusiform",
+      "aparc_name": "fusiform",
+      "aparc_index": 7,
+      "hemi": "L",
+      "fsqc_facet": "L fusif gyr",
+      "color_rgb": [
+        180,
+        220,
+        140
+      ],
+      "color_hex": "#b4dc8c",
+      "centroid_ras": [
+        -35.06,
+        -43.02,
+        -21.85
+      ],
+      "bbox_min": [
+        -46.56,
+        -84.87,
+        -48.32
+      ],
+      "bbox_max": [
+        -19.75,
+        6.25,
+        -6.08
+      ],
+      "vertex_count": 378,
+      "triangle_count": 615
+    },
+    {
+      "mesh_name": "dk_lh_inferiorparietal",
+      "aparc_name": "inferiorparietal",
+      "aparc_index": 8,
+      "hemi": "L",
+      "fsqc_facet": "L infr pari",
+      "color_rgb": [
+        220,
+        60,
+        220
+      ],
+      "color_hex": "#dc3cdc",
+      "centroid_ras": [
+        -40.96,
+        -67.45,
+        27.53
+      ],
+      "bbox_min": [
+        -56.67,
+        -91.86,
+        4.65
+      ],
+      "bbox_max": [
+        -24.42,
+        -50.31,
+        49.89
+      ],
+      "vertex_count": 550,
+      "triangle_count": 968
+    },
+    {
+      "mesh_name": "dk_lh_inferiortemporal",
+      "aparc_name": "inferiortemporal",
+      "aparc_index": 9,
+      "hemi": "L",
+      "fsqc_facet": "L infr temp",
+      "color_rgb": [
+        180,
+        40,
+        120
+      ],
+      "color_hex": "#b42878",
+      "centroid_ras": [
+        -49.0,
+        -34.46,
+        -24.6
+      ],
+      "bbox_min": [
+        -61.56,
+        -69.27,
+        -48.32
+      ],
+      "bbox_max": [
+        -32.2,
+        10.62,
+        0.97
+      ],
+      "vertex_count": 334,
+      "triangle_count": 542
+    },
+    {
+      "mesh_name": "dk_lh_isthmuscingulate",
+      "aparc_name": "isthmuscingulate",
+      "aparc_index": 10,
+      "hemi": "L",
+      "fsqc_facet": "L isth cing",
+      "color_rgb": [
+        140,
+        20,
+        140
+      ],
+      "color_hex": "#8c148c",
+      "centroid_ras": [
+        -7.08,
+        -47.18,
+        16.7
+      ],
+      "bbox_min": [
+        -20.63,
+        -59.78,
+        -4.67
+      ],
+      "bbox_max": [
+        -0.81,
+        -30.7,
+        38.41
+      ],
+      "vertex_count": 169,
+      "triangle_count": 246
+    },
+    {
+      "mesh_name": "dk_lh_lateraloccipital",
+      "aparc_name": "lateraloccipital",
+      "aparc_index": 11,
+      "hemi": "L",
+      "fsqc_facet": "L lat occip",
+      "color_rgb": [
+        20,
+        30,
+        140
+      ],
+      "color_hex": "#141e8c",
+      "centroid_ras": [
+        -29.82,
+        -87.87,
+        -0.83
+      ],
+      "bbox_min": [
+        -51.6,
+        -104.69,
+        -19.8
+      ],
+      "bbox_max": [
+        -3.76,
+        -62.73,
+        24.71
+      ],
+      "vertex_count": 451,
+      "triangle_count": 789
+    },
+    {
+      "mesh_name": "dk_lh_lateralorbitofrontal",
+      "aparc_name": "lateralorbitofrontal",
+      "aparc_index": 12,
+      "hemi": "L",
+      "fsqc_facet": "L lat orbfr",
+      "color_rgb": [
+        35,
+        75,
+        50
+      ],
+      "color_hex": "#234b32",
+      "centroid_ras": [
+        -24.95,
+        28.71,
+        -16.41
+      ],
+      "bbox_min": [
+        -46.92,
+        7.12,
+        -28.03
+      ],
+      "bbox_max": [
+        -3.19,
+        62.61,
+        4.93
+      ],
+      "vertex_count": 310,
+      "triangle_count": 512
+    },
+    {
+      "mesh_name": "dk_lh_lingual",
+      "aparc_name": "lingual",
+      "aparc_index": 13,
+      "hemi": "L",
+      "fsqc_facet": "L lingu gyr",
+      "color_rgb": [
+        225,
+        140,
+        140
+      ],
+      "color_hex": "#e18c8c",
+      "centroid_ras": [
+        -15.06,
+        -67.32,
+        -4.85
+      ],
+      "bbox_min": [
+        -31.85,
+        -98.67,
+        -14.78
+      ],
+      "bbox_max": [
+        -1.11,
+        -42.07,
+        7.09
+      ],
+      "vertex_count": 307,
+      "triangle_count": 518
+    },
+    {
+      "mesh_name": "dk_lh_medialorbitofrontal",
+      "aparc_name": "medialorbitofrontal",
+      "aparc_index": 14,
+      "hemi": "L",
+      "fsqc_facet": "L med orbfr",
+      "color_rgb": [
+        200,
+        35,
+        75
+      ],
+      "color_hex": "#c8234b",
+      "centroid_ras": [
+        -5.7,
+        36.54,
+        -17.09
+      ],
+      "bbox_min": [
+        -12.77,
+        6.71,
+        -30.65
+      ],
+      "bbox_max": [
+        -0.86,
+        64.26,
+        0.76
+      ],
+      "vertex_count": 183,
+      "triangle_count": 294
+    },
+    {
+      "mesh_name": "dk_lh_middletemporal",
+      "aparc_name": "middletemporal",
+      "aparc_index": 15,
+      "hemi": "L",
+      "fsqc_facet": "L midl temp",
+      "color_rgb": [
+        160,
+        100,
+        50
+      ],
+      "color_hex": "#a06432",
+      "centroid_ras": [
+        -56.64,
+        -30.7,
+        -13.08
+      ],
+      "bbox_min": [
+        -68.79,
+        -66.48,
+        -40.69
+      ],
+      "bbox_max": [
+        -38.47,
+        16.41,
+        13.53
+      ],
+      "vertex_count": 359,
+      "triangle_count": 588
+    },
+    {
+      "mesh_name": "dk_lh_parahippocampal",
+      "aparc_name": "parahippocampal",
+      "aparc_index": 16,
+      "hemi": "L",
+      "fsqc_facet": "L parahippo",
+      "color_rgb": [
+        20,
+        220,
+        60
+      ],
+      "color_hex": "#14dc3c",
+      "centroid_ras": [
+        -23.77,
+        -32.98,
+        -17.87
+      ],
+      "bbox_min": [
+        -36.81,
+        -47.97,
+        -33.82
+      ],
+      "bbox_max": [
+        -10.71,
+        -16.23,
+        -0.96
+      ],
+      "vertex_count": 152,
+      "triangle_count": 215
+    },
+    {
+      "mesh_name": "dk_lh_paracentral",
+      "aparc_name": "paracentral",
+      "aparc_index": 17,
+      "hemi": "L",
+      "fsqc_facet": "L paracentr",
+      "color_rgb": [
+        60,
+        220,
+        60
+      ],
+      "color_hex": "#3cdc3c",
+      "centroid_ras": [
+        -8.17,
+        -29.25,
+        56.68
+      ],
+      "bbox_min": [
+        -17.14,
+        -45.22,
+        38.86
+      ],
+      "bbox_max": [
+        -0.77,
+        -10.17,
+        76.4
+      ],
+      "vertex_count": 254,
+      "triangle_count": 416
+    },
+    {
+      "mesh_name": "dk_lh_parsopercularis",
+      "aparc_name": "parsopercularis",
+      "aparc_index": 18,
+      "hemi": "L",
+      "fsqc_facet": "L pars oper",
+      "color_rgb": [
+        220,
+        180,
+        140
+      ],
+      "color_hex": "#dcb48c",
+      "centroid_ras": [
+        -45.13,
+        14.64,
+        11.99
+      ],
+      "bbox_min": [
+        -57.3,
+        2.09,
+        -3.09
+      ],
+      "bbox_max": [
+        -31.75,
+        28.11,
+        25.9
+      ],
+      "vertex_count": 224,
+      "triangle_count": 362
+    },
+    {
+      "mesh_name": "dk_lh_parsorbitalis",
+      "aparc_name": "parsorbitalis",
+      "aparc_index": 19,
+      "hemi": "L",
+      "fsqc_facet": "L pars orbt",
+      "color_rgb": [
+        20,
+        100,
+        50
+      ],
+      "color_hex": "#146432",
+      "centroid_ras": [
+        -42.15,
+        37.75,
+        -13.08
+      ],
+      "bbox_min": [
+        -51.0,
+        24.37,
+        -18.2
+      ],
+      "bbox_max": [
+        -30.65,
+        54.18,
+        -3.11
+      ],
+      "vertex_count": 80,
+      "triangle_count": 111
+    },
+    {
+      "mesh_name": "dk_lh_parstriangularis",
+      "aparc_name": "parstriangularis",
+      "aparc_index": 20,
+      "hemi": "L",
+      "fsqc_facet": "L pars tria",
+      "color_rgb": [
+        220,
+        60,
+        20
+      ],
+      "color_hex": "#dc3c14",
+      "centroid_ras": [
+        -43.71,
+        30.39,
+        1.24
+      ],
+      "bbox_min": [
+        -55.88,
+        20.58,
+        -14.02
+      ],
+      "bbox_max": [
+        -29.97,
+        42.65,
+        15.89
+      ],
+      "vertex_count": 161,
+      "triangle_count": 246
+    },
+    {
+      "mesh_name": "dk_lh_pericalcarine",
+      "aparc_name": "pericalcarine",
+      "aparc_index": 21,
+      "hemi": "L",
+      "fsqc_facet": "L pericalcr",
+      "color_rgb": [
+        120,
+        100,
+        60
+      ],
+      "color_hex": "#78643c",
+      "centroid_ras": [
+        -11.3,
+        -81.32,
+        5.06
+      ],
+      "bbox_min": [
+        -23.85,
+        -99.74,
+        -8.54
+      ],
+      "bbox_max": [
+        -1.61,
+        -65.51,
+        12.02
+      ],
+      "vertex_count": 151,
+      "triangle_count": 229
+    },
+    {
+      "mesh_name": "dk_lh_postcentral",
+      "aparc_name": "postcentral",
+      "aparc_index": 22,
+      "hemi": "L",
+      "fsqc_facet": "L postcentr",
+      "color_rgb": [
+        220,
+        20,
+        20
+      ],
+      "color_hex": "#dc1414",
+      "centroid_ras": [
+        -42.47,
+        -23.83,
+        43.16
+      ],
+      "bbox_min": [
+        -66.38,
+        -46.68,
+        4.35
+      ],
+      "bbox_max": [
+        -3.72,
+        -3.64,
+        78.12
+      ],
+      "vertex_count": 693,
+      "triangle_count": 1174
+    },
+    {
+      "mesh_name": "dk_lh_posteriorcingulate",
+      "aparc_name": "posteriorcingulate",
+      "aparc_index": 23,
+      "hemi": "L",
+      "fsqc_facet": "L post cing",
+      "color_rgb": [
+        220,
+        180,
+        220
+      ],
+      "color_hex": "#dcb4dc",
+      "centroid_ras": [
+        -5.99,
+        -18.08,
+        38.09
+      ],
+      "bbox_min": [
+        -16.85,
+        -40.65,
+        27.6
+      ],
+      "bbox_max": [
+        -0.66,
+        8.84,
+        45.79
+      ],
+      "vertex_count": 219,
+      "triangle_count": 359
+    },
+    {
+      "mesh_name": "dk_lh_precentral",
+      "aparc_name": "precentral",
+      "aparc_index": 24,
+      "hemi": "L",
+      "fsqc_facet": "L precentrl",
+      "color_rgb": [
+        60,
+        20,
+        220
+      ],
+      "color_hex": "#3c14dc",
+      "centroid_ras": [
+        -38.35,
+        -10.36,
+        41.97
+      ],
+      "bbox_min": [
+        -63.2,
+        -39.31,
+        -2.72
+      ],
+      "bbox_max": [
+        -1.69,
+        9.11,
+        77.35
+      ],
+      "vertex_count": 785,
+      "triangle_count": 1351
+    },
+    {
+      "mesh_name": "dk_lh_precuneus",
+      "aparc_name": "precuneus",
+      "aparc_index": 25,
+      "hemi": "L",
+      "fsqc_facet": "L precuneus",
+      "color_rgb": [
+        160,
+        140,
+        180
+      ],
+      "color_hex": "#a08cb4",
+      "centroid_ras": [
+        -10.16,
+        -57.98,
+        36.78
+      ],
+      "bbox_min": [
+        -24.39,
+        -79.16,
+        3.0
+      ],
+      "bbox_max": [
+        -0.74,
+        -35.89,
+        75.12
+      ],
+      "vertex_count": 534,
+      "triangle_count": 919
+    },
+    {
+      "mesh_name": "dk_lh_rostralanteriorcingulate",
+      "aparc_name": "rostralanteriorcingulate",
+      "aparc_index": 26,
+      "hemi": "L",
+      "fsqc_facet": "L rostr ACC",
+      "color_rgb": [
+        80,
+        20,
+        140
+      ],
+      "color_hex": "#50148c",
+      "centroid_ras": [
+        -4.63,
+        36.41,
+        -0.39
+      ],
+      "bbox_min": [
+        -12.03,
+        20.4,
+        -15.13
+      ],
+      "bbox_max": [
+        -1.06,
+        47.1,
+        21.4
+      ],
+      "vertex_count": 103,
+      "triangle_count": 150
+    },
+    {
+      "mesh_name": "dk_lh_rostralmiddlefrontal",
+      "aparc_name": "rostralmiddlefrontal",
+      "aparc_index": 27,
+      "hemi": "L",
+      "fsqc_facet": "L rostr MFG",
+      "color_rgb": [
+        75,
+        50,
+        125
+      ],
+      "color_hex": "#4b327d",
+      "centroid_ras": [
+        -32.83,
+        42.54,
+        16.54
+      ],
+      "bbox_min": [
+        -51.54,
+        14.22,
+        -20.92
+      ],
+      "bbox_max": [
+        -10.12,
+        67.36,
+        43.82
+      ],
+      "vertex_count": 536,
+      "triangle_count": 943
+    },
+    {
+      "mesh_name": "dk_lh_superiorfrontal",
+      "aparc_name": "superiorfrontal",
+      "aparc_index": 28,
+      "hemi": "L",
+      "fsqc_facet": "L supr frnt",
+      "color_rgb": [
+        20,
+        220,
+        160
+      ],
+      "color_hex": "#14dca0",
+      "centroid_ras": [
+        -11.69,
+        23.71,
+        42.37
+      ],
+      "bbox_min": [
+        -27.05,
+        -17.2,
+        -7.96
+      ],
+      "bbox_max": [
+        -1.54,
+        68.95,
+        73.28
+      ],
+      "vertex_count": 848,
+      "triangle_count": 1521
+    },
+    {
+      "mesh_name": "dk_lh_superiorparietal",
+      "aparc_name": "superiorparietal",
+      "aparc_index": 29,
+      "hemi": "L",
+      "fsqc_facet": "L supr pari",
+      "color_rgb": [
+        20,
+        180,
+        140
+      ],
+      "color_hex": "#14b48c",
+      "centroid_ras": [
+        -23.12,
+        -61.78,
+        47.27
+      ],
+      "bbox_min": [
+        -40.39,
+        -97.68,
+        14.18
+      ],
+      "bbox_max": [
+        -2.25,
+        -35.18,
+        76.86
+      ],
+      "vertex_count": 734,
+      "triangle_count": 1301
+    },
+    {
+      "mesh_name": "dk_lh_superiortemporal",
+      "aparc_name": "superiortemporal",
+      "aparc_index": 30,
+      "hemi": "L",
+      "fsqc_facet": "L supr temp",
+      "color_rgb": [
+        140,
+        220,
+        220
+      ],
+      "color_hex": "#8cdcdc",
+      "centroid_ras": [
+        -52.5,
+        -16.1,
+        -4.15
+      ],
+      "bbox_min": [
+        -68.7,
+        -54.08,
+        -39.04
+      ],
+      "bbox_max": [
+        -33.0,
+        22.37,
+        21.0
+      ],
+      "vertex_count": 528,
+      "triangle_count": 885
+    },
+    {
+      "mesh_name": "dk_lh_supramarginal",
+      "aparc_name": "supramarginal",
+      "aparc_index": 31,
+      "hemi": "L",
+      "fsqc_facet": "L supramarg",
+      "color_rgb": [
+        80,
+        160,
+        20
+      ],
+      "color_hex": "#50a014",
+      "centroid_ras": [
+        -51.65,
+        -39.03,
+        30.91
+      ],
+      "bbox_min": [
+        -66.26,
+        -59.34,
+        13.05
+      ],
+      "bbox_max": [
+        -33.15,
+        -18.72,
+        49.44
+      ],
+      "vertex_count": 617,
+      "triangle_count": 1094
+    },
+    {
+      "mesh_name": "dk_lh_frontalpole",
+      "aparc_name": "frontalpole",
+      "aparc_index": 32,
+      "hemi": "L",
+      "fsqc_facet": "L frnt pole",
+      "color_rgb": [
+        100,
+        0,
+        100
+      ],
+      "color_hex": "#640064",
+      "centroid_ras": [
+        -7.29,
+        63.57,
+        -11.23
+      ],
+      "bbox_min": [
+        -16.72,
+        58.36,
+        -22.24
+      ],
+      "bbox_max": [
+        -1.91,
+        68.85,
+        -1.5
+      ],
+      "vertex_count": 29,
+      "triangle_count": 34
+    },
+    {
+      "mesh_name": "dk_lh_temporalpole",
+      "aparc_name": "temporalpole",
+      "aparc_index": 33,
+      "hemi": "L",
+      "fsqc_facet": "L temp pole",
+      "color_rgb": [
+        70,
+        70,
+        70
+      ],
+      "color_hex": "#464646",
+      "centroid_ras": [
+        -30.48,
+        11.68,
+        -37.65
+      ],
+      "bbox_min": [
+        -41.95,
+        3.45,
+        -46.15
+      ],
+      "bbox_max": [
+        -20.42,
+        22.37,
+        -27.22
+      ],
+      "vertex_count": 61,
+      "triangle_count": 82
+    },
+    {
+      "mesh_name": "dk_lh_transversetemporal",
+      "aparc_name": "transversetemporal",
+      "aparc_index": 34,
+      "hemi": "L",
+      "fsqc_facet": "L trns temp",
+      "color_rgb": [
+        150,
+        150,
+        200
+      ],
+      "color_hex": "#9696c8",
+      "centroid_ras": [
+        -44.61,
+        -22.51,
+        6.48
+      ],
+      "bbox_min": [
+        -58.23,
+        -33.15,
+        -2.68
+      ],
+      "bbox_max": [
+        -33.5,
+        -6.65,
+        16.3
+      ],
+      "vertex_count": 91,
+      "triangle_count": 134
+    },
+    {
+      "mesh_name": "dk_lh_insula",
+      "aparc_name": "insula",
+      "aparc_index": 35,
+      "hemi": "L",
+      "fsqc_facet": "L insula cx",
+      "color_rgb": [
+        255,
+        192,
+        32
+      ],
+      "color_hex": "#ffc020",
+      "centroid_ras": [
+        -37.1,
+        -3.78,
+        1.69
+      ],
+      "bbox_min": [
+        -43.21,
+        -33.95,
+        -24.68
+      ],
+      "bbox_max": [
+        -27.34,
+        26.54,
+        19.61
+      ],
+      "vertex_count": 401,
+      "triangle_count": 660
+    },
+    {
+      "mesh_name": "dk_rh_bankssts",
+      "aparc_name": "bankssts",
+      "aparc_index": 1,
+      "hemi": "R",
+      "fsqc_facet": "R banks sts",
+      "color_rgb": [
+        25,
+        100,
+        40
+      ],
+      "color_hex": "#196428",
+      "centroid_ras": [
+        53.73,
+        -40.53,
+        5.65
+      ],
+      "bbox_min": [
+        46.4,
+        -49.85,
+        -4.47
+      ],
+      "bbox_max": [
+        67.39,
+        -32.97,
+        15.94
+      ],
+      "vertex_count": 162,
+      "triangle_count": 254
+    },
+    {
+      "mesh_name": "dk_rh_caudalanteriorcingulate",
+      "aparc_name": "caudalanteriorcingulate",
+      "aparc_index": 2,
+      "hemi": "R",
+      "fsqc_facet": "R caudl ACC",
+      "color_rgb": [
+        125,
+        100,
+        160
+      ],
+      "color_hex": "#7d64a0",
+      "centroid_ras": [
+        5.73,
+        21.51,
+        28.11
+      ],
+      "bbox_min": [
+        1.6,
+        4.92,
+        12.32
+      ],
+      "bbox_max": [
+        12.19,
+        39.87,
+        41.72
+      ],
+      "vertex_count": 107,
+      "triangle_count": 157
+    },
+    {
+      "mesh_name": "dk_rh_caudalmiddlefrontal",
+      "aparc_name": "caudalmiddlefrontal",
+      "aparc_index": 3,
+      "hemi": "R",
+      "fsqc_facet": "R caudl MFG",
+      "color_rgb": [
+        100,
+        25,
+        0
+      ],
+      "color_hex": "#641900",
+      "centroid_ras": [
+        35.35,
+        12.35,
+        43.6
+      ],
+      "bbox_min": [
+        23.95,
+        -6.15,
+        24.1
+      ],
+      "bbox_max": [
+        45.76,
+        30.46,
+        60.34
+      ],
+      "vertex_count": 270,
+      "triangle_count": 446
+    },
+    {
+      "mesh_name": "dk_rh_cuneus",
+      "aparc_name": "cuneus",
+      "aparc_index": 5,
+      "hemi": "R",
+      "fsqc_facet": "R cuneus cx",
+      "color_rgb": [
+        220,
+        20,
+        100
+      ],
+      "color_hex": "#dc1464",
+      "centroid_ras": [
+        8.05,
+        -80.47,
+        18.74
+      ],
+      "bbox_min": [
+        1.15,
+        -100.62,
+        4.26
+      ],
+      "bbox_max": [
+        21.85,
+        -62.5,
+        38.32
+      ],
+      "vertex_count": 138,
+      "triangle_count": 207
+    },
+    {
+      "mesh_name": "dk_rh_entorhinal",
+      "aparc_name": "entorhinal",
+      "aparc_index": 6,
+      "hemi": "R",
+      "fsqc_facet": "R entorhinl",
+      "color_rgb": [
+        220,
+        20,
+        10
+      ],
+      "color_hex": "#dc140a",
+      "centroid_ras": [
+        23.22,
+        -6.65,
+        -33.45
+      ],
+      "bbox_min": [
+        17.19,
+        -20.92,
+        -44.97
+      ],
+      "bbox_max": [
+        31.4,
+        9.1,
+        -22.76
+      ],
+      "vertex_count": 65,
+      "triangle_count": 84
+    },
+    {
+      "mesh_name": "dk_rh_fusiform",
+      "aparc_name": "fusiform",
+      "aparc_index": 7,
+      "hemi": "R",
+      "fsqc_facet": "R fusif gyr",
+      "color_rgb": [
+        180,
+        220,
+        140
+      ],
+      "color_hex": "#b4dc8c",
+      "centroid_ras": [
+        35.33,
+        -43.05,
+        -21.63
+      ],
+      "bbox_min": [
+        21.78,
+        -82.37,
+        -48.39
+      ],
+      "bbox_max": [
+        48.27,
+        8.76,
+        -5.5
+      ],
+      "vertex_count": 355,
+      "triangle_count": 595
+    },
+    {
+      "mesh_name": "dk_rh_inferiorparietal",
+      "aparc_name": "inferiorparietal",
+      "aparc_index": 8,
+      "hemi": "R",
+      "fsqc_facet": "R infr pari",
+      "color_rgb": [
+        220,
+        60,
+        220
+      ],
+      "color_hex": "#dc3cdc",
+      "centroid_ras": [
+        44.22,
+        -61.31,
+        28.14
+      ],
+      "bbox_min": [
+        28.48,
+        -88.2,
+        3.73
+      ],
+      "bbox_max": [
+        59.0,
+        -42.21,
+        50.83
+      ],
+      "vertex_count": 684,
+      "triangle_count": 1221
+    },
+    {
+      "mesh_name": "dk_rh_inferiortemporal",
+      "aparc_name": "inferiortemporal",
+      "aparc_index": 9,
+      "hemi": "R",
+      "fsqc_facet": "R infr temp",
+      "color_rgb": [
+        180,
+        40,
+        120
+      ],
+      "color_hex": "#b42878",
+      "centroid_ras": [
+        49.85,
+        -31.74,
+        -25.47
+      ],
+      "bbox_min": [
+        27.91,
+        -67.19,
+        -48.39
+      ],
+      "bbox_max": [
+        62.74,
+        10.73,
+        0.57
+      ],
+      "vertex_count": 327,
+      "triangle_count": 531
+    },
+    {
+      "mesh_name": "dk_rh_isthmuscingulate",
+      "aparc_name": "isthmuscingulate",
+      "aparc_index": 10,
+      "hemi": "R",
+      "fsqc_facet": "R isth cing",
+      "color_rgb": [
+        140,
+        20,
+        140
+      ],
+      "color_hex": "#8c148c",
+      "centroid_ras": [
+        7.8,
+        -45.99,
+        16.0
+      ],
+      "bbox_min": [
+        0.79,
+        -59.26,
+        -5.57
+      ],
+      "bbox_max": [
+        22.43,
+        -28.08,
+        36.3
+      ],
+      "vertex_count": 167,
+      "triangle_count": 230
+    },
+    {
+      "mesh_name": "dk_rh_lateraloccipital",
+      "aparc_name": "lateraloccipital",
+      "aparc_index": 11,
+      "hemi": "R",
+      "fsqc_facet": "R lat occip",
+      "color_rgb": [
+        20,
+        30,
+        140
+      ],
+      "color_hex": "#141e8c",
+      "centroid_ras": [
+        30.87,
+        -87.2,
+        0.13
+      ],
+      "bbox_min": [
+        5.64,
+        -104.43,
+        -19.18
+      ],
+      "bbox_max": [
+        51.89,
+        -61.25,
+        21.82
+      ],
+      "vertex_count": 426,
+      "triangle_count": 738
+    },
+    {
+      "mesh_name": "dk_rh_lateralorbitofrontal",
+      "aparc_name": "lateralorbitofrontal",
+      "aparc_index": 12,
+      "hemi": "R",
+      "fsqc_facet": "R lat orbfr",
+      "color_rgb": [
+        35,
+        75,
+        50
+      ],
+      "color_hex": "#234b32",
+      "centroid_ras": [
+        24.12,
+        29.63,
+        -17.37
+      ],
+      "bbox_min": [
+        3.84,
+        8.11,
+        -29.52
+      ],
+      "bbox_max": [
+        45.53,
+        61.45,
+        6.24
+      ],
+      "vertex_count": 321,
+      "triangle_count": 535
+    },
+    {
+      "mesh_name": "dk_rh_lingual",
+      "aparc_name": "lingual",
+      "aparc_index": 13,
+      "hemi": "R",
+      "fsqc_facet": "R lingu gyr",
+      "color_rgb": [
+        225,
+        140,
+        140
+      ],
+      "color_hex": "#e18c8c",
+      "centroid_ras": [
+        15.43,
+        -66.99,
+        -4.16
+      ],
+      "bbox_min": [
+        0.87,
+        -97.87,
+        -17.16
+      ],
+      "bbox_max": [
+        33.03,
+        -39.52,
+        10.39
+      ],
+      "vertex_count": 302,
+      "triangle_count": 495
+    },
+    {
+      "mesh_name": "dk_rh_medialorbitofrontal",
+      "aparc_name": "medialorbitofrontal",
+      "aparc_index": 14,
+      "hemi": "R",
+      "fsqc_facet": "R med orbfr",
+      "color_rgb": [
+        200,
+        35,
+        75
+      ],
+      "color_hex": "#c8234b",
+      "centroid_ras": [
+        6.17,
+        37.07,
+        -15.93
+      ],
+      "bbox_min": [
+        1.49,
+        7.56,
+        -29.61
+      ],
+      "bbox_max": [
+        13.18,
+        64.64,
+        1.81
+      ],
+      "vertex_count": 199,
+      "triangle_count": 321
+    },
+    {
+      "mesh_name": "dk_rh_middletemporal",
+      "aparc_name": "middletemporal",
+      "aparc_index": 15,
+      "hemi": "R",
+      "fsqc_facet": "R midl temp",
+      "color_rgb": [
+        160,
+        100,
+        50
+      ],
+      "color_hex": "#a06432",
+      "centroid_ras": [
+        57.0,
+        -28.29,
+        -13.39
+      ],
+      "bbox_min": [
+        37.85,
+        -65.51,
+        -42.13
+      ],
+      "bbox_max": [
+        69.85,
+        19.8,
+        11.32
+      ],
+      "vertex_count": 386,
+      "triangle_count": 638
+    },
+    {
+      "mesh_name": "dk_rh_parahippocampal",
+      "aparc_name": "parahippocampal",
+      "aparc_index": 16,
+      "hemi": "R",
+      "fsqc_facet": "R parahippo",
+      "color_rgb": [
+        20,
+        220,
+        60
+      ],
+      "color_hex": "#14dc3c",
+      "centroid_ras": [
+        24.86,
+        -33.56,
+        -16.67
+      ],
+      "bbox_min": [
+        13.47,
+        -49.66,
+        -34.39
+      ],
+      "bbox_max": [
+        36.58,
+        -17.12,
+        -0.74
+      ],
+      "vertex_count": 135,
+      "triangle_count": 194
+    },
+    {
+      "mesh_name": "dk_rh_paracentral",
+      "aparc_name": "paracentral",
+      "aparc_index": 17,
+      "hemi": "R",
+      "fsqc_facet": "R paracentr",
+      "color_rgb": [
+        60,
+        220,
+        60
+      ],
+      "color_hex": "#3cdc3c",
+      "centroid_ras": [
+        8.17,
+        -28.35,
+        56.05
+      ],
+      "bbox_min": [
+        0.49,
+        -44.02,
+        38.83
+      ],
+      "bbox_max": [
+        16.86,
+        -7.16,
+        77.37
+      ],
+      "vertex_count": 279,
+      "triangle_count": 467
+    },
+    {
+      "mesh_name": "dk_rh_parsopercularis",
+      "aparc_name": "parsopercularis",
+      "aparc_index": 18,
+      "hemi": "R",
+      "fsqc_facet": "R pars oper",
+      "color_rgb": [
+        220,
+        180,
+        140
+      ],
+      "color_hex": "#dcb48c",
+      "centroid_ras": [
+        46.25,
+        14.11,
+        13.1
+      ],
+      "bbox_min": [
+        33.28,
+        3.26,
+        -2.28
+      ],
+      "bbox_max": [
+        58.92,
+        28.08,
+        26.53
+      ],
+      "vertex_count": 194,
+      "triangle_count": 299
+    },
+    {
+      "mesh_name": "dk_rh_parsorbitalis",
+      "aparc_name": "parsorbitalis",
+      "aparc_index": 19,
+      "hemi": "R",
+      "fsqc_facet": "R pars orbt",
+      "color_rgb": [
+        20,
+        100,
+        50
+      ],
+      "color_hex": "#146432",
+      "centroid_ras": [
+        43.69,
+        38.59,
+        -11.3
+      ],
+      "bbox_min": [
+        31.0,
+        23.91,
+        -17.13
+      ],
+      "bbox_max": [
+        52.58,
+        56.48,
+        -3.03
+      ],
+      "vertex_count": 76,
+      "triangle_count": 109
+    },
+    {
+      "mesh_name": "dk_rh_parstriangularis",
+      "aparc_name": "parstriangularis",
+      "aparc_index": 20,
+      "hemi": "R",
+      "fsqc_facet": "R pars tria",
+      "color_rgb": [
+        220,
+        60,
+        20
+      ],
+      "color_hex": "#dc3c14",
+      "centroid_ras": [
+        45.86,
+        29.42,
+        3.55
+      ],
+      "bbox_min": [
+        31.81,
+        18.36,
+        -10.6
+      ],
+      "bbox_max": [
+        57.89,
+        43.02,
+        20.65
+      ],
+      "vertex_count": 181,
+      "triangle_count": 284
+    },
+    {
+      "mesh_name": "dk_rh_pericalcarine",
+      "aparc_name": "pericalcarine",
+      "aparc_index": 21,
+      "hemi": "R",
+      "fsqc_facet": "R pericalcr",
+      "color_rgb": [
+        120,
+        100,
+        60
+      ],
+      "color_hex": "#78643c",
+      "centroid_ras": [
+        11.9,
+        -79.89,
+        5.87
+      ],
+      "bbox_min": [
+        1.15,
+        -100.46,
+        -9.07
+      ],
+      "bbox_max": [
+        24.15,
+        -62.5,
+        13.77
+      ],
+      "vertex_count": 145,
+      "triangle_count": 217
+    },
+    {
+      "mesh_name": "dk_rh_postcentral",
+      "aparc_name": "postcentral",
+      "aparc_index": 22,
+      "hemi": "R",
+      "fsqc_facet": "R postcentr",
+      "color_rgb": [
+        220,
+        20,
+        20
+      ],
+      "color_hex": "#dc1414",
+      "centroid_ras": [
+        41.62,
+        -22.53,
+        43.42
+      ],
+      "bbox_min": [
+        1.2,
+        -43.35,
+        5.63
+      ],
+      "bbox_max": [
+        67.96,
+        -1.79,
+        79.21
+      ],
+      "vertex_count": 677,
+      "triangle_count": 1135
+    },
+    {
+      "mesh_name": "dk_rh_posteriorcingulate",
+      "aparc_name": "posteriorcingulate",
+      "aparc_index": 23,
+      "hemi": "R",
+      "fsqc_facet": "R post cing",
+      "color_rgb": [
+        220,
+        180,
+        220
+      ],
+      "color_hex": "#dcb4dc",
+      "centroid_ras": [
+        6.05,
+        -17.53,
+        38.68
+      ],
+      "bbox_min": [
+        0.95,
+        -39.88,
+        28.21
+      ],
+      "bbox_max": [
+        16.14,
+        9.84,
+        45.6
+      ],
+      "vertex_count": 197,
+      "triangle_count": 317
+    },
+    {
+      "mesh_name": "dk_rh_precentral",
+      "aparc_name": "precentral",
+      "aparc_index": 24,
+      "hemi": "R",
+      "fsqc_facet": "R precentrl",
+      "color_rgb": [
+        60,
+        20,
+        220
+      ],
+      "color_hex": "#3c14dc",
+      "centroid_ras": [
+        37.64,
+        -9.51,
+        43.31
+      ],
+      "bbox_min": [
+        1.78,
+        -35.11,
+        -2.03
+      ],
+      "bbox_max": [
+        64.8,
+        10.7,
+        77.04
+      ],
+      "vertex_count": 770,
+      "triangle_count": 1325
+    },
+    {
+      "mesh_name": "dk_rh_precuneus",
+      "aparc_name": "precuneus",
+      "aparc_index": 25,
+      "hemi": "R",
+      "fsqc_facet": "R precuneus",
+      "color_rgb": [
+        160,
+        140,
+        180
+      ],
+      "color_hex": "#a08cb4",
+      "centroid_ras": [
+        9.97,
+        -57.22,
+        37.47
+      ],
+      "bbox_min": [
+        1.21,
+        -79.94,
+        4.32
+      ],
+      "bbox_max": [
+        25.95,
+        -37.72,
+        76.13
+      ],
+      "vertex_count": 576,
+      "triangle_count": 998
+    },
+    {
+      "mesh_name": "dk_rh_rostralanteriorcingulate",
+      "aparc_name": "rostralanteriorcingulate",
+      "aparc_index": 26,
+      "hemi": "R",
+      "fsqc_facet": "R rostr ACC",
+      "color_rgb": [
+        80,
+        20,
+        140
+      ],
+      "color_hex": "#50148c",
+      "centroid_ras": [
+        5.67,
+        35.61,
+        1.66
+      ],
+      "bbox_min": [
+        1.4,
+        18.53,
+        -13.09
+      ],
+      "bbox_max": [
+        14.07,
+        44.71,
+        18.67
+      ],
+      "vertex_count": 86,
+      "triangle_count": 114
+    },
+    {
+      "mesh_name": "dk_rh_rostralmiddlefrontal",
+      "aparc_name": "rostralmiddlefrontal",
+      "aparc_index": 27,
+      "hemi": "R",
+      "fsqc_facet": "R rostr MFG",
+      "color_rgb": [
+        75,
+        50,
+        125
+      ],
+      "color_hex": "#4b327d",
+      "centroid_ras": [
+        33.85,
+        42.48,
+        17.22
+      ],
+      "bbox_min": [
+        12.44,
+        15.79,
+        -18.8
+      ],
+      "bbox_max": [
+        53.1,
+        69.07,
+        47.15
+      ],
+      "vertex_count": 571,
+      "triangle_count": 1009
+    },
+    {
+      "mesh_name": "dk_rh_superiorfrontal",
+      "aparc_name": "superiorfrontal",
+      "aparc_index": 28,
+      "hemi": "R",
+      "fsqc_facet": "R supr frnt",
+      "color_rgb": [
+        20,
+        220,
+        160
+      ],
+      "color_hex": "#14dca0",
+      "centroid_ras": [
+        12.4,
+        24.91,
+        42.41
+      ],
+      "bbox_min": [
+        2.79,
+        -14.88,
+        -3.97
+      ],
+      "bbox_max": [
+        26.35,
+        69.16,
+        72.45
+      ],
+      "vertex_count": 831,
+      "triangle_count": 1494
+    },
+    {
+      "mesh_name": "dk_rh_superiorparietal",
+      "aparc_name": "superiorparietal",
+      "aparc_index": 29,
+      "hemi": "R",
+      "fsqc_facet": "R supr pari",
+      "color_rgb": [
+        20,
+        180,
+        140
+      ],
+      "color_hex": "#14b48c",
+      "centroid_ras": [
+        22.79,
+        -60.33,
+        49.15
+      ],
+      "bbox_min": [
+        2.9,
+        -92.61,
+        15.78
+      ],
+      "bbox_max": [
+        39.0,
+        -34.39,
+        78.88
+      ],
+      "vertex_count": 726,
+      "triangle_count": 1282
+    },
+    {
+      "mesh_name": "dk_rh_superiortemporal",
+      "aparc_name": "superiortemporal",
+      "aparc_index": 30,
+      "hemi": "R",
+      "fsqc_facet": "R supr temp",
+      "color_rgb": [
+        140,
+        220,
+        220
+      ],
+      "color_hex": "#8cdcdc",
+      "centroid_ras": [
+        53.32,
+        -12.91,
+        -5.1
+      ],
+      "bbox_min": [
+        35.97,
+        -41.07,
+        -38.0
+      ],
+      "bbox_max": [
+        69.82,
+        22.5,
+        20.14
+      ],
+      "vertex_count": 508,
+      "triangle_count": 858
+    },
+    {
+      "mesh_name": "dk_rh_supramarginal",
+      "aparc_name": "supramarginal",
+      "aparc_index": 31,
+      "hemi": "R",
+      "fsqc_facet": "R supramarg",
+      "color_rgb": [
+        80,
+        160,
+        20
+      ],
+      "color_hex": "#50a014",
+      "centroid_ras": [
+        51.8,
+        -33.04,
+        30.61
+      ],
+      "bbox_min": [
+        33.76,
+        -48.77,
+        12.87
+      ],
+      "bbox_max": [
+        67.3,
+        -15.17,
+        51.37
+      ],
+      "vertex_count": 582,
+      "triangle_count": 1011
+    },
+    {
+      "mesh_name": "dk_rh_frontalpole",
+      "aparc_name": "frontalpole",
+      "aparc_index": 32,
+      "hemi": "R",
+      "fsqc_facet": "R frnt pole",
+      "color_rgb": [
+        100,
+        0,
+        100
+      ],
+      "color_hex": "#640064",
+      "centroid_ras": [
+        9.24,
+        63.44,
+        -11.26
+      ],
+      "bbox_min": [
+        2.61,
+        57.67,
+        -23.19
+      ],
+      "bbox_max": [
+        18.3,
+        69.11,
+        0.02
+      ],
+      "vertex_count": 40,
+      "triangle_count": 49
+    },
+    {
+      "mesh_name": "dk_rh_temporalpole",
+      "aparc_name": "temporalpole",
+      "aparc_index": 33,
+      "hemi": "R",
+      "fsqc_facet": "R temp pole",
+      "color_rgb": [
+        70,
+        70,
+        70
+      ],
+      "color_hex": "#464646",
+      "centroid_ras": [
+        31.89,
+        12.46,
+        -34.72
+      ],
+      "bbox_min": [
+        21.34,
+        2.3,
+        -44.96
+      ],
+      "bbox_max": [
+        43.43,
+        22.5,
+        -23.17
+      ],
+      "vertex_count": 65,
+      "triangle_count": 89
+    },
+    {
+      "mesh_name": "dk_rh_transversetemporal",
+      "aparc_name": "transversetemporal",
+      "aparc_index": 34,
+      "hemi": "R",
+      "fsqc_facet": "R trns temp",
+      "color_rgb": [
+        150,
+        150,
+        200
+      ],
+      "color_hex": "#9696c8",
+      "centroid_ras": [
+        44.76,
+        -20.9,
+        7.94
+      ],
+      "bbox_min": [
+        34.18,
+        -31.26,
+        -0.25
+      ],
+      "bbox_max": [
+        57.92,
+        -6.06,
+        17.19
+      ],
+      "vertex_count": 71,
+      "triangle_count": 95
+    },
+    {
+      "mesh_name": "dk_rh_insula",
+      "aparc_name": "insula",
+      "aparc_index": 35,
+      "hemi": "R",
+      "fsqc_facet": "R insula cx",
+      "color_rgb": [
+        255,
+        192,
+        32
+      ],
+      "color_hex": "#ffc020",
+      "centroid_ras": [
+        38.06,
+        -2.82,
+        1.15
+      ],
+      "bbox_min": [
+        28.38,
+        -28.79,
+        -22.41
+      ],
+      "bbox_max": [
+        43.94,
+        25.65,
+        19.67
+      ],
+      "vertex_count": 384,
+      "triangle_count": 644
+    }
+  ],
+  "medial_wall_regions": [
+    {
+      "mesh_name": "dk_lh_medialwall",
+      "aparc_labels": [
+        "unknown",
+        "corpuscallosum"
+      ],
+      "hemi": "L",
+      "color_rgb": [
+        120,
+        70,
+        50
+      ],
+      "color_hex": "#784632",
+      "unknown_color_rgb": [
+        25,
+        5,
+        25
+      ],
+      "unknown_color_hex": "#190519",
+      "centroid_ras": [
+        -12.91,
+        -12.61,
+        -2.58
+      ],
+      "bbox_min": [
+        -38.8,
+        -49.44,
+        -35.22
+      ],
+      "bbox_max": [
+        1.22,
+        36.44,
+        31.95
+      ],
+      "vertex_count": 1135,
+      "triangle_count": 2074
+    },
+    {
+      "mesh_name": "dk_rh_medialwall",
+      "aparc_labels": [
+        "unknown",
+        "corpuscallosum"
+      ],
+      "hemi": "R",
+      "color_rgb": [
+        120,
+        70,
+        50
+      ],
+      "color_hex": "#784632",
+      "unknown_color_rgb": [
+        25,
+        5,
+        25
+      ],
+      "unknown_color_hex": "#190519",
+      "centroid_ras": [
+        13.96,
+        -12.71,
+        -1.97
+      ],
+      "bbox_min": [
+        -0.12,
+        -49.39,
+        -33.89
+      ],
+      "bbox_max": [
+        39.36,
+        34.46,
+        31.97
+      ],
+      "vertex_count": 1119,
+      "triangle_count": 2038
+    }
+  ],
+  "subcortical_regions": [
+    {
+      "mesh_name": "roi_211",
+      "roi_id": 211,
+      "brainnetome_name": "Amyg_L_2_1",
+      "hemi": "L",
+      "fsqc_volume_facet": "L whol amyg",
+      "centroid_ras": [
+        -18.78,
+        -2.64,
+        -19.72
+      ],
+      "bbox_min": [
+        -25.95,
+        -11.66,
+        -29.74
+      ],
+      "bbox_max": [
+        -10.64,
+        2.91,
+        -11.74
+      ],
+      "vertex_count": 281,
+      "triangle_count": 562
+    },
+    {
+      "mesh_name": "roi_212",
+      "roi_id": 212,
+      "brainnetome_name": "Amyg_R_2_1",
+      "hemi": "R",
+      "fsqc_volume_facet": "R whol amyg",
+      "centroid_ras": [
+        19.39,
+        -2.97,
+        -19.65
+      ],
+      "bbox_min": [
+        11.44,
+        -11.65,
+        -30.12
+      ],
+      "bbox_max": [
+        26.24,
+        2.96,
+        -11.44
+      ],
+      "vertex_count": 309,
+      "triangle_count": 618
+    },
+    {
+      "mesh_name": "roi_213",
+      "roi_id": 213,
+      "brainnetome_name": "Amyg_L_2_2",
+      "hemi": "L",
+      "fsqc_volume_facet": "L whol amyg",
+      "centroid_ras": [
+        -26.73,
+        -4.2,
+        -19.4
+      ],
+      "bbox_min": [
+        -33.38,
+        -11.17,
+        -30.07
+      ],
+      "bbox_max": [
+        -20.46,
+        0.24,
+        -11.54
+      ],
+      "vertex_count": 194,
+      "triangle_count": 392
+    },
+    {
+      "mesh_name": "roi_214",
+      "roi_id": 214,
+      "brainnetome_name": "Amyg_R_2_2",
+      "hemi": "R",
+      "fsqc_volume_facet": "R whol amyg",
+      "centroid_ras": [
+        27.32,
+        -3.17,
+        -19.65
+      ],
+      "bbox_min": [
+        18.35,
+        -11.28,
+        -30.43
+      ],
+      "bbox_max": [
+        34.15,
+        2.56,
+        -11.48
+      ],
+      "vertex_count": 283,
+      "triangle_count": 574
+    },
+    {
+      "mesh_name": "roi_215",
+      "roi_id": 215,
+      "brainnetome_name": "Hipp_L_2_1",
+      "hemi": "L",
+      "fsqc_volume_facet": "L hippocamp",
+      "centroid_ras": [
+        -21.99,
+        -17.65,
+        -16.27
+      ],
+      "bbox_min": [
+        -34.2,
+        -37.99,
+        -31.71
+      ],
+      "bbox_max": [
+        -9.74,
+        -3.15,
+        1.21
+      ],
+      "vertex_count": 803,
+      "triangle_count": 1638
+    },
+    {
+      "mesh_name": "roi_216",
+      "roi_id": 216,
+      "brainnetome_name": "Hipp_R_2_1",
+      "hemi": "R",
+      "fsqc_volume_facet": "R hippocamp",
+      "centroid_ras": [
+        21.96,
+        -14.92,
+        -18.04
+      ],
+      "bbox_min": [
+        9.74,
+        -34.11,
+        -30.71
+      ],
+      "bbox_max": [
+        33.96,
+        -3.15,
+        -1.97
+      ],
+      "vertex_count": 654,
+      "triangle_count": 1300
+    },
+    {
+      "mesh_name": "roi_217",
+      "roi_id": 217,
+      "brainnetome_name": "Hipp_L_2_2",
+      "hemi": "L",
+      "fsqc_volume_facet": "L hippocamp",
+      "centroid_ras": [
+        -27.19,
+        -29.93,
+        -9.92
+      ],
+      "bbox_min": [
+        -38.73,
+        -44.59,
+        -26.48
+      ],
+      "bbox_max": [
+        -11.55,
+        -10.68,
+        6.47
+      ],
+      "vertex_count": 799,
+      "triangle_count": 1598
+    },
+    {
+      "mesh_name": "roi_218",
+      "roi_id": 218,
+      "brainnetome_name": "Hipp_R_2_2",
+      "hemi": "R",
+      "fsqc_volume_facet": "R hippocamp",
+      "centroid_ras": [
+        28.14,
+        -27.85,
+        -9.62
+      ],
+      "bbox_min": [
+        10.8,
+        -41.89,
+        -27.35
+      ],
+      "bbox_max": [
+        39.52,
+        -8.6,
+        7.58
+      ],
+      "vertex_count": 776,
+      "triangle_count": 1548
+    },
+    {
+      "mesh_name": "roi_219",
+      "roi_id": 219,
+      "brainnetome_name": "BG_L_6_1",
+      "hemi": "L",
+      "fsqc_volume_facet": "L caudate n",
+      "centroid_ras": [
+        -12.31,
+        13.73,
+        -0.28
+      ],
+      "bbox_min": [
+        -22.26,
+        0.52,
+        -10.25
+      ],
+      "bbox_max": [
+        -3.6,
+        26.45,
+        12.11
+      ],
+      "vertex_count": 615,
+      "triangle_count": 1238
+    },
+    {
+      "mesh_name": "roi_220",
+      "roi_id": 220,
+      "brainnetome_name": "BG_R_6_1",
+      "hemi": "R",
+      "fsqc_volume_facet": "R caudate n",
+      "centroid_ras": [
+        14.86,
+        13.87,
+        -2.24
+      ],
+      "bbox_min": [
+        5.36,
+        -0.19,
+        -8.87
+      ],
+      "bbox_max": [
+        28.03,
+        27.52,
+        7.43
+      ],
+      "vertex_count": 558,
+      "triangle_count": 1132
+    },
+    {
+      "mesh_name": "roi_221",
+      "roi_id": 221,
+      "brainnetome_name": "BG_L_6_2",
+      "hemi": "L",
+      "fsqc_volume_facet": "L gl pallid",
+      "centroid_ras": [
+        -21.74,
+        -2.78,
+        3.56
+      ],
+      "bbox_min": [
+        -27.64,
+        -22.03,
+        -8.07
+      ],
+      "bbox_max": [
+        -12.13,
+        13.93,
+        20.03
+      ],
+      "vertex_count": 535,
+      "triangle_count": 1066
+    },
+    {
+      "mesh_name": "roi_222",
+      "roi_id": 222,
+      "brainnetome_name": "BG_R_6_2",
+      "hemi": "R",
+      "fsqc_volume_facet": "R gl pallid",
+      "centroid_ras": [
+        22.19,
+        -1.29,
+        4.06
+      ],
+      "bbox_min": [
+        12.04,
+        -14.2,
+        -6.7
+      ],
+      "bbox_max": [
+        28.24,
+        17.56,
+        14.0
+      ],
+      "vertex_count": 527,
+      "triangle_count": 1054
+    },
+    {
+      "mesh_name": "roi_223",
+      "roi_id": 223,
+      "brainnetome_name": "BG_L_6_3",
+      "hemi": "L",
+      "fsqc_volume_facet": "L accumbens",
+      "centroid_ras": [
+        -17.75,
+        2.25,
+        -8.75
+      ],
+      "bbox_min": [
+        -33.56,
+        -19.85,
+        -16.21
+      ],
+      "bbox_max": [
+        -2.68,
+        21.78,
+        -1.74
+      ],
+      "vertex_count": 631,
+      "triangle_count": 1270
+    },
+    {
+      "mesh_name": "roi_224",
+      "roi_id": 224,
+      "brainnetome_name": "BG_R_6_3",
+      "hemi": "R",
+      "fsqc_volume_facet": "R accumbens",
+      "centroid_ras": [
+        15.98,
+        6.37,
+        -8.45
+      ],
+      "bbox_min": [
+        1.31,
+        -20.03,
+        -16.25
+      ],
+      "bbox_max": [
+        33.65,
+        24.1,
+        -0.12
+      ],
+      "vertex_count": 685,
+      "triangle_count": 1370
+    },
+    {
+      "mesh_name": "roi_225",
+      "roi_id": 225,
+      "brainnetome_name": "BG_L_6_4",
+      "hemi": "L",
+      "fsqc_volume_facet": "L putamen n",
+      "centroid_ras": [
+        -23.25,
+        5.47,
+        -4.22
+      ],
+      "bbox_min": [
+        -34.05,
+        -15.8,
+        -10.84
+      ],
+      "bbox_max": [
+        -11.8,
+        21.79,
+        5.33
+      ],
+      "vertex_count": 506,
+      "triangle_count": 1004
+    },
+    {
+      "mesh_name": "roi_226",
+      "roi_id": 226,
+      "brainnetome_name": "BG_R_6_4",
+      "hemi": "R",
+      "fsqc_volume_facet": "R putamen n",
+      "centroid_ras": [
+        22.26,
+        7.83,
+        -1.96
+      ],
+      "bbox_min": [
+        11.56,
+        -6.09,
+        -10.09
+      ],
+      "bbox_max": [
+        33.4,
+        19.66,
+        4.47
+      ],
+      "vertex_count": 380,
+      "triangle_count": 752
+    },
+    {
+      "mesh_name": "roi_227",
+      "roi_id": 227,
+      "brainnetome_name": "BG_L_6_5",
+      "hemi": "L",
+      "fsqc_volume_facet": "L caudate n",
+      "centroid_ras": [
+        -14.55,
+        0.61,
+        16.41
+      ],
+      "bbox_min": [
+        -20.68,
+        -29.71,
+        4.79
+      ],
+      "bbox_max": [
+        -5.65,
+        23.91,
+        26.33
+      ],
+      "vertex_count": 680,
+      "triangle_count": 1356
+    },
+    {
+      "mesh_name": "roi_228",
+      "roi_id": 228,
+      "brainnetome_name": "BG_R_6_5",
+      "hemi": "R",
+      "fsqc_volume_facet": "R caudate n",
+      "centroid_ras": [
+        14.41,
+        3.58,
+        14.39
+      ],
+      "bbox_min": [
+        5.22,
+        -30.0,
+        -0.06
+      ],
+      "bbox_max": [
+        22.17,
+        27.63,
+        26.29
+      ],
+      "vertex_count": 826,
+      "triangle_count": 1644
+    },
+    {
+      "mesh_name": "roi_229",
+      "roi_id": 229,
+      "brainnetome_name": "BG_L_6_6",
+      "hemi": "L",
+      "fsqc_volume_facet": "L putamen n",
+      "centroid_ras": [
+        -27.96,
+        -3.85,
+        1.79
+      ],
+      "bbox_min": [
+        -32.91,
+        -21.69,
+        -10.12
+      ],
+      "bbox_max": [
+        -22.48,
+        15.37,
+        13.23
+      ],
+      "vertex_count": 574,
+      "triangle_count": 1144
+    },
+    {
+      "mesh_name": "roi_230",
+      "roi_id": 230,
+      "brainnetome_name": "BG_R_6_6",
+      "hemi": "R",
+      "fsqc_volume_facet": "R putamen n",
+      "centroid_ras": [
+        28.99,
+        -1.83,
+        1.67
+      ],
+      "bbox_min": [
+        24.28,
+        -19.75,
+        -9.84
+      ],
+      "bbox_max": [
+        34.22,
+        17.68,
+        11.88
+      ],
+      "vertex_count": 558,
+      "triangle_count": 1120
+    },
+    {
+      "mesh_name": "roi_231",
+      "roi_id": 231,
+      "brainnetome_name": "Tha_L_8_1",
+      "hemi": "L",
+      "fsqc_volume_facet": "L whol thal",
+      "centroid_ras": [
+        -6.57,
+        -11.97,
+        4.98
+      ],
+      "bbox_min": [
+        -14.08,
+        -27.22,
+        -1.45
+      ],
+      "bbox_max": [
+        -1.22,
+        0.08,
+        11.57
+      ],
+      "vertex_count": 356,
+      "triangle_count": 708
+    },
+    {
+      "mesh_name": "roi_232",
+      "roi_id": 232,
+      "brainnetome_name": "Tha_R_8_1",
+      "hemi": "R",
+      "fsqc_volume_facet": "R whol thal",
+      "centroid_ras": [
+        7.26,
+        -10.77,
+        5.79
+      ],
+      "bbox_min": [
+        3.08,
+        -27.22,
+        -1.69
+      ],
+      "bbox_max": [
+        13.34,
+        1.73,
+        12.11
+      ],
+      "vertex_count": 347,
+      "triangle_count": 702
+    },
+    {
+      "mesh_name": "roi_233",
+      "roi_id": 233,
+      "brainnetome_name": "Tha_L_8_2",
+      "hemi": "L",
+      "fsqc_volume_facet": "L whol thal",
+      "centroid_ras": [
+        -17.83,
+        -12.65,
+        4.07
+      ],
+      "bbox_min": [
+        -24.08,
+        -20.45,
+        -4.03
+      ],
+      "bbox_max": [
+        -11.8,
+        -1.91,
+        18.09
+      ],
+      "vertex_count": 317,
+      "triangle_count": 650
+    },
+    {
+      "mesh_name": "roi_234",
+      "roi_id": 234,
+      "brainnetome_name": "Tha_R_8_2",
+      "hemi": "R",
+      "fsqc_volume_facet": "R whol thal",
+      "centroid_ras": [
+        12.34,
+        -13.16,
+        1.33
+      ],
+      "bbox_min": [
+        2.18,
+        -23.63,
+        -6.2
+      ],
+      "bbox_max": [
+        20.29,
+        -3.99,
+        13.55
+      ],
+      "vertex_count": 400,
+      "triangle_count": 816
+    },
+    {
+      "mesh_name": "roi_235",
+      "roi_id": 235,
+      "brainnetome_name": "Tha_L_8_3",
+      "hemi": "L",
+      "fsqc_volume_facet": "L whol thal",
+      "centroid_ras": [
+        -17.7,
+        -22.42,
+        3.64
+      ],
+      "bbox_min": [
+        -24.56,
+        -25.69,
+        -6.52
+      ],
+      "bbox_max": [
+        -9.78,
+        -19.17,
+        17.3
+      ],
+      "vertex_count": 250,
+      "triangle_count": 496
+    },
+    {
+      "mesh_name": "roi_236",
+      "roi_id": 236,
+      "brainnetome_name": "Tha_R_8_3",
+      "hemi": "R",
+      "fsqc_volume_facet": "R whol thal",
+      "centroid_ras": [
+        17.74,
+        -21.97,
+        3.87
+      ],
+      "bbox_min": [
+        9.86,
+        -25.47,
+        -5.9
+      ],
+      "bbox_max": [
+        24.01,
+        -17.23,
+        15.8
+      ],
+      "vertex_count": 246,
+      "triangle_count": 488
+    },
+    {
+      "mesh_name": "roi_237",
+      "roi_id": 237,
+      "brainnetome_name": "Tha_L_8_4",
+      "hemi": "L",
+      "fsqc_volume_facet": "L whol thal",
+      "centroid_ras": [
+        -8.03,
+        -15.82,
+        7.91
+      ],
+      "bbox_min": [
+        -27.81,
+        -36.76,
+        -5.28
+      ],
+      "bbox_max": [
+        0.09,
+        2.2,
+        20.09
+      ],
+      "vertex_count": 545,
+      "triangle_count": 1066
+    },
+    {
+      "mesh_name": "roi_238",
+      "roi_id": 238,
+      "brainnetome_name": "Tha_R_8_4",
+      "hemi": "R",
+      "fsqc_volume_facet": "R whol thal",
+      "centroid_ras": [
+        3.43,
+        -13.91,
+        6.32
+      ],
+      "bbox_min": [
+        -0.98,
+        -34.13,
+        -3.91
+      ],
+      "bbox_max": [
+        17.21,
+        1.42,
+        15.81
+      ],
+      "vertex_count": 417,
+      "triangle_count": 826
+    },
+    {
+      "mesh_name": "roi_239",
+      "roi_id": 239,
+      "brainnetome_name": "Tha_L_8_5",
+      "hemi": "L",
+      "fsqc_volume_facet": "L whol thal",
+      "centroid_ras": [
+        -15.99,
+        -23.11,
+        6.95
+      ],
+      "bbox_min": [
+        -28.09,
+        -33.4,
+        -5.52
+      ],
+      "bbox_max": [
+        -6.23,
+        -8.26,
+        17.33
+      ],
+      "vertex_count": 501,
+      "triangle_count": 1022
+    },
+    {
+      "mesh_name": "roi_240",
+      "roi_id": 240,
+      "brainnetome_name": "Tha_R_8_5",
+      "hemi": "R",
+      "fsqc_volume_facet": "R whol thal",
+      "centroid_ras": [
+        15.11,
+        -23.98,
+        7.64
+      ],
+      "bbox_min": [
+        7.41,
+        -33.38,
+        -5.74
+      ],
+      "bbox_max": [
+        24.62,
+        -6.49,
+        18.01
+      ],
+      "vertex_count": 481,
+      "triangle_count": 978
+    },
+    {
+      "mesh_name": "roi_241",
+      "roi_id": 241,
+      "brainnetome_name": "Tha_L_8_6",
+      "hemi": "L",
+      "fsqc_volume_facet": "L whol thal",
+      "centroid_ras": [
+        -14.52,
+        -26.36,
+        5.2
+      ],
+      "bbox_min": [
+        -28.01,
+        -36.33,
+        -5.88
+      ],
+      "bbox_max": [
+        -5.46,
+        -6.17,
+        16.22
+      ],
+      "vertex_count": 458,
+      "triangle_count": 928
+    },
+    {
+      "mesh_name": "roi_242",
+      "roi_id": 242,
+      "brainnetome_name": "Tha_R_8_6",
+      "hemi": "R",
+      "fsqc_volume_facet": "R whol thal",
+      "centroid_ras": [
+        13.18,
+        -24.36,
+        8.66
+      ],
+      "bbox_min": [
+        4.08,
+        -34.82,
+        -3.48
+      ],
+      "bbox_max": [
+        25.79,
+        -5.82,
+        18.25
+      ],
+      "vertex_count": 405,
+      "triangle_count": 826
+    },
+    {
+      "mesh_name": "roi_243",
+      "roi_id": 243,
+      "brainnetome_name": "Tha_L_8_7",
+      "hemi": "L",
+      "fsqc_volume_facet": "L whol thal",
+      "centroid_ras": [
+        -11.94,
+        -22.3,
+        12.3
+      ],
+      "bbox_min": [
+        -28.03,
+        -34.58,
+        -2.03
+      ],
+      "bbox_max": [
+        -2.38,
+        -2.14,
+        19.5
+      ],
+      "vertex_count": 482,
+      "triangle_count": 964
+    },
+    {
+      "mesh_name": "roi_244",
+      "roi_id": 244,
+      "brainnetome_name": "Tha_R_8_7",
+      "hemi": "R",
+      "fsqc_volume_facet": "R whol thal",
+      "centroid_ras": [
+        9.85,
+        -14.6,
+        13.46
+      ],
+      "bbox_min": [
+        4.0,
+        -30.3,
+        0.81
+      ],
+      "bbox_max": [
+        19.88,
+        2.0,
+        18.78
+      ],
+      "vertex_count": 351,
+      "triangle_count": 710
+    },
+    {
+      "mesh_name": "roi_245",
+      "roi_id": 245,
+      "brainnetome_name": "Tha_L_8_8",
+      "hemi": "L",
+      "fsqc_volume_facet": "L whol thal",
+      "centroid_ras": [
+        -11.09,
+        -13.49,
+        2.37
+      ],
+      "bbox_min": [
+        -18.94,
+        -24.25,
+        -6.71
+      ],
+      "bbox_max": [
+        -1.4,
+        -2.07,
+        15.67
+      ],
+      "vertex_count": 513,
+      "triangle_count": 1026
+    },
+    {
+      "mesh_name": "roi_246",
+      "roi_id": 246,
+      "brainnetome_name": "Tha_R_8_8",
+      "hemi": "R",
+      "fsqc_volume_facet": "R whol thal",
+      "centroid_ras": [
+        12.94,
+        -17.46,
+        6.2
+      ],
+      "bbox_min": [
+        4.09,
+        -26.86,
+        -2.59
+      ],
+      "bbox_max": [
+        23.45,
+        -4.43,
+        16.19
+      ],
+      "vertex_count": 496,
+      "triangle_count": 1000
+    }
+  ]
+}

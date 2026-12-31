@@ -1,24 +1,27 @@
-"""Anatomical 3D Brainnetome-246 atlas mapping, GLB orientation, and static asset registry.
+"""Native FreeSurfer fsaverage5 Desikan-Killiany (aparc) + SCGM 3D atlas mapping and asset registry.
 
-Computes and verifies the exact mapping from all 246 ``roi_001``..``roi_246``
-sub-meshes of ``ui/static/gamification/brain_atlas.glb`` (Brainnetome Atlas;
-Fan et al., 2016) to:
+Provides exact 1:1 mapping from the 106 sub-meshes of
+``ui/static/gamification/brain_atlas.glb`` (built reproducibly via
+``scripts/build_dk_atlas_glb.py`` from FreeSurfer ``fsaverage5`` pial surfaces,
+``lh.aparc.annot`` / ``rh.aparc.annot``, and Brainnetome-246 SCGM nuclei) to:
 
     - All 68 ``FS_surface_workflow`` Desikan-Killiany cortical facets in
-      ``pipelines/fsqc/qc.json`` using MNI152 nearest-centroid matching within
-      the same hemisphere (``brainnetome.json`` -> ``dk.scgm82.json``), plus a
-      bilateral-homolog-aware uncovered-facet guarantee so every DK68 facet is
-      covered by >= 1 cortical ROI while strictly preserving hemisphere
-      (``L -> L``, ``R -> R``).
-    - All 36 Brainnetome subcortical (SCGM) ROIs (``roi_211``..``roi_246``) ->
+      ``pipelines/fsqc/qc.json`` with **exact 1:1 correspondence**
+      (``dk_lh_<aparc_name>`` -> ``"L <fsqc_facet>"``,
+      ``dk_rh_<aparc_name>`` -> ``"R <fsqc_facet>"``), plus official FreeSurfer
+      ``aparc.annot`` LUT hex colors (``DK_APARC_COLORS``).
+    - Both medial wall closure meshes (``dk_lh_medialwall``, ``dk_rh_medialwall``)
+      combining ``unknown`` and ``corpuscallosum`` vertices so medial hemisphere
+      views (``lh.pial.right``, ``rh.pial.left``) render with zero holes.
+    - All 36 cerebral subcortical (SCGM) meshes (``roi_211``..``roi_246``) ->
       their exact 14 cerebral subcortical ``FS_volume_workflow`` facets, plus
-      MNI-RAS procedural anchor descriptors for the 7 non-Brainnetome
+      MNI-RAS procedural anchor descriptors for the 7 non-cerebral
       ventral-diencephalic, brainstem, and cerebellar ``FS_volume_workflow``
       facets.
 
 Also exports ``ATLAS_GLB_ORIENTATION`` (verified directly against
-``brain_atlas.glb`` vertex coordinates and FreeSurfer ``fsqc`` montage views)
-and ``STATIC_ASSET_URLS`` (served offline via Streamlit static serving at
+``brain_atlas.glb`` vertex buffers and FreeSurfer ``fsqc`` montage views) and
+``STATIC_ASSET_URLS`` (served offline via Streamlit static serving at
 ``/app/static/gamification/...``).
 """
 
@@ -47,75 +50,51 @@ STATIC_ASSET_URLS: dict[str, str] = {
     "brain_volume_nii": "/app/static/gamification/brain_volume.nii.gz",
     "brainnetome_json": "/app/static/gamification/brainnetome.json",
     "dk_scgm82_json": "/app/static/gamification/dk.scgm82.json",
+    "dk_aparc_manifest_json": "/app/static/gamification/dk_aparc_manifest.json",
 }
 
 STATIC_ASSET_FILES: dict[str, Path] = {key: STATIC_ASSET_DIR / url.rsplit("/", 1)[-1] for key, url in STATIC_ASSET_URLS.items()}
 
-# Exact correspondence between dk.scgm82.json cortical abbreviations (after stripping
-# leading 'l'/'r') and the 68 FS_surface_workflow facet base names in pipelines/fsqc/qc.json.
-_DK_ABBREV_TO_FS_SURFACE_BASE: dict[str, str] = {
-    "BSTS": "banks sts",
-    "cACC": "caudl ACC",
-    "cMFG": "caudl MFG",
-    "CUN": "cuneus cx",
-    "ENT": "entorhinl",
-    "FUS": "fusif gyr",
-    "IPL": "infr pari",
-    "ITG": "infr temp",
-    "iCC": "isth cing",
-    "LOG": "lat occip",
-    "LOF": "lat orbfr",
-    "LING": "lingu gyr",
-    "MOF": "med orbfr",
-    "MTG": "midl temp",
-    "PARH": "parahippo",
-    "paraC": "paracentr",
-    "pOPER": "pars oper",
-    "pORB": "pars orbt",
-    "pTRI": "pars tria",
-    "periCAL": "pericalcr",
-    "postC": "postcentr",
-    "PCC": "post cing",
-    "preC": "precentrl",
-    "PCUN": "precuneus",
-    "rACC": "rostr ACC",
-    "rMFG": "rostr MFG",
-    "SFG": "supr frnt",
-    "SPL": "supr pari",
-    "STG": "supr temp",
-    "SMAR": "supramarg",
-    "FP": "frnt pole",
-    "TP": "temp pole",
-    "TT": "trns temp",
-    "INS": "insula cx",
+# Exact 1:1 correspondence between official FreeSurfer aparc.annot cortical region
+# names (34 per hemisphere) and FS_surface_workflow facet base names in pipelines/fsqc/qc.json.
+DK_APARC_TO_FS_SURFACE_BASE: dict[str, str] = {
+    "bankssts": "banks sts",
+    "caudalanteriorcingulate": "caudl ACC",
+    "caudalmiddlefrontal": "caudl MFG",
+    "cuneus": "cuneus cx",
+    "entorhinal": "entorhinl",
+    "fusiform": "fusif gyr",
+    "inferiorparietal": "infr pari",
+    "inferiortemporal": "infr temp",
+    "isthmuscingulate": "isth cing",
+    "lateraloccipital": "lat occip",
+    "lateralorbitofrontal": "lat orbfr",
+    "lingual": "lingu gyr",
+    "medialorbitofrontal": "med orbfr",
+    "middletemporal": "midl temp",
+    "parahippocampal": "parahippo",
+    "paracentral": "paracentr",
+    "parsopercularis": "pars oper",
+    "parsorbitalis": "pars orbt",
+    "parstriangularis": "pars tria",
+    "pericalcarine": "pericalcr",
+    "postcentral": "postcentr",
+    "posteriorcingulate": "post cing",
+    "precentral": "precentrl",
+    "precuneus": "precuneus",
+    "rostralanteriorcingulate": "rostr ACC",
+    "rostralmiddlefrontal": "rostr MFG",
+    "superiorfrontal": "supr frnt",
+    "superiorparietal": "supr pari",
+    "superiortemporal": "supr temp",
+    "supramarginal": "supramarg",
+    "frontalpole": "frnt pole",
+    "temporalpole": "temp pole",
+    "transversetemporal": "trns temp",
+    "insula": "insula cx",
 }
 
-# Exact correspondence between dk.scgm82.json SCGM abbreviations and FS_volume_workflow bases.
-_DK_SCGM_TO_FS_VOLUME_BASE: dict[str, str] = {
-    "THAL": "whol thal",
-    "PUT": "putamen n",
-    "PALL": "gl pallid",
-    "CAUD": "caudate n",
-    "HIPP": "hippocamp",
-    "AMYG": "whol amyg",
-    "ACCU": "accumbens",
-}
-
-# Official Brainnetome-246 Basal Ganglia subdivisions (Fan et al., 2016, Cerebral Cortex):
-#   BG_*_6_1 = vCa  (ventral caudate)         -> caudate n
-#   BG_*_6_2 = GP   (globus pallidus)         -> gl pallid
-#   BG_*_6_3 = NAC  (nucleus accumbens)       -> accumbens
-#   BG_*_6_4 = vmPu (ventromedial putamen)    -> putamen n
-#   BG_*_6_5 = dCa  (dorsal caudate)          -> caudate n
-#   BG_*_6_6 = dlPu (dorsolateral putamen)    -> putamen n
-_BRAINNETOME_BG_SUBDIVISION_TO_VOLUME_BASE: dict[str, str] = {
-    "6_1": "caudate n",
-    "6_2": "gl pallid",
-    "6_3": "accumbens",
-    "6_4": "putamen n",
-    "6_5": "caudate n",
-    "6_6": "putamen n",
-}
+FS_SURFACE_BASE_TO_DK_APARC: dict[str, str] = {base: aparc for aparc, base in DK_APARC_TO_FS_SURFACE_BASE.items()}
 
 # All 21 canonical FS_volume_workflow facets in pipelines/fsqc/qc.json order.
 FS_VOLUME_21_FACETS: tuple[str, ...] = (
@@ -142,9 +121,9 @@ FS_VOLUME_21_FACETS: tuple[str, ...] = (
     "R cerebl cx",
 )
 
-# The 7 FS_volume_workflow structures outside the cerebral-only Brainnetome-246 GLB,
-# expressed in the exact same MNI152 RAS (mm) coordinate space as brain_atlas.glb so
-# Three.js can render procedural anatomical targets seamlessly beneath the cerebrum.
+# The 7 FS_volume_workflow structures outside the cerebral SCGM subcortical GLB meshes,
+# expressed in the exact same RAS (mm) coordinate space as brain_atlas.glb so Three.js
+# can render procedural anatomical targets seamlessly beneath the cerebrum.
 VOL21_PROCEDURAL_ANCHORS: dict[str, dict[str, Any]] = {
     "L ventrl DC": {
         "mesh_key": "vol_l_ventrl_dc",
@@ -205,20 +184,22 @@ VOL21_PROCEDURAL_ANCHORS: dict[str, dict[str, Any]] = {
 }
 
 # Verified directly from ui/static/gamification/brain_atlas.glb vertex buffers
-# (246 meshes roi_001..roi_246, median centroid agreement 0.87 mm with brainnetome.json
-# MNI152 RAS coordinates) and visual verification against FreeSurfer fsqc screenshots.
+# (106 meshes: 68 FreeSurfer fsaverage5 DK cortical + 2 medial wall + 36 SCGM subcortical)
+# and verified against FreeSurfer fsqc montage views.
 ATLAS_GLB_ORIENTATION: dict[str, Any] = {
-    "coordinate_system": "MNI152_RAS_MM_Z_UP",
-    "node_name_pattern": "roi_{id:03d}",
+    "coordinate_system": "FSAVERAGE5_RAS_MM_Z_UP",
+    "atlas": "desikan_killiany_aparc",
+    "node_name_pattern": "dk_{hemi}_{aparc_name} | dk_{hemi}_medialwall | roi_{id:03d}",
     "root_node_name": "world",
-    "mesh_count": 246,
-    "cortical_mesh_count": 210,
+    "mesh_count": 106,
+    "cortical_mesh_count": 68,
+    "medial_wall_mesh_count": 2,
     "subcortical_mesh_count": 36,
-    "bbox_min": [-70.9649, -106.9481, -51.7356],
-    "bbox_max": [72.6116, 72.9150, 80.3261],
-    "center": [0.8233, -17.0165, 14.2952],
-    "extents": [143.5765, 179.8630, 132.0616],
-    "bounding_radius": 93.5334,
+    "bbox_min": [-68.7888, -104.692, -48.3923],
+    "bbox_max": [69.8464, 69.1561, 79.211],
+    "center": [0.5288, -17.768, 15.4093],
+    "extents": [138.6352, 173.8481, 127.6032],
+    "bounding_radius": 91.7431,
     "raw_glb_axes": {
         "left": [-1.0, 0.0, 0.0],
         "right": [1.0, 0.0, 0.0],
@@ -227,14 +208,14 @@ ATLAS_GLB_ORIENTATION: dict[str, Any] = {
         "superior": [0.0, 0.0, 1.0],
         "inferior": [0.0, 0.0, -1.0],
     },
-    # Applying rotation.x = -pi/2 in Three.js converts MNI-RAS Z-up (x, y, z) to
+    # Applying rotation.x = -pi/2 in Three.js converts RAS Z-up (x, y, z) to
     # right-handed Three.js Y-up (x, z, -y), keeping Left=-X, Right=+X, Superior=+Y,
     # Inferior=-Y, Anterior=-Z, Posterior=+Z without any left/right mirroring.
     "threejs_y_up_transform": {
         "rotation_euler_xyz_rad": [-1.5707963267948966, 0.0, 0.0],
-        "center_after_rotation": [0.8233, 14.2952, 17.0165],
-        "bbox_min_after_rotation": [-70.9649, -51.7356, -72.9150],
-        "bbox_max_after_rotation": [72.6116, 80.3261, 106.9481],
+        "center_after_rotation": [0.5288, 15.4093, 17.768],
+        "bbox_min_after_rotation": [-68.7888, -48.3923, -69.1561],
+        "bbox_max_after_rotation": [69.8464, 79.211, 104.692],
         "axes": {
             "left": [-1.0, 0.0, 0.0],
             "right": [1.0, 0.0, 0.0],
@@ -308,159 +289,92 @@ ATLAS_GLB_ORIENTATION: dict[str, Any] = {
     },
 }
 
-_ROI_NAME_RE = re.compile(r"^(?:roi_)?(\d+)$")
+MEDIAL_WALL_ROI_NAMES: frozenset[str] = frozenset({"dk_lh_medialwall", "dk_rh_medialwall"})
+
+_ROI_NUM_RE = re.compile(r"^(?:roi_)?(\d+)$", re.IGNORECASE)
+_DK_MESH_RE = re.compile(r"^dk_(lh|rh)_([a-z0-9_]+)$", re.IGNORECASE)
 
 
-def normalize_roi_name(roi: int | str) -> str:
-    """Normalize an integer ROI id or ``roi_<id>`` string into canonical ``roi_001``..``roi_246``."""
-    if isinstance(roi, int):
-        roi_id = roi
-    else:
-        match = _ROI_NAME_RE.match(str(roi).strip())
-        if not match:
-            raise ValueError(f"Invalid Brainnetome ROI identifier: {roi!r}")
-        roi_id = int(match.group(1))
-    if not 1 <= roi_id <= 246:
-        raise ValueError(f"Brainnetome ROI id out of range [1, 246]: {roi_id}")
-    return f"roi_{roi_id:03d}"
-
-
-def _euclidean_dist_3d(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
-    """Compute Euclidean distance in mm between two 3D MNI coordinates."""
-    return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
-
-
-def _map_brainnetome_scgm_to_volume_facet(roi_name: str, hemi: HemisphereCode) -> str:
-    """Map a Brainnetome SCGM region label (e.g. ``BG_L_6_3``, ``Tha_R_8_2``) to its exact FS_volume facet."""
-    if roi_name.startswith("Amyg_"):
-        return f"{hemi} whol amyg"
-    if roi_name.startswith("Hipp_"):
-        return f"{hemi} hippocamp"
-    if roi_name.startswith("Tha_"):
-        return f"{hemi} whol thal"
-    if roi_name.startswith("BG_"):
-        parts = roi_name.split("_")
-        sub_key = f"{parts[-2]}_{parts[-1]}"
-        base = _BRAINNETOME_BG_SUBDIVISION_TO_VOLUME_BASE.get(sub_key)
-        if base is not None:
-            return f"{hemi} {base}"
-    raise ValueError(f"Unrecognized Brainnetome SCGM region name: {roi_name!r}")
-
-
-def _compute_atlas_mappings(
-    brainnetome_path: Path | None = None,
-    dk_path: Path | None = None,
+def _load_atlas_mappings(
+    manifest_path: Path | None = None,
 ) -> tuple[
     dict[str, str],
     dict[str, str],
     dict[str, HemisphereCode],
     frozenset[str],
     frozenset[str],
+    dict[str, str],
     dict[str, list[float]],
     dict[str, list[float]],
     dict[str, list[float]],
 ]:
-    """Derive deterministic ROI->DK68, ROI->VOL21, hemisphere, and centroid maps from bundled JSONs."""
-    bn_file = brainnetome_path or STATIC_ASSET_FILES["brainnetome_json"]
-    dk_file = dk_path or STATIC_ASSET_FILES["dk_scgm82_json"]
-
-    with bn_file.open("r", encoding="utf-8") as fh:
-        bn_data = json.load(fh)
-    with dk_file.open("r", encoding="utf-8") as fh:
-        dk_data = json.load(fh)
-
-    bn_regions: list[dict[str, Any]] = sorted(bn_data["regions"], key=lambda r: int(r["id"]))
-    dk_regions: list[dict[str, Any]] = dk_data["regions"]
-
-    dk_cortical_centroids: dict[str, tuple[HemisphereCode, tuple[float, float, float]]] = {}
-    dk_scgm_centroids: dict[str, tuple[float, float, float]] = {}
-
-    for region in dk_regions:
-        hemi: HemisphereCode = "L" if region["hemi"] == "L" else "R"
-        abbr = str(region["name"])[1:]
-        xyz = (float(region["x"]), float(region["y"]), float(region["z"]))
-        if abbr in _DK_ABBREV_TO_FS_SURFACE_BASE:
-            facet = f"{hemi} {_DK_ABBREV_TO_FS_SURFACE_BASE[abbr]}"
-            dk_cortical_centroids[facet] = (hemi, xyz)
-        elif abbr in _DK_SCGM_TO_FS_VOLUME_BASE:
-            vol_facet = f"{hemi} {_DK_SCGM_TO_FS_VOLUME_BASE[abbr]}"
-            dk_scgm_centroids[vol_facet] = xyz
+    """Load exact 1:1 DK-68 cortical, medial-wall, and SCGM-36 mappings from ``dk_aparc_manifest.json``."""
+    path = manifest_path or STATIC_ASSET_FILES["dk_aparc_manifest_json"]
+    with path.open("r", encoding="utf-8") as fh:
+        manifest = json.load(fh)
 
     roi_to_dk68: dict[str, str] = {}
     roi_to_vol21: dict[str, str] = {}
     roi_hemi: dict[str, HemisphereCode] = {}
+    dk_aparc_colors: dict[str, str] = {}
     roi_centroids: dict[str, list[float]] = {}
+    dk68_centroids: dict[str, list[float]] = {}
     cortical_rois: list[str] = []
     subcortical_rois: list[str] = []
 
-    # Step 1: Nearest-centroid matching within the same hemisphere for all 246 ROIs,
-    # plus exact Brainnetome anatomical mapping for the 36 SCGM ROIs.
-    roi_xyz_by_name: dict[str, tuple[float, float, float]] = {}
-    for region in bn_regions:
-        roi_id = int(region["id"])
-        roi_key = f"roi_{roi_id:03d}"
+    # 1. All 68 native FreeSurfer Desikan-Killiany cortical regions (exact 1:1 mapping + official LUT colors).
+    for region in manifest["cortical_regions"]:
+        mesh_name = str(region["mesh_name"])
         hemi: HemisphereCode = "L" if region["hemi"] == "L" else "R"
-        xyz = (float(region["x"]), float(region["y"]), float(region["z"]))
-        roi_hemi[roi_key] = hemi
-        roi_xyz_by_name[roi_key] = xyz
-        roi_centroids[roi_key] = [round(xyz[0], 2), round(xyz[1], 2), round(xyz[2], 2)]
+        facet = str(region["fsqc_facet"])
+        color_hex = str(region["color_hex"]).lower()
+        centroid = [round(float(c), 2) for c in region["centroid_ras"]]
 
-        same_hemi_dk = [(_euclidean_dist_3d(xyz, dk_xyz), facet) for facet, (dk_hemi, dk_xyz) in dk_cortical_centroids.items() if dk_hemi == hemi]
-        same_hemi_dk.sort(key=lambda item: (item[0], item[1]))
-        roi_to_dk68[roi_key] = same_hemi_dk[0][1]
+        cortical_rois.append(mesh_name)
+        roi_to_dk68[mesh_name] = facet
+        roi_hemi[mesh_name] = hemi
+        dk_aparc_colors[facet] = color_hex
+        dk_aparc_colors[mesh_name] = color_hex
+        roi_centroids[mesh_name] = centroid
+        dk68_centroids[facet] = list(centroid)
 
-        if str(region["lobe"]).upper() == "SCGM":
-            subcortical_rois.append(roi_key)
-            roi_to_vol21[roi_key] = _map_brainnetome_scgm_to_volume_facet(str(region["name"]), hemi)
-        else:
-            cortical_rois.append(roi_key)
+    # 2. Both medial wall closure meshes (non-targetable background tissue, zero medial-view holes).
+    for region in manifest["medial_wall_regions"]:
+        mesh_name = str(region["mesh_name"])
+        hemi = "L" if region["hemi"] == "L" else "R"
+        color_hex = str(region["color_hex"]).lower()
+        centroid = [round(float(c), 2) for c in region["centroid_ras"]]
 
-    # Step 2: Guarantee 68/68 cortical coverage without breaking any other facet's coverage.
-    # For any uncovered DK68 facet, select the closest same-hemisphere cortical ROI whose
-    # current facet has >= 2 cortical ROIs, prioritizing a bilateral Brainnetome homolog
-    # whose opposite-hemisphere partner already maps to the mirrored DK68 facet.
-    cortical_counts: dict[str, int] = {facet: 0 for facet in dk_cortical_centroids}
-    for roi_key in cortical_rois:
-        cortical_counts[roi_to_dk68[roi_key]] += 1
+        roi_hemi[mesh_name] = hemi
+        dk_aparc_colors[mesh_name] = color_hex
+        roi_centroids[mesh_name] = centroid
 
-    uncovered = sorted(facet for facet, count in cortical_counts.items() if count == 0)
-    for facet in uncovered:
-        hemi, target_xyz = dk_cortical_centroids[facet]
-        other_hemi: HemisphereCode = "R" if hemi == "L" else "L"
-        mirror_facet = f"{other_hemi} {facet[2:]}"
+    # 3. All 36 anatomical SCGM subcortical meshes (roi_211..roi_246) -> 14 cerebral FS_volume_workflow facets.
+    vol_centroid_accum: dict[str, list[list[float]]] = {}
+    for region in manifest["subcortical_regions"]:
+        mesh_name = str(region["mesh_name"])
+        hemi = "L" if region["hemi"] == "L" else "R"
+        vol_facet = str(region["fsqc_volume_facet"])
+        centroid = [round(float(c), 2) for c in region["centroid_ras"]]
 
-        donors: list[tuple[int, float, str]] = []
-        for roi_key in cortical_rois:
-            if roi_hemi[roi_key] != hemi:
-                continue
-            current_facet = roi_to_dk68[roi_key]
-            if cortical_counts[current_facet] < 2:
-                continue
-            roi_id = int(roi_key.split("_")[1])
-            partner_id = roi_id + 1 if roi_id % 2 == 1 else roi_id - 1
-            partner_key = f"roi_{partner_id:03d}"
-            is_homolog_match = 0 if roi_to_dk68.get(partner_key) == mirror_facet else 1
-            dist_mm = _euclidean_dist_3d(roi_xyz_by_name[roi_key], target_xyz)
-            donors.append((is_homolog_match, dist_mm, roi_key))
+        subcortical_rois.append(mesh_name)
+        roi_to_vol21[mesh_name] = vol_facet
+        roi_hemi[mesh_name] = hemi
+        roi_centroids[mesh_name] = centroid
+        vol_centroid_accum.setdefault(vol_facet, []).append(centroid)
 
-        donors.sort(key=lambda item: (item[0], item[1], item[2]))
-        if donors:
-            chosen_roi = donors[0][2]
-            prev_facet = roi_to_dk68[chosen_roi]
-            roi_to_dk68[chosen_roi] = facet
-            cortical_counts[prev_facet] -= 1
-            cortical_counts[facet] += 1
-
-    dk68_centroids_out: dict[str, list[float]] = {
-        facet: [round(xyz[0], 2), round(xyz[1], 2), round(xyz[2], 2)] for facet, (_, xyz) in sorted(dk_cortical_centroids.items())
-    }
-    vol21_centroids_out: dict[str, list[float]] = {}
+    vol21_centroids: dict[str, list[float]] = {}
     for facet in FS_VOLUME_21_FACETS:
-        if facet in dk_scgm_centroids:
-            xyz = dk_scgm_centroids[facet]
-            vol21_centroids_out[facet] = [round(xyz[0], 2), round(xyz[1], 2), round(xyz[2], 2)]
+        if facet in vol_centroid_accum:
+            pts = vol_centroid_accum[facet]
+            n = float(len(pts))
+            vol21_centroids[facet] = [
+                round(sum(p[0] for p in pts) / n, 2),
+                round(sum(p[1] for p in pts) / n, 2),
+                round(sum(p[2] for p in pts) / n, 2),
+            ]
         elif facet in VOL21_PROCEDURAL_ANCHORS:
-            vol21_centroids_out[facet] = list(VOL21_PROCEDURAL_ANCHORS[facet]["centroid_mni"])
+            vol21_centroids[facet] = list(VOL21_PROCEDURAL_ANCHORS[facet]["centroid_mni"])
 
     return (
         roi_to_dk68,
@@ -468,9 +382,10 @@ def _compute_atlas_mappings(
         roi_hemi,
         frozenset(cortical_rois),
         frozenset(subcortical_rois),
+        dk_aparc_colors,
         roi_centroids,
-        dk68_centroids_out,
-        vol21_centroids_out,
+        dict(sorted(dk68_centroids.items())),
+        vol21_centroids,
     )
 
 
@@ -480,10 +395,11 @@ def _compute_atlas_mappings(
     ROI_HEMI_MAP,
     CORTICAL_ROI_NAMES,
     SUBCORTICAL_ROI_NAMES,
+    DK_APARC_COLORS,
     ROI_CENTROIDS_MNI,
     DK68_CENTROIDS_MNI,
     VOL21_CENTROIDS_MNI,
-) = _compute_atlas_mappings()
+) = _load_atlas_mappings()
 
 
 def _build_reverse_map(mapping: dict[str, str], keys: tuple[str, ...] | None = None) -> dict[str, list[str]]:
@@ -500,8 +416,35 @@ DK68_TO_ROIS_MAP: dict[str, list[str]] = _build_reverse_map(ROI_TO_DK68_MAP)
 VOL21_TO_ROIS_MAP: dict[str, list[str]] = _build_reverse_map(ROI_TO_VOL21_MAP, keys=FS_VOLUME_21_FACETS)
 
 
+def normalize_roi_name(roi: int | str) -> str:
+    """Normalize a FreeSurfer DK mesh name (``dk_{lh,rh}_*``) or numeric/``roi_###`` identifier."""
+    if isinstance(roi, bool):
+        raise ValueError(f"Invalid ROI identifier: {roi!r}")
+    if isinstance(roi, int):
+        if not 1 <= roi <= 246:
+            raise ValueError(f"Numeric ROI id out of range [1, 246]: {roi}")
+        return f"roi_{roi:03d}"
+
+    raw = str(roi).strip()
+    dk_match = _DK_MESH_RE.match(raw)
+    if dk_match:
+        canonical = f"dk_{dk_match.group(1).lower()}_{dk_match.group(2).lower()}"
+        if canonical in CORTICAL_ROI_NAMES or canonical in MEDIAL_WALL_ROI_NAMES:
+            return canonical
+        raise ValueError(f"Unknown FreeSurfer Desikan-Killiany mesh identifier: {roi!r}")
+
+    num_match = _ROI_NUM_RE.match(raw)
+    if num_match:
+        roi_id = int(num_match.group(1))
+        if not 1 <= roi_id <= 246:
+            raise ValueError(f"Numeric ROI id out of range [1, 246]: {roi_id}")
+        return f"roi_{roi_id:03d}"
+
+    raise ValueError(f"Invalid brain atlas ROI identifier: {roi!r}")
+
+
 def parse_glb_bounds(glb_path: Path | None = None) -> dict[str, Any]:
-    """Parse a binary glTF 2.0 (`.glb`) directly with ``struct``/``json`` and return node names and bounds."""
+    """Parse a binary glTF 2.0 (``.glb``) directly with ``struct``/``json`` and return node names and bounds."""
     path = glb_path or STATIC_ASSET_FILES["brain_atlas_glb"]
     with path.open("rb") as fh:
         header = fh.read(12)
@@ -583,12 +526,15 @@ def parse_glb_bounds(glb_path: Path | None = None) -> dict[str, Any]:
 
 
 def build_atlas_mapping_payload() -> dict[str, Any]:
-    """Return a JSON-serializable atlas bundle payload for the 3D Cortex Range frontend."""
+    """Return a JSON-serializable native FreeSurfer DK-68 + SCGM-36 atlas bundle payload."""
     return {
-        "atlas": "brainnetome_246",
-        "roi_count": len(ROI_TO_DK68_MAP),
+        "atlas": "desikan_killiany_aparc",
+        "atlas_label": "FreeSurfer Desikan-Killiany (aparc)",
+        "roi_count": len(CORTICAL_ROI_NAMES) + len(SUBCORTICAL_ROI_NAMES),
         "cortical_roi_count": len(CORTICAL_ROI_NAMES),
         "subcortical_roi_count": len(SUBCORTICAL_ROI_NAMES),
+        "medial_wall_rois": sorted(MEDIAL_WALL_ROI_NAMES),
+        "dk_aparc_colors": dict(DK_APARC_COLORS),
         "asset_urls": dict(STATIC_ASSET_URLS),
         "orientation": copy.deepcopy(ATLAS_GLB_ORIENTATION),
         "roi_to_dk68": dict(ROI_TO_DK68_MAP),
@@ -597,6 +543,7 @@ def build_atlas_mapping_payload() -> dict[str, Any]:
         "vol21_to_rois": {k: list(v) for k, v in VOL21_TO_ROIS_MAP.items()},
         "vol21_procedural_anchors": copy.deepcopy(VOL21_PROCEDURAL_ANCHORS),
         "roi_hemi": dict(ROI_HEMI_MAP),
+        "cortical_rois": sorted(CORTICAL_ROI_NAMES),
         "subcortical_rois": sorted(SUBCORTICAL_ROI_NAMES),
         "roi_centroids_mni": {k: list(v) for k, v in ROI_CENTROIDS_MNI.items()},
         "dk68_centroids_mni": {k: list(v) for k, v in DK68_CENTROIDS_MNI.items()},
