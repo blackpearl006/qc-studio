@@ -1,4 +1,4 @@
-"""Cohesive asset modules and viewport controller assembly for Cortex Range FPS."""
+"""Cohesive asset modules and CS2/Nolan FPS viewport controller assembly for Cortex Range."""
 
 from __future__ import annotations
 
@@ -27,70 +27,135 @@ VIEWPORT_CONTROLLER_JS = """\
 const INSTANCE_MAP = new WeakMap();
 let actionSeq = 0;
 
-const CAM_ANGLES = {
-  lateral: { yaw: -1.35, pitch: 0.10 },
-  medial: { yaw: 1.52, pitch: 0.08 },
-  superior: { yaw: 0.0, pitch: 1.38 },
-  inferior: { yaw: 0.0, pitch: -1.34 },
-};
-const CAM_ORDER = ["lateral", "medial", "superior", "inferior"];
-const HEMI_ORDER = ["dual", "lh", "rh"];
 const HEAVY_IDS = ["bazooka", "tank", "torpedo", "f35"];
+const VIEW_ORDER = ["Overview", "lh.pial.left", "lh.pial.right", "rh.pial.left", "rh.pial.right"];
+const HEMI_CYCLE = [["L", "R"], ["L"], ["R"]];
 
-const LOBE_CAMERA = {
-  all: { yaw: -1.35, pitch: 0.10, zoom: 1.0, panX: 0, panY: 0 },
-  frontal: { yaw: -0.78, pitch: 0.18, zoom: 1.48, panX: -0.18, panY: -0.06 },
-  temporal: { yaw: -1.52, pitch: -0.10, zoom: 1.52, panX: 0.02, panY: 0.18 },
-  parietal: { yaw: -1.72, pitch: 0.44, zoom: 1.48, panX: 0.12, panY: -0.18 },
-  occipital: { yaw: -2.55, pitch: 0.04, zoom: 1.52, panX: 0.16, panY: 0.04 },
-};
+// ---------- Local Metallic AR500 Steel Target Audio Extension ----------
+function createRangeFoley(initialMuted = false) {
+  const base = createFoleySynth(initialMuted);
+  let steelCtx = null;
 
-// ---------- Main Stateful Viewport Controller ----------
+  function ensureSteelCtx() {
+    if (base.isMuted()) return null;
+    if (!steelCtx) {
+      const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!Ctor) return null;
+      try {
+        steelCtx = new Ctor();
+      } catch (_err) {
+        return null;
+      }
+    }
+    if (steelCtx && steelCtx.state === "suspended" && typeof steelCtx.resume === "function") {
+      try {
+        const res = steelCtx.resume();
+        if (res && typeof res.catch === "function") res.catch(() => {});
+      } catch (_err) {
+        // Ignore prior to gesture.
+      }
+    }
+    return steelCtx;
+  }
+
+  function playSteelRing(freqs, dur, gainPeak) {
+    const ac = ensureSteelCtx();
+    if (!ac) return;
+    const now = ac.currentTime;
+    for (let i = 0; i < freqs.length; i += 1) {
+      const osc = ac.createOscillator();
+      osc.type = i === 0 ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(freqs[i], now);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.96, now + dur);
+      const g = ac.createGain();
+      const amp = gainPeak / (1 + i * 0.55);
+      g.gain.setValueAtTime(amp, now);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+      osc.connect(g);
+      g.connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+  }
+
+  function play(cue, nonViolent = false) {
+    if (cue === "steelPrev") {
+      // Crisp AR500 steel PING!
+      playSteelRing([1480, 2960, 4120], 0.34, 0.20);
+      return;
+    }
+    if (cue === "steelNext") {
+      // Resonant AR500 confirmation CLANG!
+      playSteelRing([860, 1720, 2580, 3440], 0.44, 0.24);
+      return;
+    }
+    if (cue === "steelUndo") {
+      // High overhead steel gong TINK!
+      playSteelRing([2280, 4560], 0.24, 0.16);
+      return;
+    }
+    if (cue === "steelLocked") {
+      playSteelRing([210, 320], 0.12, 0.12);
+      return;
+    }
+    base.play(cue, nonViolent);
+  }
+
+  function destroy() {
+    base.destroy();
+    if (steelCtx && typeof steelCtx.close === "function") {
+      try {
+        const res = steelCtx.close();
+        if (res && typeof res.catch === "function") res.catch(() => {});
+      } catch (_err) {
+        // Ignore.
+      }
+    }
+    steelCtx = null;
+  }
+
+  return {
+    play,
+    setMuted: (v) => base.setMuted(v),
+    isMuted: () => base.isMuted(),
+    destroy,
+  };
+}
+
+// ---------- Main Stateful CS2 / Nolan FPS Firing Range Controller ----------
 function createController(parentElement, setTriggerValue) {
   const q = (sel) => parentElement.querySelector(`[data-el="${sel}"]`);
-  const shellEl = q("shell") || parentElement;
   const stage = q("stage");
+  const nvCanvas = q("nv-canvas");
   const glCanvas = q("gl-canvas");
   const fbCanvas = q("fb-canvas");
   const hudCanvas = q("hud-canvas");
+
   const statusPill = q("status-pill");
   const statusText = q("status-text");
   const coinsPill = q("coins-pill");
+  const viewTag = q("view-tag");
   const calibPill = q("calib-pill");
-  const streakPill = q("streak-pill");
-  const muteBtn = q("mute-btn");
-  const camGroup = q("cam-group");
-  const hemiGroup = q("hemi-group");
-  const lobeGroup = q("lobe-group");
-  const lobeSelect = q("lobe-select");
-  const modeTag = q("mode-tag");
-  const atlasBtn = q("atlas-btn");
-  const xrayBtn = q("xray-btn");
-  const rifleBtn = q("rifle-btn");
-  const scopeBtn = q("scope-btn");
-  const engineBadge = q("engine-badge");
+  const menuBtn = q("menu-btn");
+  const menuDrawer = q("menu-drawer");
+  const targetLockEl = q("target-lock");
   const sentinelBanner = q("sentinel-banner");
   const micToast = q("mic-toast");
-  const stageHint = q("stage-hint");
+  const aimCue = q("aim-cue");
   const weaponRow = q("weapon-row");
   const heavyRow = q("heavy-row");
-  const chipsEl = q("chips");
-  const dwellFill = q("dwell-fill");
-  const dwellLabel = q("dwell-label");
   const pttBtn = q("ptt-btn");
+  const muteBtn = q("mute-btn");
   const undoBtn = q("undo-btn");
-  const confirmBtn = q("confirm-btn");
+  const xrayBtn = q("xray-btn");
+  const chipsEl = q("chips");
+  const sensSlider = q("sens-slider");
+  const sensVal = q("sens-val");
+  const engineBadge = q("engine-badge");
 
   const hudCtx = hudCanvas ? hudCanvas.getContext("2d") : null;
   const fbCtx = fbCanvas ? fbCanvas.getContext("2d") : null;
-  const foley = createFoleySynth();
-
-  let glRenderer = glCanvas ? createWebGLBrainRenderer(glCanvas) : null;
-  let useFallback2D = !glRenderer;
-  if (useFallback2D && glCanvas && fbCanvas) {
-    glCanvas.hidden = true;
-    fbCanvas.hidden = false;
-  }
+  const foley = createRangeFoley(false);
 
   const state = {
     pageToken: "",
@@ -100,6 +165,7 @@ function createController(parentElement, setTriggerValue) {
     targets: [],
     scale: ["PASS", "FAIL", "UNCERTAIN"],
     weapons: [],
+    atlas: null,
     policy: "standard",
     equippedWeaponId: "rifle",
     rifleVariant: "m15",
@@ -110,54 +176,53 @@ function createController(parentElement, setTriggerValue) {
     undoDepth: 0,
     pageConfirmed: false,
     dwellRequiredSec: 1.5,
+    dwellProgress: 1.0,
+    dwellArmed: true,
     pageEnteredAtMs: Date.now(),
     muted: false,
     reducedMotion: false,
     motionPaused: false,
-    panelRatio: 0.42,
-    camPreset: "lateral",
-    hemiMode: "dual",
-    lobeFocus: "all",
-    cam: { yaw: -1.35, pitch: 0.10, zoom: 1.0, panX: 0, panY: 0 },
-    targetCam: { yaw: -1.35, pitch: 0.10, zoom: 1.0, panX: 0, panY: 0 },
-    scoped: false,
-    atlasVivid: false,
+    panelRatio: 0.45,
+    mouseSensitivity: 1.0,
+    rendererMode: "three", // "three" | "niivue"
+    shadingMode: "clinical", // "clinical" | "dk_atlas"
+    viewSyncMode: "sync", // "sync" | explicit view key
+    activeViewKey: "Overview",
+    visibleHemispheres: ["L", "R"],
+    brainTargetRot: { rx: 0.4386, ry: 2.3562 },
     xrayManual: false,
     xrayActive: false,
-    cursorX: 200,
-    cursorY: 180,
-    hoveredIdx: -1,
+    // True FPS Camera & ADS state
+    fpsYaw: 0.0,
+    fpsPitch: 0.0,
+    lookVelX: 0.0,
+    lookVelY: 0.0,
+    pointerLocked: false,
+    pointerLockFallback: false,
+    adsHeld: false,
+    adsToggled: false,
+    adsDownMs: 0,
+    adsBlend: 0.0,
+    sniperZoom: 3.5,
+    holdBreath: false,
+    menuOpen: false,
+    // Target lock & VFX state
+    hoveredHit: null,
     hoveredTarget: null,
-    lhSamples: [],
-    rhSamples: [],
-    parcelTable: buildParcelVoronoiTable([], "single_core"),
-    droneHits: [],
-    parcelStates: new Float32Array(72),
-    domeColor: new Float32Array([0.08, 0.78, 0.54]),
-    rippleFlat: new Float32Array(32),
-    ripples: [],
-    decalFlat: new Float32Array(80),
-    decalColorFlat: new Float32Array(60),
-    decals: [],
-    tracers: [],
-    particles: [],
-    floatingTexts: [],
-    lastMuzzlePos: [280, 260],
-    recoil: 0,
-    shake: 0,
-    muzzleFlash: 0,
-    shatter: 0,
+    hoveredRangeAction: null,
+    hoveredDistance: 4.1,
+    recoil: 0.0,
+    shake: 0.0,
+    muzzleFlash: 0.0,
+    shatter: 0.0,
     shatterImpulse: { active: false, age: 0, peakSec: 0.45, totalSec: 1.12 },
-    scanWaveY: -2.5,
-    scanWaveActive: false,
-    heavyFx: null,
-    hitMarker: { age: 9, x: 0, y: 0, color: "#ef4444" },
-    hasInteracted: false,
+    hitMarker: { age: 9, color: "#ef4444" },
+    floatingTexts: [],
+    // Walkie-Talkie state
     isRecording: false,
-    recElapsedSec: 0,
-    walkieLift: 0,
+    recElapsedSec: 0.0,
     vuHistory: new Float32Array(14),
-    timeSec: 0,
+    timeSec: 0.0,
     lastSentinelSeq: 0,
     lastUndoSyncMs: 0,
     bannerTimer: null,
@@ -165,11 +230,22 @@ function createController(parentElement, setTriggerValue) {
   };
 
   let currentTriggerFn = setTriggerValue;
+  let threeEngine = null;
+  let threeBooting = false;
+  let useFallback2D = true;
+  let niivueBridge = null;
+  let tabObserver = null;
+  let resizeObserver = null;
   let rafId = null;
   let lastFrameMs = performance.now();
   let unmountTimer = null;
-  let dragInfo = null;
-  let lastMeshKey = "";
+  let lastTargetKey = "";
+
+  // Initial Fallback 2D visibility until Three.js finishes booting
+  if (glCanvas && fbCanvas) {
+    glCanvas.hidden = true;
+    fbCanvas.hidden = false;
+  }
 
   const recorder = createWalkieTalkieRecorder({
     maxDurationSec: 60,
@@ -197,17 +273,11 @@ function createController(parentElement, setTriggerValue) {
       const isPermOrBlocked =
         !detail ||
         /permission|denied|notallowed|notfound|secure|unsupported|unavailable|microphone/i.test(detail);
-      showMicToast(isPermOrBlocked ? "🎙️ Mic blocked — use Voice Note box" : detail);
+      showMicToast(isPermOrBlocked ? "🎙️ Mic blocked — use Manual Rating & Notes box" : detail);
       syncControlsDom();
       wakeRender();
     },
   });
-
-  function markInteracted() {
-    if (state.hasInteracted) return;
-    state.hasInteracted = true;
-    if (stageHint) stageHint.classList.add("is-faded");
-  }
 
   function showMicToast(msg) {
     if (!micToast) return;
@@ -216,21 +286,7 @@ function createController(parentElement, setTriggerValue) {
     if (state.micToastTimer) clearTimeout(state.micToastTimer);
     state.micToastTimer = setTimeout(() => {
       micToast.hidden = true;
-    }, 5200);
-  }
-
-  function updateEngineBadge() {
-    if (!engineBadge) return;
-    engineBadge.textContent = useFallback2D ? "Canvas 2D PBR" : "WebGL2 PBR";
-    engineBadge.classList.toggle("is-fallback", useFallback2D);
-  }
-
-  function switchToFallback2D() {
-    useFallback2D = true;
-    if (glCanvas) glCanvas.hidden = true;
-    if (fbCanvas) fbCanvas.hidden = false;
-    updateEngineBadge();
-    wakeRender();
+    }, 4400);
   }
 
   function currentDwellElapsedSec() {
@@ -248,14 +304,12 @@ function createController(parentElement, setTriggerValue) {
     return out;
   }
 
-  function isDwellSatisfied() {
-    return state.dwellRequiredSec <= 0.01 || currentDwellElapsedSec() >= state.dwellRequiredSec || flaggedEntries().length > 0 || state.pageConfirmed;
-  }
-
-  function getViewportWidth() {
-    const stageW = stage ? stage.getBoundingClientRect().width || stage.clientWidth : 0;
-    const shellW = shellEl ? shellEl.clientWidth : 0;
-    return Math.max(1, Math.round(stageW || shellW || 420));
+  function updateDwellMetrics() {
+    const elapsed = currentDwellElapsedSec();
+    const req = state.dwellRequiredSec;
+    const flagged = flaggedEntries();
+    state.dwellArmed = req <= 0.01 || elapsed >= req || flagged.length > 0 || state.pageConfirmed;
+    state.dwellProgress = state.dwellArmed ? 1.0 : clamp(elapsed / Math.max(0.01, req), 0, 1);
   }
 
   function emitPluginAction(actionPayload) {
@@ -275,87 +329,278 @@ function createController(parentElement, setTriggerValue) {
   }
 
   function getWeaponById(id) {
-    return state.weapons.find((w) => w.weapon_id === id) || state.weapons[0] || {
-      weapon_id: "rifle",
-      weapon_class: "rifle",
-      display_name: "Tactical Rifle",
-      default_verdict: "FAIL",
-      default_confidence: "high",
-      default_precision: "standard",
-      default_target_scope: "region_or_facet",
-      accent: "#ef4444",
-    };
+    return (
+      state.weapons.find((w) => w.weapon_id === id) ||
+      state.weapons[0] || {
+        weapon_id: "rifle",
+        weapon_class: "rifle",
+        display_name: "M4A1-S",
+        default_verdict: "FAIL",
+        default_confidence: "high",
+        default_precision: "standard",
+        default_target_scope: "region_or_facet",
+        accent: "#ef4444",
+      }
+    );
   }
 
-  function syncParcelUniforms() {
-    state.parcelStates.fill(0);
-    const flagged = flaggedEntries();
-    if (state.targetMode === "surface_68" && state.parcelTable && state.parcelTable.count > 0) {
-      for (let slot = 0; slot < state.parcelTable.count; slot += 1) {
-        const entry = state.parcelTable.entries[slot];
-        const lhIdx = entry.lhTargetIdx;
-        const rhIdx = entry.rhTargetIdx;
-        if (lhIdx >= 0 && lhIdx < state.targets.length) {
-          const val = state.ratingsMap[state.targets[lhIdx].target_id];
-          if (val === "FAIL") state.parcelStates[slot] = 3.0;
-          else if (val === "UNCERTAIN") state.parcelStates[slot] = 2.0;
-          else if (lhIdx === state.hoveredIdx) state.parcelStates[slot] = 1.0;
-          else if (state.pageConfirmed) state.parcelStates[slot] = 4.0;
-        }
-        if (rhIdx >= 0 && rhIdx < state.targets.length) {
-          const val = state.ratingsMap[state.targets[rhIdx].target_id];
-          if (val === "FAIL") state.parcelStates[34 + slot] = 3.0;
-          else if (val === "UNCERTAIN") state.parcelStates[34 + slot] = 2.0;
-          else if (rhIdx === state.hoveredIdx) state.parcelStates[34 + slot] = 1.0;
-          else if (state.pageConfirmed) state.parcelStates[34 + slot] = 4.0;
-        }
-      }
-    } else {
-      for (let i = 0; i < Math.min(72, state.targets.length); i += 1) {
-        const t = state.targets[i];
-        const val = state.ratingsMap[t.target_id];
-        if (val === "FAIL") state.parcelStates[i] = 3.0;
-        else if (val === "UNCERTAIN") state.parcelStates[i] = 2.0;
-        else if (i === state.hoveredIdx) state.parcelStates[i] = 1.0;
-        else if (state.pageConfirmed) state.parcelStates[i] = 4.0;
+  function isAdsActive() {
+    return Boolean(state.adsHeld || state.adsToggled);
+  }
+
+  function updateXrayState() {
+    const sniperScoped = state.equippedWeaponId === "sniper" && isAdsActive();
+    state.xrayActive = state.targetMode === "volume_21" && (state.xrayManual || sniperScoped);
+  }
+
+  function applyAnatomicalView(viewKey) {
+    const orientation = state.atlas && state.atlas.orientation ? state.atlas.orientation : null;
+    const rot = computeBrainRotationForView(viewKey, orientation);
+    state.activeViewKey = rot.viewKey;
+    state.visibleHemispheres = rot.visibleHemispheres;
+    state.brainTargetRot = { rx: rot.rx, ry: rot.ry };
+    if (viewTag) viewTag.textContent = rot.tag;
+    if (niivueBridge && state.rendererMode === "niivue") {
+      niivueBridge.setView(rot.niivue.azimuth, rot.niivue.elevation);
+    }
+    wakeRender();
+  }
+
+  // ---------- Smart Left-Tab View Sync (0ms, Zero Streamlit Rerun) ----------
+  function syncFromDocumentTabs(clickedText = "", force = false) {
+    if (state.viewSyncMode !== "sync") return;
+    if (clickedText) {
+      const resolved = resolveMontageTabView(clickedText);
+      if (resolved && (force || resolved !== state.activeViewKey)) {
+        applyAnatomicalView(resolved);
+        return;
       }
     }
+    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") {
+      if (force) applyAnatomicalView(state.activeViewKey);
+      return;
+    }
+    const selectedTabs = document.querySelectorAll('[role="tab"][aria-selected="true"]');
+    for (const tab of selectedTabs) {
+      const resolved = resolveMontageTabView(tab.textContent || "");
+      if (resolved) {
+        if (force || resolved !== state.activeViewKey) applyAnatomicalView(resolved);
+        return;
+      }
+    }
+    if (force) applyAnatomicalView(state.activeViewKey);
+  }
 
-    const hasFail = flagged.some((e) => e.rating === "FAIL");
-    const hasUnc = flagged.some((e) => e.rating === "UNCERTAIN");
-    if (hasFail) {
-      state.domeColor.set([0.94, 0.25, 0.28]);
-    } else if (hasUnc) {
-      state.domeColor.set([0.96, 0.65, 0.14]);
+  function onDocumentTabClick(e) {
+    if (state.viewSyncMode !== "sync") return;
+    const target = e && e.target;
+    const tabNode = target && typeof target.closest === "function" ? target.closest('[role="tab"]') : null;
+    if (tabNode) {
+      syncFromDocumentTabs(tabNode.textContent || "");
+    }
+  }
+
+  function startTabObserver() {
+    if (tabObserver || typeof document === "undefined") return;
+    document.addEventListener?.("click", onDocumentTabClick, true);
+    if (typeof MutationObserver === "function" && document.body) {
+      tabObserver = new MutationObserver(() => {
+        syncFromDocumentTabs();
+      });
+      try {
+        tabObserver.observe(document.body, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ["aria-selected"],
+        });
+      } catch (_err) {
+        tabObserver = null;
+      }
+    }
+    syncFromDocumentTabs();
+  }
+
+  function stopTabObserver() {
+    if (typeof document !== "undefined") {
+      document.removeEventListener?.("click", onDocumentTabClick, true);
+    }
+    if (tabObserver) {
+      try {
+        tabObserver.disconnect();
+      } catch (_err) {
+        // Ignore.
+      }
+      tabObserver = null;
+    }
+  }
+
+  // ---------- Async Boot of Offline Three.js 0.169 + Brainnetome-246 GLB ----------
+  function ensureThreeBooted() {
+    if (threeEngine || threeBooting || !glCanvas) return;
+    const urls = (state.atlas && state.atlas.asset_urls) || DEFAULT_ASSET_URLS;
+    threeBooting = true;
+    loadThreeBundle(urls)
+      .then(({ THREE, GLTFLoader }) => {
+        const eng = createThreeRangeEngine(THREE, GLTFLoader, glCanvas, state.atlas);
+        if (!eng) {
+          useFallback2D = true;
+          updateEngineBadge();
+          return;
+        }
+        threeEngine = eng;
+        useFallback2D = false;
+        glCanvas.hidden = false;
+        if (fbCanvas) fbCanvas.hidden = true;
+        eng.rebuildOrbitTargets(state.targets, state.targetMode);
+        updateEngineBadge();
+        wakeRender();
+        eng.glbLoadPromise.then(() => {
+          updateEngineBadge();
+          wakeRender();
+        });
+      })
+      .catch(() => {
+        useFallback2D = true;
+        if (glCanvas) glCanvas.hidden = true;
+        if (fbCanvas) fbCanvas.hidden = false;
+        updateEngineBadge();
+      })
+      .finally(() => {
+        threeBooting = false;
+      });
+  }
+
+  async function setRendererMode(mode) {
+    const next = mode === "niivue" ? "niivue" : "three";
+    state.rendererMode = next;
+    if (next === "niivue" && nvCanvas) {
+      nvCanvas.hidden = false;
+      if (!niivueBridge) {
+        const urls = (state.atlas && state.atlas.asset_urls) || DEFAULT_ASSET_URLS;
+        niivueBridge = createNiiVueBridge(nvCanvas, urls);
+      }
+      const ok = await niivueBridge.ensureLoaded();
+      if (ok) {
+        const rot = computeBrainRotationForView(state.activeViewKey, state.atlas && state.atlas.orientation);
+        niivueBridge.setView(rot.niivue.azimuth, rot.niivue.elevation);
+      } else {
+        showMicToast("NiiVue 3D unavailable — staying on 3D Brain Mesh");
+        state.rendererMode = "three";
+        nvCanvas.hidden = true;
+      }
+    } else if (nvCanvas) {
+      nvCanvas.hidden = true;
+    }
+    updateEngineBadge();
+    syncControlsDom();
+    wakeRender();
+  }
+
+  function updateEngineBadge() {
+    if (!engineBadge) return;
+    if (state.rendererMode === "niivue" && niivueBridge && niivueBridge.isLoaded()) {
+      engineBadge.textContent = "NiiVue 3D · Volumetric";
+      engineBadge.classList.remove("is-fallback");
+    } else if (!useFallback2D && threeEngine) {
+      engineBadge.textContent = threeEngine.isGlbLoaded()
+        ? "Three.js 0.169 · Brainnetome 246"
+        : "Three.js 0.169 · Loading Atlas...";
+      engineBadge.classList.remove("is-fallback");
     } else {
-      state.domeColor.set([0.08, 0.80, 0.56]);
+      engineBadge.textContent = "Canvas 2D Fallback";
+      engineBadge.classList.add("is-fallback");
     }
   }
 
   function shortWeaponLabel(weaponId) {
     const nv = state.policy === "non_violent";
     if (nv) {
-      const mapNv = {
-        pistol: "Probe",
-        rifle: "Laser",
-        sniper: "Loupe",
-        bazooka: "Mag Pod",
-        tank: "Cryo",
-        torpedo: "Sonic",
-        f35: "Orbital",
-      };
-      return mapNv[weaponId] || weaponId;
+      return (
+        {
+          pistol: "Probe",
+          rifle: "Beam",
+          sniper: "Loupe",
+          bazooka: "Mag Pod",
+          tank: "Cryo",
+          torpedo: "Sonic",
+          f35: "Orbital",
+        }[weaponId] || weaponId
+      );
     }
-    const mapStd = {
-      pistol: "Pistol",
-      rifle: "M15/AK",
-      sniper: "Sniper",
-      bazooka: "Bazooka",
-      tank: "Tank",
-      torpedo: "Torpedo",
-      f35: "F-35",
-    };
-    return mapStd[weaponId] || weaponId;
+    if (weaponId === "rifle") return state.rifleVariant === "ak47" ? "AK-47" : "M4A1-S";
+    return (
+      {
+        pistol: "Pistol",
+        sniper: "AWP",
+        bazooka: "RPG-7",
+        tank: "Tank",
+        torpedo: "Torpedo",
+        f35: "F-35",
+      }[weaponId] || weaponId
+    );
+  }
+
+  function setMenuOpen(nextOpen) {
+    state.menuOpen = Boolean(nextOpen);
+    if (state.menuOpen) {
+      state.adsHeld = false;
+      state.adsToggled = false;
+      updateXrayState();
+      if (typeof document !== "undefined" && document.pointerLockElement && typeof document.exitPointerLock === "function") {
+        try {
+          document.exitPointerLock();
+        } catch (_err) {
+          // Ignore.
+        }
+      }
+    }
+    if (menuDrawer) menuDrawer.hidden = !state.menuOpen;
+    if (menuBtn) {
+      menuBtn.classList.toggle("is-open", state.menuOpen);
+      menuBtn.setAttribute("aria-expanded", state.menuOpen ? "true" : "false");
+    }
+    syncAimCue();
+    wakeRender();
+  }
+
+  function syncAimCue() {
+    if (!aimCue) return;
+    const hide = state.pointerLocked || state.menuOpen || isAdsActive();
+    aimCue.classList.toggle("is-hidden", hide);
+    if (!hide) {
+      aimCue.textContent = state.pointerLockFallback
+        ? "AIM WITH MOUSE · LMB FIRE · RMB ADS · TAB MENU"
+        : "CLICK RANGE TO AIM · RMB ADS · ESC EXIT · TAB MENU";
+    }
+  }
+
+  function syncTargetLockDom() {
+    if (!targetLockEl) return;
+    if (state.hoveredRangeAction) {
+      const spec = STEEL_TARGETS_SPEC[state.hoveredRangeAction];
+      let text = spec ? spec.lockLabel : "";
+      if (state.hoveredRangeAction === "next" && !state.dwellArmed) {
+        const rem = Math.max(0.1, state.dwellRequiredSec - currentDwellElapsedSec()).toFixed(1);
+        text = `⏳ NEXT ▶ (INSPECT ${rem}s)`;
+      } else if (state.hoveredRangeAction === "next" && flaggedEntries().length > 0) {
+        text = `CONFIRM ${flaggedEntries().length} FLAGGED & NEXT ▶`;
+      }
+      targetLockEl.textContent = text;
+      targetLockEl.className = `cr-target-lock ${state.hoveredRangeAction === "prev" ? "is-steel-prev" : "is-steel"}`;
+      targetLockEl.hidden = false;
+      return;
+    }
+    if (state.hoveredTarget) {
+      const t = state.hoveredTarget;
+      const rating = state.ratingsMap[t.target_id];
+      const title = formatTargetCalloutTitle(t, " · ");
+      targetLockEl.textContent = rating ? `${title} [${rating}]` : title;
+      targetLockEl.className = `cr-target-lock${rating === "FAIL" ? " is-fail" : rating === "UNCERTAIN" ? " is-uncertain" : ""}`;
+      targetLockEl.hidden = false;
+      return;
+    }
+    targetLockEl.hidden = true;
   }
 
   function syncControlsDom() {
@@ -367,88 +612,42 @@ function createController(parentElement, setTriggerValue) {
       statusPill.classList.remove("is-clear", "is-uncertain", "is-fail", "is-confirmed");
       if (hasFail) {
         statusPill.classList.add("is-fail");
-        statusText.textContent = `FAIL (${flagged.length})`;
-        statusPill.title = `DEFECTS FLAGGED (${flagged.length})`;
+        statusText.textContent = `${flagged.length} FLAGGED`;
       } else if (hasUnc) {
         statusPill.classList.add("is-uncertain");
-        statusText.textContent = `UNCERTAIN (${flagged.length})`;
-        statusPill.title = `UNCERTAIN FLAGGED (${flagged.length})`;
+        statusText.textContent = `${flagged.length} FLAGGED`;
       } else if (state.pageConfirmed) {
         statusPill.classList.add("is-confirmed");
         statusText.textContent = "CONFIRMED";
-        statusPill.title = "CONFIRMED ALL CLEAR (PASS)";
       } else {
         statusPill.classList.add("is-clear");
         statusText.textContent = "ALL CLEAR";
-        statusPill.title = "ALL CLEAR (PASS) — Pending Confirm";
       }
     }
 
-    const isDroneMode = state.targetMode === "preproc_drones";
-    if (muteBtn) muteBtn.textContent = state.muted ? "🔇" : "🔊";
-    if (camGroup) camGroup.hidden = isDroneMode;
-    if (hemiGroup) hemiGroup.hidden = !(state.targetMode === "surface_68" || state.targetMode === "volume_21");
-    // Hide Lobe selector in volume_21, preproc_drones, single_core, and generic_multi (surface_68 only).
-    if (lobeGroup) lobeGroup.hidden = state.targetMode !== "surface_68";
-    if (lobeSelect && lobeSelect.value !== state.lobeFocus) lobeSelect.value = state.lobeFocus;
-    if (modeTag) {
-      modeTag.hidden = !isDroneMode;
-      modeTag.textContent = `${state.targets.length} Artifact Drones · Orbit`;
-    }
-    if (atlasBtn) {
-      atlasBtn.hidden = state.targetMode !== "surface_68";
-      atlasBtn.classList.toggle("is-active", Boolean(state.atlasVivid));
-      atlasBtn.setAttribute("aria-pressed", state.atlasVivid ? "true" : "false");
-      atlasBtn.title = state.atlasVivid
-        ? "Atlas: Vivid FreeSurfer Desikan-Killiany colors (click for realistic wet pial)"
-        : "Atlas: Realistic wet pial cortex (click for vivid FreeSurfer DK colors)";
-    }
-    if (xrayBtn) {
-      xrayBtn.hidden = state.targetMode !== "volume_21";
-      xrayBtn.classList.toggle("is-active", state.xrayActive);
-    }
-    if (rifleBtn) {
-      rifleBtn.hidden = !(state.equippedWeaponId === "rifle" && state.policy === "standard");
-      rifleBtn.textContent = state.rifleVariant === "ak47" ? "AK-47" : "M15";
-    }
-    if (scopeBtn) scopeBtn.classList.toggle("is-active", state.scoped);
-    if (stage) stage.classList.toggle("is-scoped", state.scoped);
-
-    for (const btn of parentElement.querySelectorAll("[data-ratio]")) {
-      const r = Number(btn.getAttribute("data-ratio"));
-      btn.classList.toggle("is-active", Math.abs(r - state.panelRatio) < 0.025);
-    }
-    for (const btn of parentElement.querySelectorAll("[data-cam]")) {
-      btn.classList.toggle("is-active", btn.getAttribute("data-cam") === state.camPreset);
-    }
-    for (const btn of parentElement.querySelectorAll("[data-hemi]")) {
-      btn.classList.toggle("is-active", btn.getAttribute("data-hemi") === state.hemiMode);
+    if (stage) {
+      stage.classList.toggle("is-locked", state.pointerLocked);
+      stage.classList.toggle("is-scoped", state.equippedWeaponId === "sniper" && isAdsActive());
     }
 
     if (weaponRow) {
       const heavySpec = getWeaponById(state.heavyWeaponId);
-      const rifleRole = state.policy === "standard" ? `FAIL · ${state.rifleVariant === "ak47" ? "AK" : "M15"}` : "FAIL · High";
       const slots = [
-        { slot: "1", weapon: getWeaponById("pistol"), label: shortWeaponLabel("pistol"), role: state.pistolMapsTo },
-        { slot: "2", weapon: getWeaponById("rifle"), label: shortWeaponLabel("rifle"), role: rifleRole },
-        { slot: "3", weapon: getWeaponById("sniper"), label: shortWeaponLabel("sniper"), role: "Pinpoint" },
-        { slot: "4", weapon: heavySpec, label: state.policy === "non_violent" ? "Sweep" : "Heavy", role: "All-Fail" },
+        { slot: "1", id: "pistol", label: shortWeaponLabel("pistol"), accent: "#f59e0b" },
+        { slot: "2", id: "rifle", label: shortWeaponLabel("rifle"), accent: "#ef4444" },
+        { slot: "3", id: "sniper", label: shortWeaponLabel("sniper"), accent: "#38bdf8" },
+        { slot: "4", id: state.heavyWeaponId, label: shortWeaponLabel(state.heavyWeaponId), accent: heavySpec.accent || "#f97316" },
       ];
       weaponRow.innerHTML = "";
-      for (const item of slots) {
-        const w = item.weapon;
-        const equipped =
-          item.slot === "4"
-            ? HEAVY_IDS.includes(state.equippedWeaponId)
-            : state.equippedWeaponId === w.weapon_id;
+      for (const s of slots) {
+        const equipped = s.slot === "4" ? HEAVY_IDS.includes(state.equippedWeaponId) : state.equippedWeaponId === s.id;
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = `cr-weapon-btn${equipped ? " is-equipped" : ""}`;
-        btn.style.setProperty("--accent", w.accent || "#38bdf8");
-        btn.setAttribute("data-equip", item.slot === "4" ? state.heavyWeaponId : w.weapon_id);
-        btn.title = `${w.display_name} (${item.role})`;
-        btn.innerHTML = `<span class="cr-weapon-top"><span class="cr-weapon-slot">[${item.slot}]</span><span class="cr-weapon-name"></span></span><span class="cr-weapon-role">${item.role}</span>`;
-        btn.querySelector(".cr-weapon-name").textContent = item.label;
+        btn.className = `cr-weapon-slot-btn${equipped ? " is-equipped" : ""}`;
+        btn.style.setProperty("--accent", s.accent);
+        btn.setAttribute("data-equip", s.id);
+        btn.innerHTML = `<span class="cr-slot-num">${s.slot}</span><span class="cr-weapon-name"></span>`;
+        btn.querySelector(".cr-weapon-name").textContent = s.label;
         weaponRow.appendChild(btn);
       }
     }
@@ -456,352 +655,202 @@ function createController(parentElement, setTriggerValue) {
     if (heavyRow) {
       heavyRow.innerHTML = "";
       for (const hId of HEAVY_IDS) {
-        const hw = getWeaponById(hId);
         const btn = document.createElement("button");
         btn.type = "button";
-        const active = state.heavyWeaponId === hId && HEAVY_IDS.includes(state.equippedWeaponId);
-        btn.className = `cr-heavy-pill${active ? " is-active" : ""}`;
+        btn.className = `cr-seg-btn${state.heavyWeaponId === hId ? " is-active" : ""}`;
         btn.setAttribute("data-heavy", hId);
-        btn.title = hw.display_name;
         btn.textContent = shortWeaponLabel(hId);
         heavyRow.appendChild(btn);
       }
     }
+
+    for (const btn of parentElement.querySelectorAll("[data-rifle]")) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-rifle") === state.rifleVariant);
+    }
+    for (const btn of parentElement.querySelectorAll("[data-renderer]")) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-renderer") === state.rendererMode);
+    }
+    for (const btn of parentElement.querySelectorAll("[data-shading]")) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-shading") === state.shadingMode);
+    }
+    for (const btn of parentElement.querySelectorAll("[data-view]")) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-view") === state.viewSyncMode);
+    }
+    for (const btn of parentElement.querySelectorAll("[data-policy]")) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-policy") === state.policy);
+    }
+    for (const btn of parentElement.querySelectorAll("[data-ratio]")) {
+      const r = Number(btn.getAttribute("data-ratio"));
+      btn.classList.toggle("is-active", Math.abs(r - state.panelRatio) < 0.03);
+    }
+
+    if (xrayBtn) {
+      xrayBtn.hidden = state.targetMode !== "volume_21";
+      xrayBtn.classList.toggle("is-active", state.xrayActive);
+      xrayBtn.textContent = `Glass-Cortex X-Ray: ${state.xrayActive ? "ON" : "OFF"}`;
+    }
+    if (muteBtn) {
+      muteBtn.textContent = state.muted ? "🔇 Audio: MUTED" : "🔊 Audio: ON";
+    }
+    if (undoBtn) {
+      const hasUndo = state.localUndoStack.length > 0 || state.undoDepth > 0 || flagged.length > 0;
+      undoBtn.disabled = !hasUndo;
+    }
+    if (pttBtn) {
+      pttBtn.classList.toggle("is-recording", state.isRecording);
+      pttBtn.textContent = state.isRecording ? `● ${state.recElapsedSec.toFixed(1)}s` : "📻 T";
+    }
+    if (sensSlider) sensSlider.value = String(state.mouseSensitivity);
+    if (sensVal) sensVal.textContent = `${state.mouseSensitivity.toFixed(1)}×`;
 
     if (chipsEl) {
       chipsEl.innerHTML = "";
       if (!flagged.length) {
         const empty = document.createElement("span");
         empty.className = "cr-chip-empty";
-        empty.textContent = "🟢 Intact scan — 0 flagged regions (Default PASS)";
+        empty.textContent = "0 flagged (Default PASS)";
         chipsEl.appendChild(empty);
       } else {
         for (const item of flagged.slice(0, 14)) {
           const chip = document.createElement("span");
           chip.className = `cr-chip${item.rating === "UNCERTAIN" ? " is-uncertain" : ""}`;
-          const labelSpan = document.createElement("span");
-          labelSpan.textContent = `${item.target.target_id} (${item.rating})`;
+          const lbl = document.createElement("span");
+          lbl.textContent = `${item.target.target_id} (${item.rating})`;
           const xBtn = document.createElement("button");
           xBtn.type = "button";
           xBtn.className = "cr-chip-x";
           xBtn.textContent = "×";
-          xBtn.title = `Clear ${item.target.target_id}`;
           xBtn.setAttribute("data-clear-target", item.target.target_id);
-          chip.appendChild(labelSpan);
+          chip.appendChild(lbl);
           chip.appendChild(xBtn);
           chipsEl.appendChild(chip);
         }
-        if (flagged.length > 14) {
-          const more = document.createElement("span");
-          more.className = "cr-chip";
-          more.textContent = `+${flagged.length - 14} more`;
-          chipsEl.appendChild(more);
-        }
       }
     }
 
-    if (pttBtn) {
-      pttBtn.classList.toggle("is-recording", state.isRecording);
-      pttBtn.textContent = state.isRecording ? `● REC ${state.recElapsedSec.toFixed(1)}s` : "📻 PTT [T]";
-    }
-    if (undoBtn) {
-      const hasUndo = state.localUndoStack.length > 0 || state.undoDepth > 0 || flagged.length > 0;
-      undoBtn.disabled = !hasUndo;
-    }
-
-    updateDwellDom();
-  }
-
-  function updateDwellDom() {
-    const elapsed = currentDwellElapsedSec();
-    const req = state.dwellRequiredSec;
-    const flagged = flaggedEntries();
-    const armed = isDwellSatisfied();
-    const pct = req <= 0.01 ? 100 : clamp((elapsed / req) * 100, 0, 100);
-    const viewW = getViewportWidth();
-    const isNarrow = viewW < 395 || state.panelRatio <= 0.38;
-    if (shellEl && shellEl.classList) {
-      shellEl.classList.toggle("is-compact", viewW < 360);
-    }
-
-    if (dwellFill) {
-      dwellFill.style.width = `${armed ? 100 : pct.toFixed(1)}%`;
-      dwellFill.classList.toggle("is-armed", armed);
-    }
-    if (dwellLabel) {
-      dwellLabel.classList.toggle("is-armed", armed);
-      if (flagged.length > 0) {
-        dwellLabel.textContent = `${flagged.length} Flagged · Ready`;
-      } else if (armed) {
-        dwellLabel.textContent = req <= 0.01 ? "Revisit · Armed" : "Dwell OK · Armed";
-      } else {
-        dwellLabel.textContent = `Inspect ${elapsed.toFixed(1)}s / ${req.toFixed(1)}s`;
-      }
-    }
-    if (confirmBtn) {
-      confirmBtn.classList.toggle("is-waiting", !armed);
-      confirmBtn.classList.toggle("is-flagged", flagged.length > 0);
-      if (flagged.length > 0) {
-        confirmBtn.textContent = isNarrow ? "✅ CONFIRM FLAGGED ↵" : "✅ CONFIRM FLAGGED & NEXT ↵";
-      } else if (armed) {
-        confirmBtn.textContent = isNarrow ? "✅ CONFIRM CLEAR ↵" : "✅ CONFIRM ALL CLEAR & NEXT ↵";
-      } else {
-        const rem = Math.max(0, req - elapsed).toFixed(1);
-        confirmBtn.textContent = isNarrow ? `⏳ WAIT (${rem}s)...` : `⏳ INSPECTING (${rem}s)...`;
-      }
-    }
+    syncAimCue();
+    syncTargetLockDom();
   }
 
   function equipWeapon(weaponId, syncPref = true) {
-    const prevWeapon = state.equippedWeaponId;
-    if (HEAVY_IDS.includes(weaponId)) {
-      state.heavyWeaponId = weaponId;
-    }
+    const prev = state.equippedWeaponId;
+    if (HEAVY_IDS.includes(weaponId)) state.heavyWeaponId = weaponId;
     state.equippedWeaponId = weaponId;
-    if (weaponId !== "sniper" && state.scoped) {
-      state.scoped = false;
-      updateXrayState();
-    }
-    if (syncPref && weaponId !== prevWeapon) {
+    if (weaponId !== "sniper") state.holdBreath = false;
+    updateXrayState();
+    if (syncPref && weaponId !== prev) {
       emitPluginAction({ action_type: "update_plugin_pref", key: "equipped_weapon_id", value: weaponId });
     }
     syncControlsDom();
     wakeRender();
   }
 
-  function updateXrayState() {
-    state.xrayActive = state.targetMode === "volume_21" && (state.xrayManual || state.scoped);
+  function spawnFloatingText(text, color) {
+    state.floatingTexts.push({ text, color, age: 0, life: 0.92 });
+    if (state.floatingTexts.length > 5) state.floatingTexts.shift();
   }
 
-  function setScoped(nextScoped) {
-    const val = Boolean(nextScoped);
-    if (val === state.scoped) return;
-    state.scoped = val;
-    if (val && state.equippedWeaponId !== "sniper") {
-      state.equippedWeaponId = "sniper";
-      emitPluginAction({ action_type: "update_plugin_pref", key: "equipped_weapon_id", value: "sniper" });
-    }
-    updateXrayState();
-    foley.play("scope", state.policy === "non_violent");
-    syncControlsDom();
-    wakeRender();
-  }
-
-  function setCameraPreset(preset) {
-    if (!CAM_ANGLES[preset]) return;
-    state.camPreset = preset;
-    state.lobeFocus = "all";
-    state.hoveredIdx = -1;
-    state.hoveredTarget = null;
-    let targetYaw = CAM_ANGLES[preset].yaw;
-    if (preset === "medial") {
-      if (state.hemiMode === "dual" && state.targetMode === "surface_68") {
-        state.hemiMode = "lh";
-      }
-      targetYaw = state.hemiMode === "rh" ? -1.52 : 1.52;
-    } else if (preset === "lateral") {
-      targetYaw = state.hemiMode === "rh" ? 1.35 : -1.35;
-    }
-    state.targetCam.yaw = targetYaw;
-    state.targetCam.pitch = CAM_ANGLES[preset].pitch;
-    state.targetCam.zoom = 1.0;
-    state.targetCam.panX = 0;
-    state.targetCam.panY = 0;
-    syncControlsDom();
-    wakeRender();
-  }
-
-  function setLobeFocus(lobe) {
-    const cfg = LOBE_CAMERA[lobe] || LOBE_CAMERA.all;
-    state.lobeFocus = lobe;
-    state.hoveredIdx = -1;
-    state.hoveredTarget = null;
-    state.targetCam = { ...cfg };
-    syncControlsDom();
-    wakeRender();
-  }
-
-  function pickTargetAt(px, py, mats, width, height) {
-    if (!state.targets.length) return { idx: -1, target: null, hitPos3: [0, 0, 0] };
-
-    if (state.targetMode === "preproc_drones" || state.targetMode === "generic_multi") {
-      let best = null;
-      for (let i = 0; i < state.targets.length; i += 1) {
-        const t = state.targets[i];
-        const pos3 =
-          state.targetMode === "preproc_drones"
-            ? computeDrone3DPos(t, state.timeSec, state.reducedMotion)
-            : t.pos || [1.2, 0, 0];
-        const pr = projectPoint3D(pos3, mats, width, height);
-        const r = clamp(pr.scalePx * 0.14, 15, 28) * 1.28;
-        const d = Math.hypot(px - pr.sx, py - pr.sy);
-        if (d <= r && (!best || pr.depth < best.depth)) {
-          best = { idx: i, target: t, hitPos3: pos3, depth: pr.depth };
-        }
-      }
-      return best || { idx: -1, target: null, hitPos3: [0, 0, 0] };
-    }
-
-    if (state.targetMode === "volume_21") {
-      let best = null;
-      for (let i = 0; i < state.targets.length; i += 1) {
-        const t = state.targets[i];
-        if (state.hemiMode === "lh" && t.hemisphere === "R") continue;
-        if (state.hemiMode === "rh" && t.hemisphere === "L") continue;
-        const pos = t.pos || [0, 0, 0];
-        const pr = projectPoint3D(pos, mats, width, height);
-        const rPx = clamp(pr.scalePx * (state.xrayActive ? 0.16 : 0.13), 10, 28);
-        const d = Math.hypot(px - pr.sx, py - pr.sy);
-        if (d <= rPx && (!best || pr.depth < best.depth)) {
-          best = { idx: i, target: t, hitPos3: pos, depth: pr.depth };
-        }
-      }
-      return best || { idx: -1, target: null, hitPos3: [0, 0, 0] };
-    }
-
-    if (state.targetMode === "surface_68") {
-      const pools = [];
-      if (state.hemiMode !== "rh") pools.push(state.lhSamples);
-      if (state.hemiMode !== "lh") pools.push(state.rhSamples);
-      let best = null;
-      const pickRad = state.scoped ? 18 : 24;
-      for (const samples of pools) {
-        for (let i = 0; i < samples.length; i += 1) {
-          const s = samples[i];
-          if (state.hemiMode === "dual" && s.isMedial) continue;
-          const rn = rotateNormal3D(s.norm, mats.rotMat);
-          if (rn[2] <= 0.02) continue;
-          const pr = projectPoint3D(s.pos, mats, width, height);
-          const vp = pr.viewPos;
-          const vLen = Math.hypot(vp[0], vp[1], vp[2]) || 1.0;
-          const ndotv = (rn[0] * -vp[0] + rn[1] * -vp[1] + rn[2] * -vp[2]) / vLen;
-          if (ndotv <= 0.08) continue;
-          const d = Math.hypot(px - pr.sx, py - pr.sy);
-          if (d <= pickRad) {
-            const score = pr.depth * 26 + d * 0.45;
-            if (!best || score < best.score) {
-              best = { sample: s, score, depth: pr.depth };
-            }
-          }
-        }
-      }
-      if (!best) return { idx: -1, target: null, hitPos3: [0, 0, 0] };
-      // Evaluate the EXACT SAME 34-centroid Voronoi metric as FRAG_SHADER_SRC for 1:1 hover/highlight/click match!
-      const voronoiHit = evaluateCorticalVoronoi(best.sample.pos, best.sample.medialVal, state.parcelTable);
-      return {
-        idx: voronoiHit.targetIdx,
-        target: state.targets[voronoiHit.targetIdx] || null,
-        hitPos3: best.sample.pos,
-        depth: best.depth,
-      };
-    }
-
-    const cPr = projectPoint3D([0, 0, 0], mats, width, height);
-    const d = Math.hypot(px - cPr.sx, py - cPr.sy);
-    if (d <= cPr.scalePx * 0.96) {
-      return {
-        idx: 0,
-        target: state.targets[0],
-        hitPos3: [((px - cPr.sx) / Math.max(1, cPr.scalePx)) * 0.85, -((py - cPr.sy) / Math.max(1, cPr.scalePx)) * 0.85, 0.48],
-      };
-    }
-    return { idx: -1, target: null, hitPos3: [0, 0, 0] };
-  }
-
-  function addDecalAndRipple(pos3, rating) {
-    const col = rating === "UNCERTAIN" ? [0.96, 0.65, 0.14] : [0.95, 0.24, 0.28];
-    state.ripples.push({ pos: pos3, age: 0.001 });
-    if (state.ripples.length > 8) state.ripples.shift();
-    state.decals.push({ pos: pos3, rad: 0.12, color: col });
-    if (state.decals.length > 20) state.decals.shift();
-  }
-
-  function spawnParticles(sx, sy, color, count, spawnCasing = false) {
-    if (state.reducedMotion) return;
-    for (let i = 0; i < count; i += 1) {
-      const ang = Math.random() * Math.PI * 2;
-      const spd = 45 + Math.random() * 165;
-      state.particles.push({
-        x: sx,
-        y: sy,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 35,
-        age: 0,
-        life: 0.28 + Math.random() * 0.35,
-        color,
-        w: 2 + Math.random() * 3.5,
-        h: 2 + Math.random() * 3.5,
-      });
-    }
-    if (spawnCasing && stage) {
-      const rect = stage.getBoundingClientRect();
-      state.particles.push({
-        x: rect.width * 0.76,
-        y: rect.height * 0.78,
-        vx: 72 + Math.random() * 58,
-        vy: -145 - Math.random() * 50,
-        age: 0,
-        life: 0.62,
-        color: state.policy === "non_violent" ? "#7dd3fc" : "#eab308",
-        w: 7.5,
-        h: 3.0,
-        isCasing: true,
-        rot: Math.random() * Math.PI,
-        vrot: 14 + Math.random() * 14,
-      });
-    }
-  }
-
-  function spawnFloatingText(sx, sy, text, color) {
-    state.floatingTexts.push({ x: sx, y: sy, text, color, age: 0, life: 0.95 });
-    if (state.floatingTexts.length > 6) state.floatingTexts.shift();
-  }
-
-  function fireEquippedWeapon(px, py) {
-    if (!stage) return;
-    markInteracted();
+  function evaluateCenterHit() {
+    if (!stage) return null;
     const rect = stage.getBoundingClientRect();
-    const width = Math.max(1, rect.width);
-    const height = Math.max(1, rect.height);
-    const shakeMag = state.reducedMotion ? 0 : state.shake * 0.06;
-    const renderCam =
-      shakeMag > 0.001
-        ? {
-            ...state.cam,
-            panX: (state.cam.panX || 0) + (Math.random() * 2 - 1) * shakeMag,
-            panY: (state.cam.panY || 0) + (Math.random() * 2 - 1) * shakeMag,
-          }
-        : state.cam;
-    const mats = buildCameraMatrices(renderCam, width, height, state.targetMode);
+    const w = Math.max(1, rect.width || stage.clientWidth || 420);
+    const h = Math.max(1, rect.height || stage.clientHeight || 600);
+    const hit = !useFallback2D && threeEngine ? threeEngine.raycastCenter(state) : raycastCenterFallback2D(state, w, h);
+    state.hoveredHit = hit;
+    state.hoveredTarget = hit && hit.hitKind === "brain_target" ? hit.target : null;
+    state.hoveredRangeAction = hit && hit.hitKind === "steel_target" ? hit.rangeAction : null;
+    state.hoveredDistance = hit && hit.distance ? hit.distance : 4.1;
+    syncTargetLockDom();
+    return hit;
+  }
+
+  // ---------- Center-Reticle Firing (ALWAYS down center crosshair — NEVER cursor coordinates!) ----------
+  function fireCenterReticle() {
+    updateDwellMetrics();
     const weapon = getWeaponById(state.equippedWeaponId);
     const isHeavy = weapon.weapon_class === "heavy_bulk";
-    const mz = state.scoped ? [width * 0.5, height * 0.92] : state.lastMuzzlePos || [width * 0.70, height * 0.78];
+    const nv = state.policy === "non_violent";
+    const hit = evaluateCenterHit();
 
-    const picked = pickTargetAt(px, py, mats, width, height);
-    if (!isHeavy && !picked.target) {
-      state.recoil = 0.55;
-      state.muzzleFlash = 0.7;
-      foley.play(weapon.weapon_id, state.policy === "non_violent");
-      state.tracers.push({ x0: mz[0], y0: mz[1], x1: px, y1: py, age: 0, life: 0.14, color: weapon.accent });
+    // Instant punchy CS2 recoil, flash, casing, smoke
+    state.recoil = isHeavy ? 1.0 : weapon.weapon_id === "sniper" ? 0.95 : weapon.weapon_id === "rifle" ? 0.65 : 0.45;
+    state.shake = state.reducedMotion ? 0 : isHeavy ? 1.0 : weapon.weapon_id === "sniper" ? 0.48 : 0.18;
+    state.muzzleFlash = 1.0;
+
+    if (!useFallback2D && threeEngine && !state.reducedMotion) {
+      const muzzlePos = threeEngine.getWorldMuzzlePos();
+      threeEngine.spawnMuzzleSmoke3D(muzzlePos);
+      if (!isHeavy) threeEngine.spawnBrassCasing3D(nv);
+      if (hit && hit.point && !isHeavy) {
+        threeEngine.spawnTracer3D(muzzlePos, hit.point, nv ? "#38bdf8" : "#fde047");
+      }
+    }
+
+    // 1. Diegetic Shootable AR500 Steel Range Targets (◀ PREV, NEXT ▶, ↺ UNDO)
+    if (hit && hit.hitKind === "steel_target") {
+      const action = hit.rangeAction;
+      foley.play(weapon.weapon_id, nv);
+      if (action === "prev") {
+        if (threeEngine) threeEngine.triggerSteelImpact("prev", state);
+        foley.play("steelPrev", nv);
+        state.hitMarker = { age: 0, color: "#facc15" };
+        spawnFloatingText("◀ PREV SUBJECT", "#fef08a");
+        emitPluginAction({
+          action_type: "commit_and_navigate",
+          direction: "previous",
+          explicit_all_clear: false,
+          confidence: "high",
+          target_scope: "single_task",
+        });
+      } else if (action === "next") {
+        if (!state.dwellArmed) {
+          foley.play("steelLocked", nv);
+          const rem = Math.max(0.1, state.dwellRequiredSec - currentDwellElapsedSec()).toFixed(1);
+          spawnFloatingText(`INSPECT ${rem}s`, "#f59e0b");
+          showMicToast(`Inspect scan ${rem}s more before shooting NEXT ▶`);
+        } else {
+          if (threeEngine) threeEngine.triggerSteelImpact("next", state);
+          foley.play("steelNext", nv);
+          const flagged = flaggedEntries();
+          if (flagged.length === 0) foley.play("allClear", nv);
+          state.hitMarker = { age: 0, color: "#34d399" };
+          spawnFloatingText(flagged.length ? "CONFIRMED · NEXT ▶" : "ALL CLEAR · NEXT ▶", "#6ee7b7");
+          emitPluginAction({
+            action_type: "commit_and_navigate",
+            direction: "next",
+            explicit_all_clear: flagged.length === 0,
+            confidence: flagged.length === 0 ? "explicit_pass" : "high",
+            target_scope: "single_task",
+          });
+        }
+      } else if (action === "undo") {
+        if (threeEngine) threeEngine.triggerSteelImpact("undo", state);
+        foley.play("steelUndo", nv);
+        state.hitMarker = { age: 0, color: "#38bdf8" };
+        undoLastShot({ emitAction: true });
+      }
+      syncControlsDom();
       wakeRender();
       return;
     }
 
-    const verdict = weapon.default_verdict === "UNCERTAIN" && state.scale.includes("UNCERTAIN")
-      ? "UNCERTAIN"
-      : state.scale.includes("FAIL")
-        ? "FAIL"
-        : state.scale[state.scale.length - 1] || "FAIL";
-
-    state.recoil = isHeavy ? 1.0 : weapon.weapon_id === "sniper" ? 0.92 : weapon.weapon_id === "rifle" ? 0.68 : 0.48;
-    state.shake = state.reducedMotion ? 0 : isHeavy ? 1.0 : weapon.weapon_id === "sniper" ? 0.50 : weapon.weapon_id === "rifle" ? 0.24 : 0.14;
-    state.muzzleFlash = 1.0;
-    state.hitMarker = { age: 0, x: px, y: py, color: weapon.accent || "#ef4444" };
-    state.tracers.push({ x0: mz[0], y0: mz[1], x1: px, y1: py, age: 0, life: isHeavy ? 0.30 : 0.18, color: weapon.accent || "#ef4444" });
-    spawnParticles(px, py, weapon.accent || "#ef4444", isHeavy ? 28 : 14, !isHeavy);
-    foley.play(weapon.weapon_id, state.policy === "non_violent");
+    // 2. Heavy Ordnance (RPG-7 / Tank / Torpedo / F-35 -> All-Fail Bulk Action!)
+    const verdict =
+      weapon.default_verdict === "UNCERTAIN" && state.scale.includes("UNCERTAIN")
+        ? "UNCERTAIN"
+        : state.scale.includes("FAIL")
+          ? "FAIL"
+          : state.scale[state.scale.length - 1] || "FAIL";
 
     if (isHeavy) {
+      foley.play(weapon.weapon_id, nv);
+      state.hitMarker = { age: 0, color: weapon.accent || "#f97316" };
+      if (!useFallback2D && threeEngine) {
+        const muzzlePos = threeEngine.getWorldMuzzlePos();
+        const targetVec = new threeEngine.THREE.Vector3(RANGE_BRAIN_CENTER[0], RANGE_BRAIN_CENTER[1], RANGE_BRAIN_CENTER[2]);
+        threeEngine.spawnHeavyOrdnance3D(weapon.weapon_id, muzzlePos, targetVec, nv);
+      }
+
       const prevMap = { ...state.ratingsMap };
       for (const t of state.targets) {
         state.ratingsMap[t.target_id] = verdict;
@@ -814,15 +863,7 @@ function createController(parentElement, setTriggerValue) {
         peakSec: state.reducedMotion ? 0.22 : 0.45,
         totalSec: state.reducedMotion ? 0.55 : 1.12,
       };
-      state.heavyFx = {
-        weaponId: weapon.weapon_id,
-        age: 0,
-        duration: weapon.weapon_id === "f35" ? 1.05 : 0.74,
-        tx: width * 0.5,
-        ty: height * 0.48,
-      };
-      addDecalAndRipple([0, 0, 0.5], verdict);
-      spawnFloatingText(width * 0.5, height * 0.44, `ALL REGIONS · ${verdict}`, verdict === "FAIL" ? "#fca5a5" : "#fde68a");
+      spawnFloatingText(`ALL REGIONS · ${verdict}`, "#fca5a5");
 
       if (state.targetMode === "single_core") {
         emitPluginAction({
@@ -846,63 +887,74 @@ function createController(parentElement, setTriggerValue) {
           target_scope: "whole_brain_bulk",
         });
       }
-    } else {
-      const target = picked.target;
-      const prevVal = state.ratingsMap[target.target_id] ?? null;
-      state.ratingsMap[target.target_id] = verdict;
-      state.localUndoStack.push({ type: "single", targetId: target.target_id, prevVal });
-      state.pageConfirmed = true;
-      addDecalAndRipple(picked.hitPos3, verdict);
-      const hitTag = state.targetMode === "single_core" ? verdict : `${target.target_id} · ${verdict}`;
-      spawnFloatingText(px, py, hitTag, verdict === "UNCERTAIN" ? "#fcd34d" : "#fca5a5");
-
-      if (state.targetMode === "single_core") {
-        emitPluginAction({
-          action_type: "set_rating",
-          qc_task: state.qcTask,
-          rating: verdict,
-          weapon_class: weapon.weapon_class,
-          confidence: weapon.default_confidence,
-          precision: state.scoped ? "pinpoint" : weapon.default_precision,
-          target_scope: "single_task",
-        });
-      } else {
-        emitPluginAction({
-          action_type: "flag_region",
-          qc_task: state.qcTask,
-          target_id: target.target_id,
-          rating: verdict,
-          undo: false,
-          weapon_class: weapon.weapon_class,
-          confidence: weapon.default_confidence,
-          precision: state.scoped || weapon.weapon_class === "sniper" ? "pinpoint" : weapon.default_precision,
-          target_scope: state.scoped || weapon.weapon_class === "sniper" ? "pinpoint_facet" : "region_or_facet",
-        });
-      }
+      syncControlsDom();
+      wakeRender();
+      return;
     }
 
-    syncParcelUniforms();
+    // 3. Small Arms (Pistol / M4A1-S / AK-47 / AWP Sniper)
+    foley.play(weapon.weapon_id, nv);
+    if (!hit || !hit.target) {
+      wakeRender();
+      return;
+    }
+
+    const target = hit.target;
+    const prevVal = state.ratingsMap[target.target_id] ?? null;
+    state.ratingsMap[target.target_id] = verdict;
+    state.localUndoStack.push({ type: "single", targetId: target.target_id, prevVal });
+    state.pageConfirmed = true;
+    state.hitMarker = { age: 0, color: verdict === "UNCERTAIN" ? "#f59e0b" : "#ef4444" };
+
+    if (!useFallback2D && threeEngine && hit.point) {
+      threeEngine.spawnSparks3D(hit.point, hit.normal, verdict === "UNCERTAIN" ? "#f59e0b" : "#ef4444", state.reducedMotion ? 4 : 12);
+      threeEngine.spawnBrainDecal3D(hit.point, hit.normal, verdict, nv);
+    }
+
+    const hitTag = state.targetMode === "single_core" ? verdict : `${target.target_id} · ${verdict}`;
+    spawnFloatingText(hitTag, verdict === "UNCERTAIN" ? "#fcd34d" : "#fca5a5");
+
+    const isPinpoint = weapon.weapon_class === "sniper" || isAdsActive();
+    if (state.targetMode === "single_core") {
+      emitPluginAction({
+        action_type: "set_rating",
+        qc_task: state.qcTask,
+        rating: verdict,
+        weapon_class: weapon.weapon_class,
+        confidence: weapon.default_confidence,
+        precision: isPinpoint ? "pinpoint" : weapon.default_precision,
+        target_scope: "single_task",
+      });
+    } else {
+      emitPluginAction({
+        action_type: "flag_region",
+        qc_task: state.qcTask,
+        target_id: target.target_id,
+        rating: verdict,
+        undo: false,
+        weapon_class: weapon.weapon_class,
+        confidence: weapon.default_confidence,
+        precision: isPinpoint ? "pinpoint" : weapon.default_precision,
+        target_scope: isPinpoint ? "pinpoint_facet" : "region_or_facet",
+      });
+    }
+
     syncControlsDom();
     wakeRender();
   }
 
   function triggerUndoVisualFeedback(undoneLabel = "", isBulk = false) {
-    // Reverse-gravity magnetic reassembly: stop outward expansion and smoothly pull fragments back to 0.
     state.shatterImpulse.active = false;
     if (state.reducedMotion) {
       state.shatter = 0.0;
     } else if (state.shatter > 0.02) {
-      state.shatter = Math.min(state.shatter, 0.65);
+      state.shatter = Math.min(state.shatter, 0.62);
     } else if (isBulk) {
-      state.shatter = 0.34;
+      state.shatter = 0.30;
     }
-    if (state.decals.length > 0) state.decals.pop();
+    if (threeEngine) threeEngine.popLastDecal3D();
     foley.play("undo", state.policy === "non_violent");
-    const rect = stage ? stage.getBoundingClientRect() : { width: 420, height: 375 };
-    const w = Math.max(1, rect.width || 420);
-    const h = Math.max(1, rect.height || 375);
-    const label = undoneLabel ? `↩ UNDO_LAST_SHOT · ${undoneLabel}` : "↩ UNDO_LAST_SHOT";
-    spawnFloatingText(w * 0.5, h * 0.42, label, "#7dd3fc");
+    spawnFloatingText(undoneLabel ? `↺ UNDO_LAST_SHOT · ${undoneLabel}` : "↺ UNDO_LAST_SHOT", "#7dd3fc");
     state.lastUndoSyncMs = Date.now();
   }
 
@@ -920,18 +972,13 @@ function createController(parentElement, setTriggerValue) {
       precision: "standard",
       target_scope: state.targetMode === "single_core" ? "single_task" : "region_or_facet",
     });
-    syncParcelUniforms();
     syncControlsDom();
     wakeRender();
   }
 
   function undoLastShot({ emitAction = true } = {}) {
     const flaggedBefore = flaggedEntries();
-    const hasUndo =
-      state.localUndoStack.length > 0 ||
-      flaggedBefore.length > 0 ||
-      state.decals.length > 0 ||
-      state.undoDepth > 0;
+    const hasUndo = state.localUndoStack.length > 0 || flaggedBefore.length > 0 || state.undoDepth > 0;
     if (!hasUndo) return false;
 
     const entry = state.localUndoStack.pop();
@@ -994,33 +1041,9 @@ function createController(parentElement, setTriggerValue) {
     }
 
     if (flaggedEntries().length === 0) state.pageConfirmed = false;
-    syncParcelUniforms();
     syncControlsDom();
     wakeRender();
     return true;
-  }
-
-  function triggerConfirmNext() {
-    if (!isDwellSatisfied()) {
-      const rem = Math.max(0.1, state.dwellRequiredSec - currentDwellElapsedSec());
-      showMicToast(`Inspect scan for ${rem.toFixed(1)}s more before confirming All-Clear.`);
-      wakeRender();
-      return;
-    }
-    const flagged = flaggedEntries();
-    if (flagged.length === 0) {
-      state.scanWaveActive = true;
-      state.scanWaveY = -1.35;
-      foley.play("allClear", state.policy === "non_violent");
-    }
-    emitPluginAction({
-      action_type: "commit_and_navigate",
-      direction: "next",
-      explicit_all_clear: flagged.length === 0,
-      confidence: flagged.length === 0 ? "explicit_pass" : "high",
-      target_scope: "single_task",
-    });
-    wakeRender();
   }
 
   async function toggleWalkieTalkie(forceStart = null) {
@@ -1058,42 +1081,30 @@ function createController(parentElement, setTriggerValue) {
       syncControlsDom();
       wakeRender();
     } else if (micToast && micToast.hidden) {
-      showMicToast("🎙️ Mic blocked — use Voice Note box");
+      showMicToast("🎙️ Mic blocked — use Manual Rating & Notes box");
     }
   }
 
-  function targetWalkieLiftLevel() {
-    const f35Painting = Boolean(state.heavyFx && state.heavyFx.weaponId === "f35" && state.heavyFx.age < 0.72);
-    if (state.isRecording || f35Painting) return 1.0;
-    if (state.equippedWeaponId === "f35") return 0.52;
-    return 0.0;
-  }
-
   function hasActiveAnimations() {
-    const camMoving =
-      Math.abs(state.cam.yaw - state.targetCam.yaw) > 0.002 ||
-      Math.abs(state.cam.pitch - state.targetCam.pitch) > 0.002 ||
-      Math.abs(state.cam.zoom - state.targetCam.zoom) > 0.002 ||
-      Math.abs(state.cam.panX - state.targetCam.panX) > 0.002 ||
-      Math.abs(state.cam.panY - state.targetCam.panY) > 0.002;
-    const shatterMoving = state.shatterImpulse.active || state.shatter > 0.002;
-    const liftTarget = targetWalkieLiftLevel();
+    const adsTarget = isAdsActive() ? 1.0 : 0.0;
+    const adsMoving = Math.abs(state.adsBlend - adsTarget) > 0.005;
     const fxActive =
       state.recoil > 0.005 ||
       state.shake > 0.01 ||
       state.muzzleFlash > 0.01 ||
-      state.ripples.length > 0 ||
-      state.tracers.length > 0 ||
-      state.particles.length > 0 ||
+      state.shatterImpulse.active ||
+      state.shatter > 0.002 ||
+      state.hitMarker.age < 0.24 ||
       state.floatingTexts.length > 0 ||
-      state.scanWaveActive ||
-      Boolean(state.heavyFx) ||
-      state.hitMarker.age < 0.25 ||
       state.isRecording ||
-      Math.abs(state.walkieLift - liftTarget) > 0.01;
+      Math.abs(state.lookVelX) > 0.002 ||
+      Math.abs(state.lookVelY) > 0.002 ||
+      Boolean(threeEngine && threeEngine.hasActiveFx(state));
     const dronesMoving = state.targetMode === "preproc_drones" && !state.reducedMotion && !state.motionPaused;
-    const dwellTicking = !isDwellSatisfied();
-    return camMoving || shatterMoving || fxActive || dronesMoving || dwellTicking;
+    const sniperBreath = state.equippedWeaponId === "sniper" && state.adsBlend > 0.5 && !state.holdBreath && !state.reducedMotion;
+    const dwellTicking = !state.dwellArmed;
+    const hasPulse = Object.keys(state.ratingsMap).length > 0;
+    return adsMoving || fxActive || dronesMoving || sniperBreath || dwellTicking || hasPulse;
   }
 
   function renderFrame(nowMs) {
@@ -1102,12 +1113,21 @@ function createController(parentElement, setTriggerValue) {
     lastFrameMs = nowMs;
     if (!state.motionPaused) state.timeSec += dt;
 
-    const camK = clamp(dt * 11, 0, 1);
-    state.cam.yaw = lerp(state.cam.yaw, state.targetCam.yaw, camK);
-    state.cam.pitch = lerp(state.cam.pitch, state.targetCam.pitch, camK);
-    state.cam.zoom = lerp(state.cam.zoom, state.targetCam.zoom, camK);
-    state.cam.panX = lerp(state.cam.panX, state.targetCam.panX, camK);
-    state.cam.panY = lerp(state.cam.panY, state.targetCam.panY, camK);
+    updateDwellMetrics();
+
+    const adsTarget = isAdsActive() ? 1.0 : 0.0;
+    state.adsBlend = lerp(state.adsBlend, adsTarget, clamp(dt * 14.0, 0, 1));
+    state.recoil = Math.max(0, state.recoil - dt * 5.8);
+    state.shake = Math.max(0, state.shake - dt * 5.0);
+    state.muzzleFlash = Math.max(0, state.muzzleFlash - dt * 13.0);
+    state.lookVelX = lerp(state.lookVelX, 0, clamp(dt * 12.0, 0, 1));
+    state.lookVelY = lerp(state.lookVelY, 0, clamp(dt * 12.0, 0, 1));
+    state.hitMarker.age += dt;
+    state.floatingTexts = state.floatingTexts.filter((ft) => {
+      ft.age += dt;
+      return ft.age < ft.life;
+    });
+
     if (state.shatterImpulse.active) {
       state.shatterImpulse.age += dt;
       const imp = state.shatterImpulse;
@@ -1118,88 +1138,30 @@ function createController(parentElement, setTriggerValue) {
         state.shatter = computeShatterEnvelope(imp.age, imp.peakSec, imp.totalSec, state.reducedMotion);
       }
     } else if (state.shatter > 0.001) {
-      state.shatter = lerp(state.shatter, 0, clamp(dt * 8, 0, 1));
+      state.shatter = lerp(state.shatter, 0, clamp(dt * 8.0, 0, 1));
       if (state.shatter < 0.002) state.shatter = 0;
-    }
-    state.recoil = Math.max(0, state.recoil - dt * 5.2);
-    state.shake = Math.max(0, state.shake - dt * 4.5);
-    state.muzzleFlash = Math.max(0, state.muzzleFlash - dt * 11.0);
-    state.walkieLift = lerp(state.walkieLift, targetWalkieLiftLevel(), clamp(dt * 10, 0, 1));
-    state.hitMarker.age += dt;
-    state.floatingTexts = state.floatingTexts.filter((ft) => {
-      ft.age += dt;
-      return ft.age < ft.life;
-    });
-
-    if (state.scanWaveActive) {
-      state.scanWaveY += dt * 3.8;
-      if (state.scanWaveY > 1.8) {
-        state.scanWaveActive = false;
-        state.scanWaveY = -2.5;
-      }
-    }
-    if (state.heavyFx) {
-      state.heavyFx.age += dt;
-      if (state.heavyFx.age >= state.heavyFx.duration) state.heavyFx = null;
-    }
-
-    state.ripples = state.ripples.filter((r) => {
-      r.age += dt;
-      return r.age < 2.2;
-    });
-    state.rippleFlat.fill(0);
-    for (let i = 0; i < Math.min(8, state.ripples.length); i += 1) {
-      const r = state.ripples[i];
-      state.rippleFlat[i * 4] = r.pos[0];
-      state.rippleFlat[i * 4 + 1] = r.pos[1];
-      state.rippleFlat[i * 4 + 2] = r.pos[2];
-      state.rippleFlat[i * 4 + 3] = r.age;
-    }
-    state.decalFlat.fill(0);
-    state.decalColorFlat.fill(0);
-    for (let i = 0; i < Math.min(20, state.decals.length); i += 1) {
-      const d = state.decals[i];
-      state.decalFlat[i * 4] = d.pos[0];
-      state.decalFlat[i * 4 + 1] = d.pos[1];
-      state.decalFlat[i * 4 + 2] = d.pos[2];
-      state.decalFlat[i * 4 + 3] = d.rad;
-      state.decalColorFlat[i * 3] = d.color[0];
-      state.decalColorFlat[i * 3 + 1] = d.color[1];
-      state.decalColorFlat[i * 3 + 2] = d.color[2];
     }
 
     if (!stage || !hudCtx) return;
     const rect = stage.getBoundingClientRect();
     const width = Math.max(1, Math.round(rect.width || stage.clientWidth || 420));
-    const height = Math.max(1, Math.round(rect.height || stage.clientHeight || 375));
+    const height = Math.max(1, Math.round(rect.height || stage.clientHeight || 600));
     const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
     const pxW = Math.round(width * dpr);
     const pxH = Math.round(height * dpr);
-    const shakeMag = state.reducedMotion ? 0 : state.shake * 0.06;
-    const renderCam =
-      shakeMag > 0.001
-        ? {
-            ...state.cam,
-            panX: (state.cam.panX || 0) + (Math.random() * 2 - 1) * shakeMag,
-            panY: (state.cam.panY || 0) + (Math.random() * 2 - 1) * shakeMag,
-          }
-        : state.cam;
-    const mats = buildCameraMatrices(renderCam, width, height, state.targetMode);
 
-    syncParcelUniforms();
+    evaluateCenterHit();
 
-    if (!useFallback2D && glRenderer) {
-      const ok = glRenderer.render(state, mats, pxW, pxH);
-      if (!ok) switchToFallback2D();
-    }
-    if (useFallback2D && fbCanvas && fbCtx) {
+    if (!useFallback2D && threeEngine) {
+      threeEngine.render(state, dt, width, height);
+    } else if (fbCanvas && fbCtx) {
       if (fbCanvas.width !== pxW || fbCanvas.height !== pxH) {
         fbCanvas.width = pxW;
         fbCanvas.height = pxH;
       }
       fbCtx.save();
       fbCtx.scale(dpr, dpr);
-      renderFallback2DBrain(fbCtx, state, mats, width, height);
+      renderFallback2DRange(fbCtx, state, width, height);
       fbCtx.restore();
     }
 
@@ -1209,67 +1171,8 @@ function createController(parentElement, setTriggerValue) {
     }
     hudCtx.save();
     hudCtx.scale(dpr, dpr);
-    hudCtx.clearRect(0, 0, width, height);
-
-    drawAnatomicalCompass(hudCtx, mats, width, height);
-    state.droneHits = drawPreprocDronesAndGenericNodes(hudCtx, state, mats, width, height);
-
-    state.tracers = state.tracers.filter((tr) => {
-      tr.age += dt;
-      if (tr.age >= tr.life) return false;
-      const a = 1 - tr.age / tr.life;
-      hudCtx.save();
-      hudCtx.lineCap = "round";
-      hudCtx.strokeStyle = tr.color;
-      hudCtx.globalAlpha = a * 0.48;
-      hudCtx.lineWidth = 6.5 * a;
-      hudCtx.beginPath();
-      hudCtx.moveTo(tr.x0, tr.y0);
-      hudCtx.lineTo(tr.x1, tr.y1);
-      hudCtx.stroke();
-      hudCtx.strokeStyle = "#ffffff";
-      hudCtx.globalAlpha = a;
-      hudCtx.lineWidth = 1.9;
-      hudCtx.beginPath();
-      hudCtx.moveTo(tr.x0, tr.y0);
-      hudCtx.lineTo(tr.x1, tr.y1);
-      hudCtx.stroke();
-      hudCtx.restore();
-      return true;
-    });
-
-    state.particles = state.particles.filter((pt) => {
-      pt.age += dt;
-      if (pt.age >= pt.life) return false;
-      pt.x += pt.vx * dt;
-      pt.y += pt.vy * dt;
-      pt.vy += (pt.isCasing ? 380 : 260) * dt;
-      hudCtx.save();
-      hudCtx.globalAlpha = 1 - pt.age / pt.life;
-      if (pt.isCasing) {
-        pt.rot = (pt.rot || 0) + (pt.vrot || 14) * dt;
-        hudCtx.translate(pt.x, pt.y);
-        hudCtx.rotate(pt.rot);
-        hudCtx.fillStyle = pt.color;
-        hudCtx.fillRect(-(pt.w || 7) / 2, -(pt.h || 3) / 2, pt.w || 7, pt.h || 3);
-        hudCtx.fillStyle = "rgba(255,255,255,0.65)";
-        hudCtx.fillRect(-(pt.w || 7) / 2 + 1, -(pt.h || 3) / 2, (pt.w || 7) - 2, 1);
-      } else {
-        hudCtx.fillStyle = pt.color;
-        hudCtx.fillRect(pt.x, pt.y, pt.w || 3, pt.h || 3);
-      }
-      hudCtx.restore();
-      return true;
-    });
-
-    drawHeavySpecialVfx(hudCtx, state, width, height);
-    drawWalkieTalkieProp(hudCtx, state, width, height);
-    state.lastMuzzlePos = drawFirstPersonWeapon(hudCtx, state, width, height);
-    drawSniperOpticalScope(hudCtx, useFallback2D ? fbCanvas : glCanvas, state, width, height);
-    drawReticleAndTooltip(hudCtx, state, width, height);
+    drawTacticalHudOverlay(hudCtx, state, width, height, useFallback2D);
     hudCtx.restore();
-
-    updateDwellDom();
 
     if (hasActiveAnimations()) {
       rafId = globalThis.requestAnimationFrame(renderFrame);
@@ -1283,86 +1186,104 @@ function createController(parentElement, setTriggerValue) {
     }
   }
 
-  // ---------- Event Listeners (Pointer, Wheel, Tier-1 qcstudio:input, WebGL Lost) ----------
-  function onPointerDown(e) {
-    if (!stage) return;
-    const rect = stage.getBoundingClientRect();
-    const px = e.clientX - rect.left;
-    const py = e.clientY - rect.top;
-    state.cursorX = px;
-    state.cursorY = py;
+  // ---------- Pointer Lock + Mouse-Look Fallback + ADS + Menu Controls ----------
+  function isClickOnUiOverlay(target) {
+    if (!target || typeof target.closest !== "function") return false;
+    return Boolean(target.closest('[data-el="menu-drawer"], [data-el="bottom-bar"], [data-act="toggle-menu"]'));
+  }
 
+  function onStagePointerDown(e) {
+    if (!stage || isClickOnUiOverlay(e.target)) return;
+    if (state.menuOpen) {
+      setMenuOpen(false);
+      return;
+    }
     if (e.button === 2) {
       e.preventDefault();
-      setScoped(true);
+      state.adsHeld = true;
+      state.adsDownMs = Date.now();
+      updateXrayState();
+      foley.play("scope", state.policy === "non_violent");
+      syncControlsDom();
+      wakeRender();
       return;
     }
     if (e.button !== 0) return;
 
-    if (px >= 10 && px <= 96 && py >= rect.height - 155) {
-      toggleWalkieTalkie();
+    const canLock = typeof stage.requestPointerLock === "function";
+    if (state.pointerLocked || state.pointerLockFallback || !canLock) {
+      fireCenterReticle();
       return;
     }
+    try {
+      const res = stage.requestPointerLock();
+      if (res && typeof res.catch === "function") {
+        res.catch(() => {
+          state.pointerLockFallback = true;
+          syncAimCue();
+          fireCenterReticle();
+        });
+      }
+    } catch (_err) {
+      state.pointerLockFallback = true;
+      syncAimCue();
+      fireCenterReticle();
+    }
+  }
 
-    dragInfo = { startX: px, startY: py, lastX: px, lastY: py, moved: false };
-    stage.setPointerCapture?.(e.pointerId);
+  function onStagePointerUp(e) {
+    if (e.button === 2) {
+      const heldMs = Date.now() - state.adsDownMs;
+      state.adsHeld = false;
+      if (heldMs < 240) {
+        state.adsToggled = !state.adsToggled;
+      } else {
+        state.adsToggled = false;
+      }
+      updateXrayState();
+      syncControlsDom();
+      wakeRender();
+    }
   }
 
   function onPointerMove(e) {
-    if (!stage) return;
+    if (!stage || state.menuOpen || state.pointerLocked) return;
+
+    // Smooth center-crosshair mouse-look fallback (works seamlessly before/without Pointer Lock!)
+    if (isClickOnUiOverlay(e.target)) return;
     const rect = stage.getBoundingClientRect();
-    const px = e.clientX - rect.left;
-    const py = e.clientY - rect.top;
-    state.cursorX = px;
-    state.cursorY = py;
-
-    if (dragInfo) {
-      const dx = px - dragInfo.lastX;
-      const dy = py - dragInfo.lastY;
-      if (Math.hypot(px - dragInfo.startX, py - dragInfo.startY) > 5) {
-        dragInfo.moved = true;
-        markInteracted();
-        stage.classList.add("is-orbiting");
-      }
-      if (dragInfo.moved) {
-        state.targetCam.yaw += dx * 0.011;
-        state.targetCam.pitch = clamp(state.targetCam.pitch + dy * 0.010, -1.45, 1.45);
-        dragInfo.lastX = px;
-        dragInfo.lastY = py;
-        wakeRender();
-        return;
-      }
-    }
-
-    const mats = buildCameraMatrices(state.cam, Math.max(1, rect.width), Math.max(1, rect.height), state.targetMode);
-    const picked = pickTargetAt(px, py, mats, Math.max(1, rect.width), Math.max(1, rect.height));
-    state.hoveredIdx = picked.idx;
-    state.hoveredTarget = picked.target;
+    const w = Math.max(1, rect.width || stage.clientWidth || 420);
+    const h = Math.max(1, rect.height || stage.clientHeight || 600);
+    const nx = clamp((e.clientX - rect.left) / w - 0.5, -0.5, 0.5);
+    const ny = clamp((e.clientY - rect.top) / h - 0.5, -0.5, 0.5);
+    const targetYaw = clamp(-nx * 1.48 * Math.min(1.35, state.mouseSensitivity), -0.88, 0.88);
+    const targetPitch = clamp(-ny * 0.96 * Math.min(1.35, state.mouseSensitivity), -0.52, 0.60);
+    state.lookVelX = clamp((state.fpsYaw - targetYaw) * 6.0, -1.5, 1.5);
+    state.lookVelY = clamp((state.fpsPitch - targetPitch) * 6.0, -1.5, 1.5);
+    state.fpsYaw = targetYaw;
+    state.fpsPitch = targetPitch;
     wakeRender();
   }
 
-  function onPointerUp(e) {
-    if (e.button === 2) {
-      setScoped(false);
-      return;
-    }
-    if (!dragInfo) return;
-    const wasOrbit = dragInfo.moved;
-    const rect = stage.getBoundingClientRect();
-    const px = e.clientX - rect.left;
-    const py = e.clientY - rect.top;
-    dragInfo = null;
-    stage.classList.remove("is-orbiting");
-    if (stage.hasPointerCapture?.(e.pointerId)) stage.releasePointerCapture(e.pointerId);
-    if (!wasOrbit) {
-      fireEquippedWeapon(px, py);
-    }
+  function onLockedDocumentMove(e) {
+    if (!state.pointerLocked || state.menuOpen) return;
+    const zoomDamp = state.equippedWeaponId === "sniper" && state.adsBlend > 0.5 ? 1.0 / Math.max(2.0, state.sniperZoom * 0.72) : 1.0;
+    const mx = Number(e.movementX || 0);
+    const my = Number(e.movementY || 0);
+    const scale = 0.0024 * state.mouseSensitivity * zoomDamp;
+    state.fpsYaw = clamp(state.fpsYaw - mx * scale, -0.88, 0.88);
+    state.fpsPitch = clamp(state.fpsPitch - my * scale, -0.52, 0.60);
+    state.lookVelX = clamp(mx * 0.04, -1.5, 1.5);
+    state.lookVelY = clamp(my * 0.04, -1.5, 1.5);
+    wakeRender();
   }
 
-  function onPointerLeave() {
-    if (state.hoveredIdx !== -1 || state.hoveredTarget !== null) {
-      state.hoveredIdx = -1;
-      state.hoveredTarget = null;
+  function onWheel(e) {
+    if (state.menuOpen) return;
+    if (state.equippedWeaponId === "sniper" && isAdsActive()) {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.5 : -0.5;
+      state.sniperZoom = clamp(state.sniperZoom + delta, 3.5, 8.0);
       wakeRender();
     }
   }
@@ -1371,14 +1292,112 @@ function createController(parentElement, setTriggerValue) {
     e.preventDefault();
   }
 
-  function onWheel(e) {
-    e.preventDefault();
-    state.targetCam.zoom = clamp(state.targetCam.zoom * Math.exp(-e.deltaY * 0.0014), 0.78, 2.55);
+  function onPointerLockChange() {
+    const locked = typeof document !== "undefined" && document.pointerLockElement === stage;
+    state.pointerLocked = Boolean(locked);
+    if (!locked) {
+      state.adsHeld = false;
+    }
+    syncControlsDom();
     wakeRender();
   }
 
+  function onPointerLockError() {
+    state.pointerLocked = false;
+    state.pointerLockFallback = true;
+    syncAimCue();
+  }
+
+  function onWindowKeyDown(e) {
+    if (e.key === "Shift") {
+      if (state.equippedWeaponId === "sniper" && isAdsActive()) {
+        state.holdBreath = true;
+        wakeRender();
+      }
+      return;
+    }
+    if (e.key === "Tab") {
+      const activeInRange = state.pointerLocked || state.menuOpen || (stage && document.activeElement === stage);
+      if (activeInRange) {
+        e.preventDefault();
+        setMenuOpen(!state.menuOpen);
+      }
+      return;
+    }
+    if (e.key === "Escape" && state.menuOpen) {
+      setMenuOpen(false);
+    }
+  }
+
+  function onWindowKeyUp(e) {
+    if (e.key === "Shift" && state.holdBreath) {
+      state.holdBreath = false;
+      wakeRender();
+    }
+  }
+
   function onShellClick(e) {
-    const ratioBtn = e.target.closest?.("[data-ratio]");
+    const target = e && e.target;
+    if (!target || typeof target.closest !== "function") return;
+
+    const equipBtn = target.closest("[data-equip]");
+    if (equipBtn) {
+      equipWeapon(equipBtn.getAttribute("data-equip"));
+      return;
+    }
+    const rifleBtn = target.closest("[data-rifle]");
+    if (rifleBtn) {
+      const v = rifleBtn.getAttribute("data-rifle") === "ak47" ? "ak47" : "m15";
+      state.rifleVariant = v;
+      emitPluginAction({ action_type: "update_plugin_pref", key: "rifle_variant", value: v });
+      syncControlsDom();
+      wakeRender();
+      return;
+    }
+    const heavyBtn = target.closest("[data-heavy]");
+    if (heavyBtn) {
+      const h = heavyBtn.getAttribute("data-heavy");
+      if (HEAVY_IDS.includes(h)) {
+        state.heavyWeaponId = h;
+        emitPluginAction({ action_type: "update_plugin_pref", key: "heavy_weapon_id", value: h });
+        equipWeapon(h);
+      }
+      return;
+    }
+    const rendBtn = target.closest("[data-renderer]");
+    if (rendBtn) {
+      setRendererMode(rendBtn.getAttribute("data-renderer"));
+      return;
+    }
+    const shadeBtn = target.closest("[data-shading]");
+    if (shadeBtn) {
+      state.shadingMode = shadeBtn.getAttribute("data-shading") === "dk_atlas" ? "dk_atlas" : "clinical";
+      syncControlsDom();
+      wakeRender();
+      return;
+    }
+    const viewBtn = target.closest("[data-view]");
+    if (viewBtn) {
+      const v = viewBtn.getAttribute("data-view");
+      state.viewSyncMode = v;
+      if (v === "sync") {
+        syncFromDocumentTabs();
+      } else {
+        applyAnatomicalView(v);
+      }
+      syncControlsDom();
+      return;
+    }
+    const polBtn = target.closest("[data-policy]");
+    if (polBtn) {
+      const p = polBtn.getAttribute("data-policy") === "non_violent" ? "non_violent" : "standard";
+      state.policy = p;
+      emitPluginAction({ action_type: "update_plugin_pref", key: "policy", value: p });
+      syncControlsDom();
+      wakeRender();
+      return;
+    }
+    const ratioBtn = target.closest("[data-ratio]");
     if (ratioBtn) {
       const nextRatio = Number(ratioBtn.getAttribute("data-ratio"));
       state.panelRatio = nextRatio;
@@ -1386,73 +1405,46 @@ function createController(parentElement, setTriggerValue) {
       syncControlsDom();
       return;
     }
-    const camBtn = e.target.closest?.("[data-cam]");
-    if (camBtn) {
-      setCameraPreset(camBtn.getAttribute("data-cam"));
-      return;
-    }
-    const hemiBtn = e.target.closest?.("[data-hemi]");
-    if (hemiBtn) {
-      state.hemiMode = hemiBtn.getAttribute("data-hemi");
-      if (state.camPreset === "medial" || state.camPreset === "lateral") {
-        setCameraPreset(state.camPreset);
-        return;
-      }
-      syncControlsDom();
-      wakeRender();
-      return;
-    }
-    const lobeBtn = e.target.closest?.("[data-lobe]");
-    if (lobeBtn) {
-      setLobeFocus(lobeBtn.getAttribute("data-lobe"));
-      return;
-    }
-    const equipBtn = e.target.closest?.("[data-equip]");
-    if (equipBtn) {
-      equipWeapon(equipBtn.getAttribute("data-equip"));
-      return;
-    }
-    const heavyBtn = e.target.closest?.("[data-heavy]");
-    if (heavyBtn) {
-      equipWeapon(heavyBtn.getAttribute("data-heavy"));
-      return;
-    }
-    const clearBtn = e.target.closest?.("[data-clear-target]");
+    const clearBtn = target.closest("[data-clear-target]");
     if (clearBtn) {
       clearSingleTarget(clearBtn.getAttribute("data-clear-target"));
       return;
     }
-    const actBtn = e.target.closest?.("[data-act]");
+    const actBtn = target.closest("[data-act]");
     if (!actBtn) return;
     const act = actBtn.getAttribute("data-act");
-    if (act === "toggle-mute") {
+    if (act === "toggle-menu") setMenuOpen(!state.menuOpen);
+    else if (act === "close-menu") setMenuOpen(false);
+    else if (act === "toggle-mute") {
       state.muted = !state.muted;
       foley.setMuted(state.muted);
       emitPluginAction({ action_type: "update_plugin_pref", key: "muted", value: state.muted });
       syncControlsDom();
-    } else if (act === "toggle-atlas") {
-      state.atlasVivid = !state.atlasVivid;
-      syncControlsDom();
-      wakeRender();
     } else if (act === "toggle-xray") {
       state.xrayManual = !state.xrayManual;
       updateXrayState();
       syncControlsDom();
       wakeRender();
-    } else if (act === "toggle-rifle-variant") {
-      state.rifleVariant = state.rifleVariant === "ak47" ? "m15" : "ak47";
-      emitPluginAction({ action_type: "update_plugin_pref", key: "rifle_variant", value: state.rifleVariant });
-      syncControlsDom();
-      wakeRender();
-    } else if (act === "toggle-scope") {
-      setScoped(!state.scoped);
     } else if (act === "toggle-ptt") {
       toggleWalkieTalkie();
     } else if (act === "undo") {
       undoLastShot({ emitAction: true });
-    } else if (act === "confirm-next") {
-      triggerConfirmNext();
+    } else if (act === "open-reference") {
+      setMenuOpen(false);
+      emitPluginAction({ action_type: "update_plugin_pref", key: "toggle_reference_guide", value: true });
+    } else if (act === "open-controls") {
+      setMenuOpen(false);
+      emitPluginAction({ action_type: "update_plugin_pref", key: "toggle_hotkey_help", value: true });
+    } else if (act === "open-arcade") {
+      setMenuOpen(false);
+      emitPluginAction({ action_type: "update_plugin_pref", key: "open_arcade", value: true });
     }
+  }
+
+  function onSensInput(e) {
+    if (!e || !e.target) return;
+    state.mouseSensitivity = clamp(Number(e.target.value) || 1.0, 0.4, 2.5);
+    if (sensVal) sensVal.textContent = `${state.mouseSensitivity.toFixed(1)}×`;
   }
 
   function onQcStudioInput(ev) {
@@ -1479,114 +1471,127 @@ function createController(parentElement, setTriggerValue) {
         equipWeapon(state.heavyWeaponId);
       }
     } else if (act === "fps_aim_up" || act === "fps_aim_down" || act === "fps_aim_left" || act === "fps_aim_right") {
-      const rect = stage ? stage.getBoundingClientRect() : { width: 420, height: 375 };
-      const step = state.scoped ? 9 : 18;
-      if (act === "fps_aim_up") state.cursorY = clamp(state.cursorY - step, 8, rect.height - 8);
-      if (act === "fps_aim_down") state.cursorY = clamp(state.cursorY + step, 8, rect.height - 8);
-      if (act === "fps_aim_left") state.cursorX = clamp(state.cursorX - step, 8, rect.width - 8);
-      if (act === "fps_aim_right") state.cursorX = clamp(state.cursorX + step, 8, rect.width - 8);
-      const mats = buildCameraMatrices(state.cam, Math.max(1, rect.width), Math.max(1, rect.height), state.targetMode);
-      const picked = pickTargetAt(state.cursorX, state.cursorY, mats, Math.max(1, rect.width), Math.max(1, rect.height));
-      state.hoveredIdx = picked.idx;
-      state.hoveredTarget = picked.target;
+      const step = isAdsActive() && state.equippedWeaponId === "sniper" ? 0.025 : 0.065;
+      if (act === "fps_aim_up") state.fpsPitch = clamp(state.fpsPitch + step, -0.52, 0.60);
+      if (act === "fps_aim_down") state.fpsPitch = clamp(state.fpsPitch - step, -0.52, 0.60);
+      if (act === "fps_aim_left") state.fpsYaw = clamp(state.fpsYaw + step, -0.88, 0.88);
+      if (act === "fps_aim_right") state.fpsYaw = clamp(state.fpsYaw - step, -0.88, 0.88);
       wakeRender();
     } else if (act === "fps_fire") {
-      fireEquippedWeapon(state.cursorX, state.cursorY);
+      fireCenterReticle();
     } else if (act === "fps_scope_fire") {
-      setScoped(!state.scoped);
-    } else if (act === "fps_camera_prev" || act === "fps_camera_next") {
-      const cur = CAM_ORDER.indexOf(state.camPreset);
-      const delta = act === "fps_camera_next" ? 1 : -1;
-      setCameraPreset(CAM_ORDER[(cur + delta + CAM_ORDER.length) % CAM_ORDER.length]);
-    } else if (act === "fps_flip_hemisphere") {
-      const cur = HEMI_ORDER.indexOf(state.hemiMode);
-      state.hemiMode = HEMI_ORDER[(cur + 1) % HEMI_ORDER.length];
+      if (state.equippedWeaponId !== "sniper") {
+        equipWeapon("sniper");
+        state.adsToggled = true;
+      } else {
+        state.adsToggled = !state.adsToggled;
+      }
+      updateXrayState();
+      foley.play("scope", state.policy === "non_violent");
       syncControlsDom();
+      wakeRender();
+    } else if (act === "fps_camera_prev" || act === "fps_camera_next") {
+      const cur = VIEW_ORDER.indexOf(state.activeViewKey);
+      const delta = act === "fps_camera_next" ? 1 : -1;
+      const nextView = VIEW_ORDER[(cur + delta + VIEW_ORDER.length) % VIEW_ORDER.length];
+      state.viewSyncMode = nextView;
+      applyAnatomicalView(nextView);
+      syncControlsDom();
+    } else if (act === "fps_flip_hemisphere") {
+      const curIdx = state.visibleHemispheres.length === 2 ? 0 : state.visibleHemispheres[0] === "L" ? 1 : 2;
+      state.visibleHemispheres = HEMI_CYCLE[(curIdx + 1) % HEMI_CYCLE.length].slice();
+      if (viewTag) {
+        viewTag.textContent = state.visibleHemispheres.length === 2 ? "DUAL 3D" : state.visibleHemispheres[0] === "L" ? "LH ISOLATED" : "RH ISOLATED";
+      }
       wakeRender();
     } else if (act === "fps_pause_motion") {
       state.motionPaused = !state.motionPaused;
       wakeRender();
     } else if (act === "undo_last_action") {
-      // Trigger identical client-side reverse-gravity magnetic reassembly + decal removal + UNDO_LAST_SHOT
-      // feedback; emitAction defaults false so Tier-2 Python on_undo_last_action never double-undoes.
+      // Client visual feedback without double-emitting Tier-2 undo unless explicitly requested.
       undoLastShot({ emitAction: Boolean(detail.emit_action) });
     } else if (act === "reset_zoom") {
-      setCameraPreset("lateral");
+      state.fpsYaw = 0;
+      state.fpsPitch = 0;
+      state.adsHeld = false;
+      state.adsToggled = false;
+      state.sniperZoom = 3.5;
+      updateXrayState();
+      syncControlsDom();
+      wakeRender();
     }
-  }
-
-  function onShiftKey(e) {
-    if (e.key !== "Shift") return;
-    if (state.equippedWeaponId !== "sniper" && !state.scoped) return;
-    if (e.type === "keydown" && !e.repeat) setScoped(true);
-    else if (e.type === "keyup") setScoped(false);
   }
 
   function onContextLost(e) {
     e.preventDefault();
-    switchToFallback2D();
-  }
-
-  function onContextRestored() {
-    if (glCanvas) {
-      glRenderer = createWebGLBrainRenderer(glCanvas);
-      if (glRenderer) {
-        useFallback2D = false;
-        glCanvas.hidden = false;
-        if (fbCanvas) fbCanvas.hidden = true;
-        lastMeshKey = "";
-        updateEngineBadge();
-        wakeRender();
-      }
-    }
-  }
-
-  function onLobeChange(e) {
-    if (e && e.target && e.target.value) {
-      setLobeFocus(e.target.value);
-    }
+    useFallback2D = true;
+    if (glCanvas) glCanvas.hidden = true;
+    if (fbCanvas) fbCanvas.hidden = false;
+    updateEngineBadge();
+    wakeRender();
   }
 
   function attachListeners() {
     if (stage) {
-      stage.addEventListener("pointerdown", onPointerDown);
+      stage.addEventListener("pointerdown", onStagePointerDown);
+      stage.addEventListener("pointerup", onStagePointerUp);
       stage.addEventListener("pointermove", onPointerMove);
-      stage.addEventListener("pointerup", onPointerUp);
-      stage.addEventListener("pointercancel", onPointerUp);
-      stage.addEventListener("pointerleave", onPointerLeave);
-      stage.addEventListener("contextmenu", onContextMenu);
       stage.addEventListener("wheel", onWheel, { passive: false });
+      stage.addEventListener("contextmenu", onContextMenu);
+      if (typeof ResizeObserver === "function" && !resizeObserver) {
+        resizeObserver = new ResizeObserver(() => {
+          if (niivueBridge && state.rendererMode === "niivue") niivueBridge.resize();
+          wakeRender();
+        });
+        try {
+          resizeObserver.observe(stage);
+        } catch (_err) {
+          resizeObserver = null;
+        }
+      }
     }
-    if (lobeSelect) lobeSelect.addEventListener("change", onLobeChange);
+    if (sensSlider) sensSlider.addEventListener("input", onSensInput);
     parentElement.addEventListener("click", onShellClick);
     window.addEventListener("qcstudio:input", onQcStudioInput);
-    window.addEventListener("keydown", onShiftKey);
-    window.addEventListener("keyup", onShiftKey);
-    if (glCanvas) {
-      glCanvas.addEventListener("webglcontextlost", onContextLost);
-      glCanvas.addEventListener("webglcontextrestored", onContextRestored);
+    window.addEventListener("keydown", onWindowKeyDown);
+    window.addEventListener("keyup", onWindowKeyUp);
+    if (typeof document !== "undefined") {
+      document.addEventListener?.("pointerlockchange", onPointerLockChange);
+      document.addEventListener?.("pointerlockerror", onPointerLockError);
+      document.addEventListener?.("mousemove", onLockedDocumentMove);
     }
+    if (glCanvas) glCanvas.addEventListener("webglcontextlost", onContextLost);
+    startTabObserver();
   }
 
   function detachListeners() {
     if (stage) {
-      stage.removeEventListener("pointerdown", onPointerDown);
+      stage.removeEventListener("pointerdown", onStagePointerDown);
+      stage.removeEventListener("pointerup", onStagePointerUp);
       stage.removeEventListener("pointermove", onPointerMove);
-      stage.removeEventListener("pointerup", onPointerUp);
-      stage.removeEventListener("pointercancel", onPointerUp);
-      stage.removeEventListener("pointerleave", onPointerLeave);
-      stage.removeEventListener("contextmenu", onContextMenu);
       stage.removeEventListener("wheel", onWheel);
+      stage.removeEventListener("contextmenu", onContextMenu);
     }
-    if (lobeSelect) lobeSelect.removeEventListener("change", onLobeChange);
+    if (resizeObserver) {
+      try {
+        resizeObserver.disconnect();
+      } catch (_err) {
+        // Ignore.
+      }
+      resizeObserver = null;
+    }
+    if (sensSlider) sensSlider.removeEventListener("input", onSensInput);
     parentElement.removeEventListener("click", onShellClick);
     window.removeEventListener("qcstudio:input", onQcStudioInput);
-    window.removeEventListener("keydown", onShiftKey);
-    window.removeEventListener("keyup", onShiftKey);
-    if (glCanvas) {
-      glCanvas.removeEventListener("webglcontextlost", onContextLost);
-      glCanvas.removeEventListener("webglcontextrestored", onContextRestored);
+    window.removeEventListener("keydown", onWindowKeyDown);
+    window.removeEventListener("keyup", onWindowKeyUp);
+    if (typeof document !== "undefined") {
+      document.removeEventListener?.("pointerlockchange", onPointerLockChange);
+      document.removeEventListener?.("pointerlockerror", onPointerLockError);
+      document.removeEventListener?.("mousemove", onLockedDocumentMove);
     }
+    if (glCanvas) glCanvas.removeEventListener("webglcontextlost", onContextLost);
+    stopTabObserver();
   }
 
   let initialized = false;
@@ -1616,28 +1621,30 @@ function createController(parentElement, setTriggerValue) {
     state.targets = Array.isArray(payload.targets) ? payload.targets : [];
     state.scale = Array.isArray(payload.scale) && payload.scale.length ? payload.scale : ["PASS", "FAIL", "UNCERTAIN"];
     state.weapons = Array.isArray(payload.weapons) ? payload.weapons : [];
+    if (payload.atlas) state.atlas = payload.atlas;
     state.policy = payload.policy === "non_violent" ? "non_violent" : "standard";
     state.pistolMapsTo = payload.pistol_maps_to === "FAIL" ? "FAIL" : "UNCERTAIN";
     state.dwellRequiredSec = Math.max(0, Number(payload.dwell_required_sec || 0));
     state.pageConfirmed = Boolean(payload.page_confirmed);
     state.muted = Boolean(payload.muted);
     state.reducedMotion = Boolean(payload.reduced_motion);
-    state.panelRatio = Number(payload.panel_ratio || 0.42);
+    state.panelRatio = Number(payload.panel_ratio || 0.45);
     state.undoDepth = Number(payload.undo_depth || 0);
     foley.setMuted(state.muted);
 
     if (tokenChanged) {
       const elapsedMs = Math.max(0, Number(payload.dwell_elapsed_sec || 0) * 1000);
       state.pageEnteredAtMs = Date.now() - elapsedMs;
-      state.decals = [];
-      state.ripples = [];
-      state.floatingTexts = [];
       state.localUndoStack = [];
+      state.floatingTexts = [];
       state.shatter = 0;
       state.shatterImpulse.active = false;
-      state.hoveredIdx = -1;
-      state.hoveredTarget = null;
-      state.scoped = false;
+      state.adsHeld = false;
+      state.adsToggled = false;
+      state.holdBreath = false;
+      state.fpsYaw = 0;
+      state.fpsPitch = 0;
+      if (threeEngine) threeEngine.clearDecals3D();
       if (state.isRecording) recorder.cancel();
     }
 
@@ -1651,8 +1658,6 @@ function createController(parentElement, setTriggerValue) {
     const clearedIds = !tokenChanged ? prevFlaggedIds.filter((id) => !(id in nextRatings)) : [];
     state.ratingsMap = nextRatings;
 
-    // Mirror reverse-gravity magnetic reassembly + decal pop + UNDO_LAST_SHOT feedback when Tier-2 Python
-    // on_undo_last_action reverts a target without a prior client undo (no duplicate emit).
     if (clearedIds.length > 0 && Date.now() - state.lastUndoSyncMs > 800) {
       const wasBulkClear = clearedIds.length > 1;
       state.localUndoStack = wasBulkClear
@@ -1661,35 +1666,18 @@ function createController(parentElement, setTriggerValue) {
       triggerUndoVisualFeedback(wasBulkClear ? "ALL REGIONS" : clearedIds[clearedIds.length - 1], wasBulkClear);
     }
 
-    const meshKey = `${state.targetMode}:${state.targets.map((t) => t.target_id).join(",")}`;
-    if (meshKey !== lastMeshKey) {
-      lastMeshKey = meshKey;
-      if (!useFallback2D && glRenderer) {
-        const built = glRenderer.rebuildMeshes(state.targets, state.targetMode);
-        state.lhSamples = built.lhSamples;
-        state.rhSamples = built.rhSamples;
-        state.parcelTable = built.parcelTable;
-      } else {
-        const table = buildParcelVoronoiTable(state.targets, state.targetMode);
-        state.parcelTable = table;
-        state.lhSamples = buildHemisphereGeometry(-1, state.targets, state.targetMode, 28, 36, table).pickSamples;
-        state.rhSamples = buildHemisphereGeometry(1, state.targets, state.targetMode, 28, 36, table).pickSamples;
-      }
+    const targetKey = `${state.targetMode}:${state.targets.map((t) => t.target_id).join(",")}`;
+    if (targetKey !== lastTargetKey) {
+      lastTargetKey = targetKey;
+      if (threeEngine) threeEngine.rebuildOrbitTargets(state.targets, state.targetMode);
     }
 
     const stats = payload.hud_stats || {};
-    if (coinsPill) coinsPill.textContent = `🪙${Number(stats.coins || 0).toLocaleString()}`;
-    if (streakPill) streakPill.textContent = `🔥${Number(stats.streak || 0)}`;
+    if (coinsPill) coinsPill.textContent = `🪙 ${Number(stats.coins || 0).toLocaleString()}`;
     if (calibPill) {
       const fsm = String(stats.fsm_state || "CALIBRATED");
-      const shortMap = {
-        CALIBRATED: "CALIB",
-        WATCH: "WATCH",
-        REMEDIATION: "REMED",
-        ESCALATED_ALERT: "ALERT",
-      };
+      const shortMap = { CALIBRATED: "CALIB", WATCH: "WATCH", REMEDIATION: "REMED", ESCALATED_ALERT: "ALERT" };
       calibPill.textContent = shortMap[fsm] || fsm.slice(0, 6);
-      calibPill.title = `Calibration Standing: ${fsm.replace("_", " ")}`;
       calibPill.classList.remove("is-watch", "is-remediation", "is-escalated");
       if (fsm === "WATCH") calibPill.classList.add("is-watch");
       else if (fsm === "REMEDIATION") calibPill.classList.add("is-remediation");
@@ -1704,20 +1692,23 @@ function createController(parentElement, setTriggerValue) {
       const pts = Number(fb.score_delta || 0);
       const coins = Number(fb.coins_delta || 0);
       sentinelBanner.textContent = positive
-        ? `🎯 CALIBRATION VERIFIED (${fb.outcome}) ${pts >= 0 ? "+" : ""}${pts} PTS · ${coins >= 0 ? "+" : ""}${coins} 🪙${bonus}`
-        : `⚠️ CALIBRATION REVIEW (${fb.outcome}) ${pts} PTS · Check Reference Guide`;
+        ? `🎯 VERIFIED (${fb.outcome}) ${pts >= 0 ? "+" : ""}${pts} PTS · ${coins >= 0 ? "+" : ""}${coins} 🪙${bonus}`
+        : `⚠️ CALIBRATION REVIEW (${fb.outcome}) ${pts} PTS`;
       sentinelBanner.className = `cr-sentinel-banner ${positive ? "is-pass" : "is-miss"}`;
       sentinelBanner.hidden = false;
       foley.play(positive ? "sentinelPass" : "sentinelMiss", state.policy === "non_violent");
       if (state.bannerTimer) clearTimeout(state.bannerTimer);
       state.bannerTimer = setTimeout(() => {
         sentinelBanner.hidden = true;
-      }, 4800);
+      }, 4500);
     }
 
+    ensureThreeBooted();
+    if (state.viewSyncMode === "sync") syncFromDocumentTabs("", true);
+    else applyAnatomicalView(state.viewSyncMode);
+    updateDwellMetrics();
     updateXrayState();
     updateEngineBadge();
-    syncParcelUniforms();
     syncControlsDom();
     wakeRender();
   }
@@ -1733,9 +1724,13 @@ function createController(parentElement, setTriggerValue) {
       if (!parentElement.isConnected) {
         recorder.destroy();
         foley.destroy();
-        if (glRenderer) {
-          glRenderer.dispose();
-          glRenderer = null;
+        if (niivueBridge) {
+          niivueBridge.dispose();
+          niivueBridge = null;
+        }
+        if (threeEngine) {
+          threeEngine.dispose();
+          threeEngine = null;
         }
         INSTANCE_MAP.delete(parentElement);
       }
@@ -1743,28 +1738,26 @@ function createController(parentElement, setTriggerValue) {
   }
 
   attachListeners();
-  return { updateData, attachListeners, scheduleCleanup, renderFrame };
+  return { updateData, attachListeners, scheduleCleanup, renderFrame, state };
 }
 
 export {
-  FRAG_SHADER_SRC,
-  VERT_SHADER_SRC,
-  buildCameraMatrices,
-  buildCerebellumBrainstemParts,
-  buildEllipsoidGeometry,
-  buildHemisphereGeometry,
-  buildParcelVoronoiTable,
+  DEFAULT_ASSET_URLS,
+  STEEL_TARGETS_SPEC,
+  VIEW_SYNC_DEFAULTS,
+  computeBrainRotationForView,
+  computeDrone3DPos,
   computeShatterEnvelope,
-  computeWeaponAimPose,
   createFoleyEngine,
   createFoleySynth,
-  deformCorticalPoint,
-  drawFirstPersonWeapon,
-  evaluateCorticalVoronoi,
+  createNiiVueBridge,
+  createThreeRangeEngine,
+  createThreeViewmodelSystem,
   formatTargetCalloutTitle,
-  projectPoint3D,
-  rotateNormal3D,
-  transformWeaponLocalPoint,
+  projectFpsWorldPoint2D,
+  raycastCenterFallback2D,
+  resolveAbsoluteAssetUrl,
+  resolveMontageTabView,
 };
 
 export default function (component) {

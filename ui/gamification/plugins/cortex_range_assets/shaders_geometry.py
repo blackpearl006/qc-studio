@@ -1,12 +1,12 @@
-"""WebGL2 GLSL ES 3.00 shaders, 3D anatomical layouts/geometry & Canvas 2D PBR fallback."""
+"""Three.js 0.169 tactical firing range, real Brainnetome-246 GLB loader, NiiVue 3D bridge,
+diegetic AR500 steel targets, left-tab view-sync math, and Canvas 2D fallback renderer."""
 
 from __future__ import annotations
 
 from typing import Any
 
 # Canonical 34 bilateral Desikan-Killiany cortical parcel anchors (mirrored to 68 facets).
-# Brain coordinates: x = lateral magnitude (0..1, mirrored -x LH / +x RH),
-# y = inferior(-1)..superior(+1), z = posterior(-1)..anterior(+1).
+# Preserved as public facade metadata for renderer targets and DK atlas tint palette.
 DK_PARCEL_LAYOUT: dict[str, dict[str, Any]] = {
     # Frontal lobe (14 bilateral pairs)
     "frnt pole": {"x": 0.24, "y": 0.04, "z": 0.96, "wall": "lateral", "lobe": "frontal", "color": "#5ea8ff"},
@@ -144,371 +144,26 @@ PREPROC_DRONE_LAYOUT: dict[str, dict[str, Any]] = {
     },
 }
 
-VERT_SHADER_SRC = """\
-#version 300 es
-precision highp float;
+# Retained for backward-compatible facade exports (Three.js MeshPhysicalMaterial powers runtime PBR).
+VERT_SHADER_SRC = "#version 300 es\nprecision highp float;\nin vec3 aPos;\nvoid main(){gl_Position=vec4(aPos,1.0);}\n"
+FRAG_SHADER_SRC = "#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main(){fragColor=vec4(0.85,0.63,0.58,1.0);}\n"
 
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 inNormal;
-layout(location = 2) in vec3 aColor;
-layout(location = 3) in float aCurv;
-layout(location = 4) in float aParcelIdx;
-layout(location = 5) in float aHemi;
-layout(location = 6) in vec3 aCentroid;
-layout(location = 7) in float aMedial;
-
-uniform mat4 uMvp;
-uniform mat4 uModelView;
-uniform float uTime;
-uniform float uShatter;
-uniform vec4 uRipples[8];
-
-out vec3 vLocalPos;
-out vec3 vWorldPos;
-out vec3 vViewPos;
-out vec3 vNormal;
-out vec3 vColor;
-out float vCurv;
-flat out int vParcelIdx;
-out float vHemi;
-out float vMedial;
-
-void main() {
-  vec3 pos = aPos;
-  vec3 norm = normalize(inNormal);
-
-  // Soft-body elastic cortical impact ripples.
-  float rippleDisp = 0.0;
-  for (int i = 0; i < 8; i++) {
-    float age = uRipples[i].w;
-    if (age > 0.0 && age < 2.2) {
-      float dist = distance(pos, uRipples[i].xyz);
-      float wave = sin(dist * 26.0 - age * 22.0) * exp(-dist * 4.2) * exp(-age * 3.1);
-      rippleDisp += wave * 0.042;
-    }
-  }
-  pos += norm * rippleDisp;
-
-  // Timed kinetic heavy-ordnance impulse: strictly capped displacement keeps vertices behind near plane.
-  if (uShatter > 0.001) {
-    vec3 outDir = normalize(aCentroid + vec3(0.001, 0.04, 0.0));
-    float spin = uShatter * (0.65 + fract(aParcelIdx * 0.37) * 1.15);
-    float cs = cos(spin);
-    float sn = sin(spin);
-    vec3 rel = pos - aCentroid;
-    vec3 spun = vec3(rel.x * cs - rel.z * sn, rel.y, rel.x * sn + rel.z * cs);
-    float push = uShatter * (0.24 + fract(aParcelIdx * 0.19) * 0.22);
-    pos = aCentroid + spun * (1.0 - 0.15 * uShatter) + outDir * push;
-  }
-
-  vec4 vp = uModelView * vec4(pos, 1.0);
-  vLocalPos = aPos;
-  vWorldPos = pos;
-  vViewPos = vp.xyz;
-  vNormal = normalize(mat3(uModelView) * norm);
-  vColor = aColor;
-  vCurv = aCurv;
-  vParcelIdx = int(clamp(floor(aParcelIdx + 0.5), 0.0, 71.0));
-  vHemi = aHemi;
-  vMedial = aMedial;
-  gl_Position = uMvp * vec4(pos, 1.0);
-}
-"""
-
-FRAG_SHADER_SRC = """\
-#version 300 es
-precision highp float;
-
-in vec3 vLocalPos;
-in vec3 vWorldPos;
-in vec3 vViewPos;
-in vec3 vNormal;
-in vec3 vColor;
-in float vCurv;
-flat in int vParcelIdx;
-in float vHemi;
-in float vMedial;
-
-uniform mat3 uNormalMat;
-uniform float uTime;
-uniform float uAlpha;
-uniform float uIsNucleus;
-uniform float uIsBrainstem;
-uniform float uUseParcelStates;
-uniform float uUseVoronoi;
-uniform int uParcelCount;
-uniform vec3 uParcelCenters[34];
-uniform vec4 uParcelMeta[34];
-uniform vec4 uParcelStates[18];
-uniform float uAtlasTint;
-uniform float uPolicyNonViolent;
-uniform float uScanWaveY;
-uniform vec3 uDomeColor;
-uniform vec4 uDecals[20];
-uniform vec3 uDecalColors[20];
-uniform vec3 uMuzzlePos;
-uniform float uMuzzleIntensity;
-
-out vec4 fragColor;
-
-float hashP(vec3 p) {
-  p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.23));
-  p *= 17.0;
-  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-}
-
-float noiseP(vec3 x) {
-  vec3 i = floor(x);
-  vec3 f = fract(x);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(mix(hashP(i + vec3(0.0, 0.0, 0.0)), hashP(i + vec3(1.0, 0.0, 0.0)), f.x),
-        mix(hashP(i + vec3(0.0, 1.0, 0.0)), hashP(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-    mix(mix(hashP(i + vec3(0.0, 0.0, 1.0)), hashP(i + vec3(1.0, 0.0, 1.0)), f.x),
-        mix(hashP(i + vec3(0.0, 1.0, 1.0)), hashP(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
-    f.z
-  );
-}
-
-// Fast 2-octave domain-warped 3D ridged gyral/sulcal field for infinite-resolution cortical folding.
-float corticalFoldField(vec3 p) {
-  vec3 q = p * 3.75;
-  vec3 warp = vec3(
-    noiseP(q * 0.85 + vec3(1.7, -2.3, 0.9)),
-    noiseP(q * 0.85 + vec3(-3.1, 1.4, 2.7)),
-    noiseP(q * 0.85 + vec3(2.2, 3.5, -1.8))
-  ) * 1.15;
-  vec3 wp = q + warp;
-  float r1 = 1.0 - abs(noiseP(wp * 1.38) * 2.0 - 1.0);
-  float r2 = 1.0 - abs(noiseP(wp * 2.76 + vec3(5.3, -2.9, 4.1)) * 2.0 - 1.0);
-  float ridge = clamp(r1 * 0.68 + r2 * 0.32, 0.0, 1.0);
-  return smoothstep(0.14, 0.92, pow(ridge, 1.22));
-}
-
-float cerebellarFoliaField(vec3 p) {
-  float wave = sin(p.y * 56.0 + p.z * 14.0 + noiseP(p * 11.0) * 2.2);
-  return 0.5 + 0.5 * wave;
-}
-
-float readParcelState(int idx) {
-  int c = clamp(idx, 0, 71);
-  int q = c / 4;
-  int r = c - q * 4;
-  vec4 pack = uParcelStates[q];
-  if (r == 0) return pack.x;
-  if (r == 1) return pack.y;
-  if (r == 2) return pack.z;
-  return pack.w;
-}
-
-void main() {
-  vec3 N = normalize(vNormal);
-  vec3 V = normalize(-vViewPos);
-
-  float curvAO = smoothstep(0.06, 0.88, vCurv);
-  float isCerebellum = uIsBrainstem > 0.5 ? (1.0 - smoothstep(-0.39, -0.30, vLocalPos.z)) : 0.0;
-
-  // Per-fragment 3D finite-difference gyral/sulcal normal perturbation (crisp even at 3.5x Sniper zoom!).
-  if (uIsNucleus < 0.5 && uIsBrainstem < 0.5) {
-    float f0 = corticalFoldField(vLocalPos);
-    float eps = 0.011;
-    vec3 gradLocal = vec3(
-      corticalFoldField(vLocalPos + vec3(eps, 0.0, 0.0)) - f0,
-      corticalFoldField(vLocalPos + vec3(0.0, eps, 0.0)) - f0,
-      corticalFoldField(vLocalPos + vec3(0.0, 0.0, eps)) - f0
-    ) / eps;
-    vec3 gradView = uNormalMat * gradLocal;
-    vec3 tangentGrad = gradView - N * dot(gradView, N);
-    float gLen = length(tangentGrad);
-    if (gLen > 8.5) tangentGrad *= (8.5 / gLen);
-    float bumpAmp = mix(0.082, 0.048, clamp(vMedial, 0.0, 1.0));
-    N = normalize(N - tangentGrad * bumpAmp);
-
-    float microCrevice = smoothstep(0.08, 0.88, f0);
-    float macroCrevice = smoothstep(0.06, 0.86, vCurv);
-    curvAO = clamp(min(macroCrevice * 1.10, mix(macroCrevice, microCrevice, 0.70)), 0.04, 1.0);
-  } else if (uIsBrainstem > 0.5 && isCerebellum > 0.05) {
-    float c0 = cerebellarFoliaField(vLocalPos);
-    float eps = 0.009;
-    vec3 gradLocal = vec3(
-      cerebellarFoliaField(vLocalPos + vec3(eps, 0.0, 0.0)) - c0,
-      cerebellarFoliaField(vLocalPos + vec3(0.0, eps, 0.0)) - c0,
-      cerebellarFoliaField(vLocalPos + vec3(0.0, 0.0, eps)) - c0
-    ) / eps;
-    vec3 gradView = uNormalMat * gradLocal;
-    vec3 tangentGrad = gradView - N * dot(gradView, N);
-    float gLen = length(tangentGrad);
-    if (gLen > 7.0) tangentGrad *= (7.0 / gLen);
-    N = normalize(N - tangentGrad * (0.042 * isCerebellum));
-    curvAO = mix(0.84, 0.34 + 0.66 * c0, isCerebellum);
-  } else if (uIsBrainstem > 0.5) {
-    curvAO = 0.84;
-  }
-
-  float NdotV = max(dot(N, V), 0.001);
-  float fresnel = pow(1.0 - NdotV, 3.2);
-
-  // Smooth per-fragment Voronoi Desikan-Killiany parcel ID & anti-aliased parcel contour lines.
-  int pIdx = clamp(vParcelIdx, 0, 71);
-  vec3 parcelColor = vColor;
-  float parcelBorder = 0.0;
-
-  if (uUseVoronoi > 0.5 && uParcelCount > 0) {
-    vec3 cPos = vec3(abs(vLocalPos.x), vLocalPos.y, vLocalPos.z);
-    float bestD = 1e9;
-    float secondD = 1e9;
-    int bestSlot = 0;
-    vec3 bestRgb = vColor;
-    for (int i = 0; i < 34; i++) {
-      if (i >= uParcelCount) break;
-      vec3 diff = cPos - uParcelCenters[i];
-      float wallDiff = abs(vMedial - uParcelMeta[i].w);
-      float d = sqrt(dot(diff, diff) + wallDiff * 0.95);
-      if (d < bestD) {
-        secondD = bestD;
-        bestD = d;
-        bestSlot = i;
-        bestRgb = uParcelMeta[i].rgb;
-      } else if (d < secondD) {
-        secondD = d;
-      }
-    }
-    float borderGap = secondD - bestD;
-    float borderAA = max(fwidth(borderGap), 0.004);
-    parcelBorder = 1.0 - smoothstep(0.002, 0.010 + borderAA * 1.25, borderGap);
-    pIdx = vLocalPos.x < 0.0 ? bestSlot : (34 + bestSlot);
-    parcelColor = bestRgb;
-  }
-
-  // Bright clinical warm pinkish-coral pial tissue + deep sulcal crevices + fine pial micro-vessels.
-  vec3 sulcalTint = vec3(0.46, 0.22, 0.24);
-  vec3 gyralTint = vec3(0.95, 0.78, 0.72);
-  vec3 tissueAlbedo = mix(sulcalTint, gyralTint, curvAO);
-
-  if (uIsBrainstem > 0.5) {
-    vec3 cerebCol = mix(vec3(0.52, 0.29, 0.29), vec3(0.90, 0.74, 0.68), curvAO);
-    vec3 stemCol = mix(vec3(0.76, 0.68, 0.65), vec3(0.92, 0.86, 0.82), curvAO);
-    tissueAlbedo = mix(stemCol, cerebCol, isCerebellum);
-  } else if (uIsNucleus < 0.5) {
-    float v1 = abs(noiseP(vLocalPos * 16.0) - 0.5);
-    float v2 = abs(noiseP(vLocalPos * 31.0 + vec3(4.2)) - 0.5);
-    float veinMask = (1.0 - smoothstep(0.007, 0.048, v1)) * 0.65 + (1.0 - smoothstep(0.006, 0.042, v2)) * 0.35;
-    veinMask *= (1.0 - curvAO * 0.76);
-    tissueAlbedo = mix(tissueAlbedo, vec3(0.52, 0.11, 0.15), clamp(veinMask * 0.62, 0.0, 0.56));
-  }
-
-  // Subtle Desikan-Killiany atlas tint keeping warm cortical anatomy dominant.
-  float effectiveAtlas = uAtlasTint * (0.34 + 0.66 * curvAO);
-  vec3 baseAlbedo = uIsNucleus > 0.5
-    ? mix(parcelColor * 0.90, vec3(0.97), 0.12)
-    : mix(tissueAlbedo, parcelColor, effectiveAtlas);
-
-  // Crisp anti-aliased dark Voronoi parcel contour lines on cortical atlas (stronger in vivid Atlas mode).
-  if (uAtlasTint > 0.15 && uIsNucleus < 0.5 && uIsBrainstem < 0.5) {
-    float borderDarken = mix(0.28, 0.44, smoothstep(0.38, 0.78, uAtlasTint));
-    baseAlbedo *= (1.0 - parcelBorder * borderDarken);
-  }
-
-  // Localized per-parcel hover / UNCERTAIN / FAIL highlight with razor-smooth Voronoi borders.
-  float pState = uUseParcelStates > 0.5 ? readParcelState(pIdx) : 0.0;
-  vec3 emissive = vec3(0.0);
-
-  if (pState > 0.5 && pState < 1.5) {
-    baseAlbedo = mix(baseAlbedo, mix(parcelColor, vec3(0.76, 0.97, 1.0), 0.44), 0.42);
-    emissive += vec3(0.16, 0.48, 0.66) * (0.24 + fresnel * 0.85 + parcelBorder * 0.78);
-  } else if (pState >= 1.5 && pState < 2.5) {
-    float pulse = 0.82 + 0.18 * sin(uTime * 4.8);
-    vec3 uncShade = mix(vec3(0.52, 0.28, 0.05), vec3(0.99, 0.72, 0.16), 0.30 + 0.70 * curvAO);
-    baseAlbedo = mix(baseAlbedo, uncShade, 0.70);
-    emissive += vec3(0.64, 0.36, 0.05) * pulse * (0.20 + fresnel * 0.62 + parcelBorder * 0.48);
-  } else if (pState >= 2.5 && pState < 3.5) {
-    float pulse = 0.82 + 0.18 * sin(uTime * 6.0);
-    vec3 failShade = mix(vec3(0.40, 0.07, 0.09), vec3(0.96, 0.24, 0.26), 0.28 + 0.72 * curvAO);
-    baseAlbedo = mix(baseAlbedo, failShade, 0.72);
-    emissive += vec3(0.70, 0.11, 0.15) * pulse * (0.20 + fresnel * 0.68 + parcelBorder * 0.52);
-  } else if (pState >= 3.5) {
-    emissive += vec3(0.06, 0.40, 0.26) * (0.12 + fresnel * 0.42);
-  }
-
-  // Bright clinical 3-point studio lighting (hemisphere ambient + +10% boosted warm key + crisp cool rim).
-  vec3 L1 = normalize(vec3(0.52, 0.70, 0.82));
-  vec3 L2 = normalize(vec3(-0.76, 0.18, 0.54));
-  vec3 L3 = normalize(vec3(-0.14, 0.48, -0.86));
-
-  float diff1 = max(dot(N, L1), 0.0);
-  float diff2 = max(dot(N, L2), 0.0);
-  float rimBack = pow(max(dot(N, L3), 0.0), 2.0) * 0.30;
-  float wrapSSS = clamp((dot(N, L1) + 0.48) / 1.48, 0.0, 1.0);
-  vec3 sssTint = uIsNucleus > 0.5 ? parcelColor * 0.30 : vec3(0.96, 0.40, 0.30) * 0.25;
-
-  vec3 H1 = normalize(L1 + V);
-  vec3 H2 = normalize(L2 + V);
-  float specBroad = pow(max(dot(N, H1), 0.0), 20.0) * 0.24;
-  float specWet = pow(max(dot(N, H1), 0.0), 96.0) * (uIsNucleus > 0.5 ? 0.58 : 0.70 * (0.18 + curvAO * 0.82));
-  float specRim = pow(max(dot(N, H2), 0.0), 34.0) * 0.22;
-
-  float aoFactor = uIsNucleus > 0.5 ? 1.0 : (0.64 + 0.36 * curvAO);
-  vec3 hemiAmb = mix(vec3(0.30, 0.33, 0.40), vec3(0.42, 0.39, 0.38), N.y * 0.5 + 0.5);
-  vec3 diffuseTerm = hemiAmb + vec3(1.04, 0.99, 0.94) * (diff1 * 0.88) + vec3(0.84, 0.94, 1.06) * (diff2 * 0.28);
-
-  vec3 lit = baseAlbedo * diffuseTerm * aoFactor
-           + sssTint * (wrapSSS * (1.0 - diff1 * 0.45)) * (0.50 + 0.50 * curvAO)
-           + vec3(1.0, 0.98, 0.96) * (specBroad + specWet)
-           + vec3(0.64, 0.86, 1.0) * (specRim + rimBack + fresnel * (uAlpha < 0.5 ? 0.16 : 0.22))
-           + uDomeColor * fresnel * (uAlpha < 0.5 ? 0.85 : 0.16)
-           + emissive;
-
-  // Dynamic muzzle flash illumination.
-  if (uMuzzleIntensity > 0.01) {
-    vec3 Lflash = normalize(uMuzzlePos - vViewPos);
-    float flashDiff = max(dot(N, Lflash), 0.0);
-    vec3 flashCol = uPolicyNonViolent > 0.5 ? vec3(0.35, 0.85, 1.0) : vec3(1.0, 0.76, 0.36);
-    lit += flashCol * flashDiff * uMuzzleIntensity * 0.85;
-  }
-
-  // Persistent 3D surface impact decals (craters/scorch in standard, lab rings in non-violent).
-  for (int i = 0; i < 20; i++) {
-    float rad = uDecals[i].w;
-    if (rad > 0.001) {
-      float d = distance(vWorldPos, uDecals[i].xyz);
-      if (d < rad * 1.45) {
-        if (uPolicyNonViolent > 0.5) {
-          float ring = 1.0 - smoothstep(0.0, rad * 0.32, abs(d - rad * 0.72));
-          float core = (1.0 - smoothstep(0.0, rad * 0.35, d)) * 0.45;
-          lit = mix(lit, uDecalColors[i] * 1.25, clamp(ring + core, 0.0, 0.92));
-        } else {
-          float charCore = 1.0 - smoothstep(0.0, rad * 0.72, d);
-          float emberRing = 1.0 - smoothstep(0.0, rad * 0.28, abs(d - rad * 0.78));
-          lit = mix(lit, vec3(0.06, 0.03, 0.03), charCore * 0.86);
-          lit += uDecalColors[i] * emberRing * 1.25;
-        }
-      }
-    }
-  }
-
-  // Emerald All-Clear scan-wave salute plane.
-  if (uScanWaveY > -1.9 && uScanWaveY < 1.9) {
-    float band = exp(-pow((vWorldPos.y - uScanWaveY) * 9.0, 2.0));
-    lit += vec3(0.15, 0.96, 0.62) * band * 1.2;
-  }
-
-  // Clean front-only Fresnel glass shell translucency (zero horizontal self-overlap striping).
-  float glassRim = pow(1.0 - NdotV, 2.4);
-  float outAlpha = uAlpha < 0.99
-    ? clamp(uAlpha * 0.52 + glassRim * (uAlpha < 0.10 ? 0.24 : 0.48), 0.02, 0.68)
-    : 1.0;
-  lit = pow(clamp(lit, 0.0, 1.40), vec3(0.94));
-  fragColor = vec4(lit, outAlpha);
-}
-"""
-
-_GEOMETRY_AND_RENDERER_JS = """\
+SHADERS_GEOMETRY_JS = """\
+// ---------- Core Math, Orientation & Left-Tab Sync ----------
 function clamp(v, lo, hi) {
   return Math.min(hi, Math.max(lo, v));
 }
 
 function lerp(a, b, t) {
   return a + (b - a) * t;
+}
+
+function shortestAngleDelta(cur, target) {
+  return ((target - cur + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+}
+
+function shortestAngleLerp(cur, target, t) {
+  return cur + shortestAngleDelta(cur, target) * t;
 }
 
 function roundedRectPath(ctx, x, y, w, h, r) {
@@ -533,51 +188,6 @@ function hexToRgb01(hex) {
   return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
 }
 
-// ---------- Deterministic 3D Gyral/Sulcal Procedural Noise ----------
-function hash3(ix, iy, iz) {
-  let n = (ix * 15731 + iy * 789221 + iz * 1376312589) | 0;
-  n = (n << 13) ^ n;
-  return 1.0 - (((n * (n * n * 15731 + 789221) + 1376312589) & 0x7fffffff) / 1073741824.0);
-}
-
-function smooth3(x, y, z) {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const iz = Math.floor(z);
-  const fx = x - ix;
-  const fy = y - iy;
-  const fz = z - iz;
-  const ux = fx * fx * (3 - 2 * fx);
-  const uy = fy * fy * (3 - 2 * fy);
-  const uz = fz * fz * (3 - 2 * fz);
-  const c000 = hash3(ix, iy, iz);
-  const c100 = hash3(ix + 1, iy, iz);
-  const c010 = hash3(ix, iy + 1, iz);
-  const c110 = hash3(ix + 1, iy + 1, iz);
-  const c001 = hash3(ix, iy, iz + 1);
-  const c101 = hash3(ix + 1, iy, iz + 1);
-  const c011 = hash3(ix, iy + 1, iz + 1);
-  const c111 = hash3(ix + 1, iy + 1, iz + 1);
-  const x00 = lerp(c000, c100, ux);
-  const x10 = lerp(c010, c110, ux);
-  const x01 = lerp(c001, c101, ux);
-  const x11 = lerp(c011, c111, ux);
-  return lerp(lerp(x00, x10, uy), lerp(x01, x11, uy), uz);
-}
-
-function gyralRidgeField(x, y, z) {
-  const wx = x * 3.3 + 0.56 * smooth3(x * 2.1 + 3.1, y * 2.1 - 1.7, z * 2.1 + 0.8);
-  const wy = y * 3.3 + 0.56 * smooth3(x * 2.1 - 4.3, y * 2.1 + 2.5, z * 2.1 - 1.9);
-  const wz = z * 3.3 + 0.56 * smooth3(x * 2.1 + 1.4, y * 2.1 + 3.8, z * 2.1 + 5.2);
-  const r1 = 1.0 - Math.abs(smooth3(wx * 1.40, wy * 1.40, wz * 1.40));
-  const r2 = 1.0 - Math.abs(smooth3(wx * 2.75 + 7.1, wy * 2.75 - 3.3, wz * 2.75 + 2.4));
-  const r3 = 1.0 - Math.abs(smooth3(wx * 5.20 - 2.1, wy * 5.20 + 6.7, wz * 5.20 - 4.8));
-  const raw = clamp(r1 * 0.58 + r2 * 0.28 + r3 * 0.14, 0, 1);
-  const crown = Math.pow(raw, 1.32);
-  const valley = clamp((raw - 0.26) / 0.74, 0, 1);
-  return clamp(crown * 0.62 + valley * 0.38, 0.02, 1.0);
-}
-
 function computeShatterEnvelope(ageSec, peakSec = 0.45, totalSec = 1.12, reducedMotion = false) {
   const maxAmp = reducedMotion ? 0.24 : 1.0;
   if (ageSec <= 0 || ageSec >= totalSec) return 0.0;
@@ -589,1069 +199,1843 @@ function computeShatterEnvelope(ageSec, peakSec = 0.45, totalSec = 1.12, reduced
   return maxAmp * Math.pow(1.0 - u, 2.2);
 }
 
-// ---------- Minimal 4x4 Matrix & 3D Camera Math ----------
-function mat4Identity() {
-  return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+const DEFAULT_ASSET_URLS = {
+  three_js: "/app/static/gamification/three.module.min.js",
+  gltf_loader_js: "/app/static/gamification/GLTFLoader.js",
+  niivue_js: "/app/static/gamification/niivue.min.js",
+  brain_atlas_glb: "/app/static/gamification/brain_atlas.glb",
+  brain_volume_nii: "/app/static/gamification/brain_volume.nii.gz",
+};
+
+const RANGE_CAMERA_ORIGIN = [0.0, 0.08, 4.10];
+const RANGE_BRAIN_CENTER = [0.0, 0.08, 0.0];
+const STEEL_TARGETS_SPEC = {
+  prev: {
+    action: "prev",
+    pos: [-2.35, 0.06, -0.35],
+    rotY: 0.34,
+    size: [1.06, 1.18],
+    shape: "plate",
+    title: "◀ PREV",
+    subtitle: "SUBJECT",
+    lockLabel: "◀ PREV SUBJECT",
+    accent: "#eab308",
+  },
+  next: {
+    action: "next",
+    pos: [2.35, 0.06, -0.35],
+    rotY: -0.34,
+    size: [1.06, 1.18],
+    shape: "plate",
+    title: "NEXT ▶",
+    subtitle: "CONFIRM",
+    lockLabel: "CONFIRM & NEXT ▶",
+    accent: "#10b981",
+  },
+  undo: {
+    action: "undo",
+    pos: [0.0, 1.55, -0.35],
+    rotY: 0.0,
+    size: [0.72, 0.72],
+    shape: "disc",
+    title: "↺ UNDO",
+    subtitle: "LAST SHOT",
+    lockLabel: "↺ UNDO LAST SHOT",
+    accent: "#38bdf8",
+  },
+};
+
+const VIEW_SYNC_DEFAULTS = {
+  Overview: {
+    tag: "DUAL 3D",
+    visibleHemispheres: ["L", "R"],
+    dirYup: [-0.6402, 0.4247, -0.6402],
+    niivue: { azimuth: 135, elevation: 22 },
+  },
+  "lh.pial.left": {
+    tag: "LH LATERAL",
+    visibleHemispheres: ["L"],
+    dirYup: [-1.0, 0.0, 0.0],
+    niivue: { azimuth: 270, elevation: 0 },
+  },
+  "lh.pial.right": {
+    tag: "LH MEDIAL",
+    visibleHemispheres: ["L"],
+    dirYup: [1.0, 0.0, 0.0],
+    niivue: { azimuth: 90, elevation: 0 },
+  },
+  "rh.pial.left": {
+    tag: "RH MEDIAL",
+    visibleHemispheres: ["R"],
+    dirYup: [-1.0, 0.0, 0.0],
+    niivue: { azimuth: 270, elevation: 0 },
+  },
+  "rh.pial.right": {
+    tag: "RH LATERAL",
+    visibleHemispheres: ["R"],
+    dirYup: [1.0, 0.0, 0.0],
+    niivue: { azimuth: 90, elevation: 0 },
+  },
+};
+
+function resolveMontageTabView(tabText) {
+  const raw = String(tabText || "").trim().toLowerCase();
+  if (!raw) return null;
+  if (raw.includes("lh.pial.left") || (raw.includes("lh") && raw.includes("lateral"))) return "lh.pial.left";
+  if (raw.includes("lh.pial.right") || (raw.includes("lh") && raw.includes("medial"))) return "lh.pial.right";
+  if (raw.includes("rh.pial.left") || (raw.includes("rh") && raw.includes("medial"))) return "rh.pial.left";
+  if (raw.includes("rh.pial.right") || (raw.includes("rh") && raw.includes("lateral"))) return "rh.pial.right";
+  if (raw === "overview" || raw.includes("overview")) return "Overview";
+  return null;
 }
 
-function mat4Mul(a, b) {
-  const out = new Float32Array(16);
-  for (let col = 0; col < 4; col += 1) {
-    const b0 = b[col * 4];
-    const b1 = b[col * 4 + 1];
-    const b2 = b[col * 4 + 2];
-    const b3 = b[col * 4 + 3];
-    out[col * 4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
-    out[col * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
-    out[col * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
-    out[col * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
-  }
-  return out;
-}
+function computeBrainRotationForView(viewKey, orientation = null) {
+  const key = VIEW_SYNC_DEFAULTS[viewKey] ? viewKey : "Overview";
+  const def = VIEW_SYNC_DEFAULTS[key];
+  const camSpec = orientation && orientation.camera_views && orientation.camera_views[key];
+  const dir = (camSpec && camSpec.camera_direction_three_yup) || def.dirYup;
+  const vis = (camSpec && camSpec.visible_hemispheres) || def.visibleHemispheres;
 
-function mat4Perspective(fovRad, aspect, near, far) {
-  const f = 1.0 / Math.tan(fovRad * 0.5);
-  const nf = 1.0 / (near - far);
-  const out = new Float32Array(16);
-  out[0] = f / Math.max(0.1, aspect);
-  out[5] = f;
-  out[10] = (far + near) * nf;
-  out[11] = -1;
-  out[14] = 2 * far * near * nf;
-  return out;
-}
+  // Brain sits at origin facing FPS camera at +Z (Euler XYZ: Ry rotates dir into YZ plane, Rx tilts dir to +Z).
+  const dx = Number(dir[0] || 0);
+  const dy = Number(dir[1] || 0);
+  const dz = Number(dir[2] || 0);
+  const horiz = Math.hypot(dx, dz);
+  const ry = horiz > 1e-6 ? -Math.atan2(dx, dz) : 0.0;
+  const rx = Math.atan2(dy, Math.max(1e-6, horiz));
 
-function mat4Translate(tx, ty, tz) {
-  const m = mat4Identity();
-  m[12] = tx;
-  m[13] = ty;
-  m[14] = tz;
-  return m;
-}
-
-function mat4RotateX(rad) {
-  const c = Math.cos(rad);
-  const s = Math.sin(rad);
-  return new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]);
-}
-
-function mat4RotateY(rad) {
-  const c = Math.cos(rad);
-  const s = Math.sin(rad);
-  return new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]);
-}
-
-function buildCameraMatrices(cam, width, height, targetMode = "surface_68") {
-  const aspect = Math.max(0.25, width / Math.max(1, height));
-  const fovDeg = 38;
-  const proj = mat4Perspective((fovDeg * Math.PI) / 180, aspect, 0.1, 30.0);
-  const tanHalfFov = Math.tan((fovDeg * Math.PI) / 360);
-  const isOrbitMode = targetMode === "preproc_drones" || targetMode === "generic_multi";
-  const minHalfW = isOrbitMode ? 1.82 : 1.44;
-  const minHalfH = isOrbitMode ? 1.32 : 1.18;
-  const distForW = minHalfW / (tanHalfFov * Math.max(0.52, aspect));
-  const distForH = minHalfH / tanHalfFov;
-  const baseDist = clamp(Math.max(3.6, distForW, distForH), 3.6, isOrbitMode ? 7.6 : 6.2);
-  const dist = baseDist / clamp(cam.zoom, 0.72, 2.65);
-  const trans = mat4Translate(cam.panX || 0, cam.panY || 0, -dist);
-  const rx = mat4RotateX(cam.pitch);
-  const ry = mat4RotateY(cam.yaw);
-  const modelView = mat4Mul(trans, mat4Mul(rx, ry));
-  const mvp = mat4Mul(proj, modelView);
-  const rotMat = mat4Mul(rx, ry);
-  const normalMat3 = new Float32Array([
-    rotMat[0], rotMat[1], rotMat[2],
-    rotMat[4], rotMat[5], rotMat[6],
-    rotMat[8], rotMat[9], rotMat[10],
-  ]);
-  return { proj, modelView, mvp, rotMat, normalMat3, dist };
-}
-
-function projectPoint3D(pos, mats, width, height) {
-  const m = mats.mvp;
-  const mv = mats.modelView;
-  const x = pos[0];
-  const y = pos[1];
-  const z = pos[2];
-  const cx = m[0] * x + m[4] * y + m[8] * z + m[12];
-  const cy = m[1] * x + m[5] * y + m[9] * z + m[13];
-  const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
-  const vx = mv[0] * x + mv[4] * y + mv[8] * z + mv[12];
-  const vy = mv[1] * x + mv[5] * y + mv[9] * z + mv[13];
-  const vz = mv[2] * x + mv[6] * y + mv[10] * z + mv[14];
-  const invW = Math.abs(cw) > 1e-5 ? 1.0 / cw : 1.0;
   return {
-    sx: (cx * invW * 0.5 + 0.5) * width,
-    sy: (0.5 - cy * invW * 0.5) * height,
-    ndcZ: vz,
-    depth: -vz,
-    scalePx: (height * 0.62) / Math.max(0.4, -vz),
-    viewPos: [vx, vy, vz],
+    viewKey: key,
+    rx,
+    ry,
+    visibleHemispheres: Array.isArray(vis) ? vis.slice() : ["L", "R"],
+    tag: def.tag,
+    niivue: { ...def.niivue },
   };
 }
 
-function rotateNormal3D(norm, rotMat) {
-  return [
-    rotMat[0] * norm[0] + rotMat[4] * norm[1] + rotMat[8] * norm[2],
-    rotMat[1] * norm[0] + rotMat[5] * norm[1] + rotMat[9] * norm[2],
-    rotMat[2] * norm[0] + rotMat[6] * norm[1] + rotMat[10] * norm[2],
-  ];
-}
-
-// ---------- Bilateral 34-Centroid Voronoi Parcel Metric (1:1 Shader & Picking Match) ----------
-function buildParcelVoronoiTable(targets, targetMode) {
-  const centersFlat = new Float32Array(34 * 3);
-  const metaFlat = new Float32Array(34 * 4);
-  if (targetMode !== "surface_68" || !Array.isArray(targets) || !targets.length) {
-    return { entries: [], centersFlat, metaFlat, count: 0 };
-  }
-  const byBase = new Map();
-  const entries = [];
-  for (let i = 0; i < targets.length; i += 1) {
-    const t = targets[i];
-    const tid = String(t.target_id || "");
-    const hemi = t.hemisphere || (tid.startsWith("L ") ? "L" : tid.startsWith("R ") ? "R" : "L");
-    const base = tid.length > 2 && tid[1] === " " ? tid.slice(2) : tid;
-    let rec = byBase.get(base);
-    if (!rec) {
-      if (entries.length >= 34) continue;
-      const tp = t.pos || [0.55, 0.1, 0.0];
-      const rgb = hexToRgb01(t.color || "#5ea8ff");
-      rec = {
-        slot: entries.length,
-        base,
-        center: [Math.abs(tp[0]), tp[1], tp[2]],
-        rgb,
-        isMedial: (t.wall || "lateral") === "medial" ? 1.0 : 0.0,
-        lhTargetIdx: -1,
-        rhTargetIdx: -1,
-      };
-      byBase.set(base, rec);
-      entries.push(rec);
-    }
-    if (hemi === "L") rec.lhTargetIdx = i;
-    else if (hemi === "R") rec.rhTargetIdx = i;
-  }
-  for (let i = 0; i < entries.length; i += 1) {
-    const e = entries[i];
-    centersFlat[i * 3] = e.center[0];
-    centersFlat[i * 3 + 1] = e.center[1];
-    centersFlat[i * 3 + 2] = e.center[2];
-    metaFlat[i * 4] = e.rgb[0];
-    metaFlat[i * 4 + 1] = e.rgb[1];
-    metaFlat[i * 4 + 2] = e.rgb[2];
-    metaFlat[i * 4 + 3] = e.isMedial;
-  }
-  return { entries, centersFlat, metaFlat, count: entries.length };
-}
-
-function evaluateCorticalVoronoi(pos, medialVal, parcelTable) {
-  if (!parcelTable || !parcelTable.count) {
-    return { slot: 0, targetIdx: 0, color: [0.95, 0.78, 0.72], center: pos };
-  }
-  const cx = Math.abs(pos[0]);
-  const cy = pos[1];
-  const cz = pos[2];
-  const isLeft = pos[0] < 0;
-  let bestSlot = 0;
-  let bestD = 1e9;
-  for (let i = 0; i < parcelTable.count; i += 1) {
-    const e = parcelTable.entries[i];
-    const dx = cx - e.center[0];
-    const dy = cy - e.center[1];
-    const dz = cz - e.center[2];
-    const wallDiff = Math.abs(medialVal - e.isMedial);
-    const d = Math.sqrt(dx * dx + dy * dy + dz * dz + wallDiff * 0.95);
-    if (d < bestD) {
-      bestD = d;
-      bestSlot = i;
-    }
-  }
-  const hit = parcelTable.entries[bestSlot];
-  const targetIdx = isLeft
-    ? (hit.lhTargetIdx >= 0 ? hit.lhTargetIdx : Math.max(0, hit.rhTargetIdx))
-    : (hit.rhTargetIdx >= 0 ? hit.rhTargetIdx : Math.max(0, hit.lhTargetIdx));
-  const signedCenter = [isLeft ? -hit.center[0] : hit.center[0], hit.center[1], hit.center[2]];
-  return { slot: bestSlot, targetIdx, color: hit.rgb, center: signedCenter };
-}
-
-// ---------- Procedural 3D Anatomical Geometry Builders ----------
-function smoothMaxFillet(a, b, k) {
-  const h = clamp(0.5 + (0.5 * (b - a)) / k, 0, 1);
-  return lerp(a, b, h) + k * h * (1.0 - h);
-}
-
-function deformCorticalPoint(sx, sy, sz, sideSign) {
-  // Sculpt unmistakably human cerebral hemisphere: deep Sylvian fissure notch, prominent
-  // forward-inferior temporal pole, tentorial arch for cerebellum, central & STS sulci,
-  // and a C2-smooth interhemispheric medial wall with organic anterior/posterior pole fillets.
-  const lateralSide = sx * sideSign;
-  let y = sy * 0.78;
-  let z = sz * 1.18;
-
-  // Unified C2-smooth medial plane fillet across lateralSide = 0 eliminates sharp anterior/posterior
-  // corners in Inferior & Superior silhouettes while keeping the mid-medial wall flat along the fissure.
-  const poleFactor = Math.pow(Math.abs(sz), 2.2);
-  const rawOvoid = 0.27 + lateralSide * 0.51;
-  const xWall = 0.052 + 0.048 * poleFactor;
-  const filletRad = lerp(0.18, 0.34, poleFactor);
-  let xAbs = smoothMaxFillet(rawOvoid, xWall, filletRad);
-
-  if (lateralSide < 0) {
-    // Organic anterior/posterior medial corner recess (m^2 preserves C1 horizontal tangent at poles).
-    const medialDepth = -lateralSide;
-    z -= sz * (0.12 * poleFactor) * (medialDepth * medialDepth);
-    // Medial hilum (corpus callosum / brainstem notch), smoothly tapered into lateralSide = 0.
-    const hilumFade = clamp(medialDepth / 0.25, 0, 1);
-    const hilum = Math.exp(-((y + 0.08) * (y + 0.08) * 9.0 + (z - 0.04) * (z - 0.04) * 5.0));
-    xAbs += hilum * hilumFade * 0.072;
-  }
-
-  let x = sideSign * xAbs;
-
-  // Frontal pole curvature + orbital floor flattening (preserving midline clearance).
-  if (z > 0.22) {
-    const frontT = clamp((z - 0.22) / 0.96, 0, 1);
-    const localW = Math.max(0, x * sideSign - 0.052);
-    x = sideSign * (0.052 + localW * (1.0 - 0.14 * frontT * frontT));
-    if (y < -0.18) y = lerp(y, -0.18, 0.42 * frontT);
-  }
-
-  // Occipital pole taper + generous tentorial arch carving space for cerebellum underneath.
-  if (z < -0.22) {
-    const occT = clamp((-z - 0.22) / 0.96, 0, 1);
-    const localW = Math.max(0, x * sideSign - 0.052);
-    x = sideSign * (0.052 + localW * (1.0 - 0.22 * occT * occT));
-    if (y < -0.12) y += 0.30 * occT * clamp((-y - 0.12) / 0.62, 0, 1);
-  }
-
-  // Prominent temporal lobe overhang + forward-protruding temporal pole beneath Sylvian fissure.
-  const tempMask =
-    clamp((lateralSide - 0.10) / 0.60, 0, 1) *
-    Math.exp(-Math.pow((y + 0.30) / 0.30, 2)) *
-    Math.exp(-Math.pow((z - 0.02) / 0.56, 2));
-  const tempPoleMask =
-    clamp((lateralSide - 0.14) / 0.56, 0, 1) *
-    Math.exp(-Math.pow((y + 0.32) / 0.22, 2)) *
-    Math.exp(-Math.pow((z - 0.44) / 0.24, 2));
-  x += sideSign * (tempMask * 0.22 + tempPoleMask * 0.12);
-  y -= tempMask * 0.13 + tempPoleMask * 0.08;
-  z += tempMask * 0.12 + tempPoleMask * 0.17;
-
-  // Deep lateral Sylvian fissure (lateral sulcus) notch separating frontal/parietal operculum & temporal lobe.
-  const sylvianY = -0.14 + clamp(-z * 0.40, -0.24, 0.28);
-  const sylvianMask =
-    clamp((lateralSide - 0.18) / 0.52, 0, 1) *
-    Math.exp(-Math.pow((y - sylvianY) / 0.085, 2)) *
-    clamp((z + 0.52) / 0.38, 0, 1) *
-    clamp((0.64 - z) / 0.30, 0, 1);
-
-  // Central sulcus (Rolando) oblique groove separating frontal & parietal lobes.
-  const centralZ = -0.06 - y * 0.22;
-  const centralMask =
-    clamp((y + 0.05) / 0.55, 0, 1) *
-    clamp((lateralSide + 0.12) / 0.6, 0, 1) *
-    Math.exp(-Math.pow((z - centralZ) / 0.062, 2));
-
-  // Superior temporal sulcus running parallel beneath Sylvian fissure.
-  const stsY = sylvianY - 0.22;
-  const stsMask =
-    clamp((lateralSide - 0.26) / 0.55, 0, 1) *
-    Math.exp(-Math.pow((y - stsY) / 0.062, 2)) *
-    clamp((z + 0.55) / 0.35, 0, 1) *
-    clamp((0.46 - z) / 0.35, 0, 1);
-
-  // Medial parieto-occipital & calcarine sulci.
-  const medialMask = clamp((-lateralSide - 0.10) / 0.45, 0, 1);
-  const calcarineMask =
-    medialMask *
-    Math.exp(-Math.pow((y + 0.06 - (z + 0.72) * 0.24) / 0.06, 2)) *
-    clamp((-z - 0.32) / 0.3, 0, 1);
-
-  const gyrus = gyralRidgeField(x * 1.18, y * 1.18, z * 1.18);
-  const sulcusCarve = sylvianMask * 0.132 + centralMask * 0.056 + stsMask * 0.048 + calcarineMask * 0.048;
-  const medialScale = lerp(0.48, 1.0, clamp((lateralSide + 0.18) / 0.36, 0, 1));
-  const disp = ((gyrus - 0.44) * 0.072 - sulcusCarve) * medialScale;
-
-  x += sx * disp;
-  // Strictly preserve hemisphere sign across medial fissure so vLocalPos.x always identifies L/R cleanly.
-  if (x * sideSign < 0.032) {
-    x = sideSign * 0.032;
-  }
-  y += sy * disp + 0.05;
-  z += sz * disp;
-
-  const curv = clamp(gyrus - sulcusCarve * 5.2, 0.02, 1.0);
-  const isMedial = lateralSide < -0.14;
-  return { pos: [x, y, z], curv, isMedial, medialVal: isMedial ? 1.0 : 0.0 };
-}
-
-function buildHemisphereGeometry(sideSign, targets, targetMode, rings = 48, segs = 64, prebuiltTable = null) {
-  const parcelTable = prebuiltTable || buildParcelVoronoiTable(targets, targetMode);
-  const verts = [];
-  const basePos = [];
-  const curvs = [];
-  const isMedials = [];
-  const medialVals = [];
-  const parcelIds = [];
-  const colors = [];
-  const normals = [];
-  const centroids = [];
-  const indices = [];
-
-  for (let r = 0; r <= rings; r += 1) {
-    const phi = (r / rings) * Math.PI;
-    const sinPhi = Math.sin(phi);
-    const cosPhi = Math.cos(phi);
-    for (let s = 0; s <= segs; s += 1) {
-      const theta = (s / segs) * Math.PI * 2;
-      const sx = sinPhi * Math.cos(theta);
-      const sy = cosPhi;
-      const sz = sinPhi * Math.sin(theta);
-      const deformed = deformCorticalPoint(sx, sy, sz, sideSign);
-      const assigned = evaluateCorticalVoronoi(deformed.pos, deformed.medialVal, parcelTable);
-      basePos.push(deformed.pos);
-      curvs.push(deformed.curv);
-      isMedials.push(Boolean(deformed.isMedial));
-      medialVals.push(deformed.medialVal);
-      parcelIds.push(assigned.targetIdx);
-      colors.push(assigned.color);
-      normals.push([0, 0, 0]);
-      centroids.push(assigned.center);
-    }
-  }
-
-  const rowStride = segs + 1;
-  // Outward counter-clockwise (CCW) triangle winding so face normals strictly face outward.
-  for (let r = 0; r < rings; r += 1) {
-    for (let s = 0; s < segs; s += 1) {
-      const i0 = r * rowStride + s;
-      const i1 = i0 + 1;
-      const i2 = i0 + rowStride;
-      const i3 = i2 + 1;
-      indices.push(i0, i1, i2, i1, i3, i2);
-    }
-  }
-
-  // Accumulate smooth outward area-weighted vertex normals from CCW triangles.
-  for (let t = 0; t < indices.length; t += 3) {
-    const a = basePos[indices[t]];
-    const b = basePos[indices[t + 1]];
-    const c = basePos[indices[t + 2]];
-    const abx = b[0] - a[0];
-    const aby = b[1] - a[1];
-    const abz = b[2] - a[2];
-    const acx = c[0] - a[0];
-    const acy = c[1] - a[1];
-    const acz = c[2] - a[2];
-    const nx = aby * acz - abz * acy;
-    const ny = abz * acx - abx * acz;
-    const nz = abx * acy - aby * acx;
-    for (let k = 0; k < 3; k += 1) {
-      const vn = normals[indices[t + k]];
-      vn[0] += nx;
-      vn[1] += ny;
-      vn[2] += nz;
-    }
-  }
-
-  // Weld seam normals across theta=0 / theta=2pi and average poles for seamless shading.
-  for (let r = 0; r <= rings; r += 1) {
-    const aIdx = r * rowStride;
-    const bIdx = aIdx + segs;
-    const na = normals[aIdx];
-    const nb = normals[bIdx];
-    const sx = na[0] + nb[0];
-    const sy = na[1] + nb[1];
-    const sz = na[2] + nb[2];
-    na[0] = nb[0] = sx;
-    na[1] = nb[1] = sy;
-    na[2] = nb[2] = sz;
-  }
-  for (const poleRow of [0, rings]) {
-    let px = 0;
-    let py = 0;
-    let pz = 0;
-    for (let s = 0; s < segs; s += 1) {
-      const vn = normals[poleRow * rowStride + s];
-      px += vn[0];
-      py += vn[1];
-      pz += vn[2];
-    }
-    for (let s = 0; s <= segs; s += 1) {
-      const vn = normals[poleRow * rowStride + s];
-      vn[0] = px;
-      vn[1] = py;
-      vn[2] = pz;
-    }
-  }
-
-  const centerX = sideSign * 0.36;
-  const centerY = 0.05;
-  const centerZ = 0.0;
-  const hemiVal = sideSign < 0 ? -1.0 : 1.0;
-  const pickSamples = [];
-  const sampleStep = basePos.length > 2600 ? 2 : 1;
-  for (let i = 0; i < basePos.length; i += 1) {
-    const p = basePos[i];
-    const n = normals[i];
-    const nl = Math.hypot(n[0], n[1], n[2]);
-    let nx;
-    let ny;
-    let nz;
-    if (nl < 1e-6) {
-      const rx = p[0] - centerX;
-      const ry = p[1] - centerY;
-      const rz = p[2] - centerZ;
-      const rl = Math.hypot(rx, ry, rz) || 1.0;
-      nx = rx / rl;
-      ny = ry / rl;
-      nz = rz / rl;
-    } else {
-      nx = n[0] / nl;
-      ny = n[1] / nl;
-      nz = n[2] / nl;
-    }
-    const col = colors[i];
-    const cen = centroids[i];
-    // Vertex layout (16 floats): pos(3), norm(3), color(3), curv(1), parcelIdx(1), hemi(1), centroid(3), medialVal(1)
-    verts.push(
-      p[0],
-      p[1],
-      p[2],
-      nx,
-      ny,
-      nz,
-      col[0],
-      col[1],
-      col[2],
-      curvs[i],
-      parcelIds[i],
-      hemiVal,
-      cen[0],
-      cen[1],
-      cen[2],
-      medialVals[i]
-    );
-    if (i % sampleStep === 0) {
-      pickSamples.push({
-        pos: p,
-        norm: [nx, ny, nz],
-        parcelIdx: parcelIds[i],
-        hemi: sideSign < 0 ? "lh" : "rh",
-        isMedial: isMedials[i],
-        medialVal: medialVals[i],
-      });
-    }
-  }
-
-  return {
-    vertices: new Float32Array(verts),
-    indices: new Uint16Array(indices),
-    pickSamples,
-    center: [centerX, centerY, centerZ],
-    parcelTable,
-  };
-}
-
-function buildEllipsoidGeometry(pos, radii, shape, colorHex, parcelIdx, hemiVal, rings = 14, segs = 18) {
-  const col = hexToRgb01(colorHex);
-  const verts = [];
-  const indices = [];
-  const basePos = [];
-  const analyticNormals = [];
-  const accumNormals = [];
-
-  for (let r = 0; r <= rings; r += 1) {
-    const phi = (r / rings) * Math.PI;
-    const sinPhi = Math.sin(phi);
-    const cosPhi = Math.cos(phi);
-    for (let s = 0; s <= segs; s += 1) {
-      const theta = (s / segs) * Math.PI * 2;
-      let lx = sinPhi * Math.cos(theta);
-      let ly = cosPhi;
-      let lz = sinPhi * Math.sin(theta);
-
-      if (shape === "arch") {
-        ly += Math.cos(lz * 1.45) * 0.42 - 0.16;
-      } else if (shape === "seahorse") {
-        ly -= Math.sin(lz * 1.7) * 0.35;
-        lx += Math.cos(lz * 1.6) * 0.18 * (hemiVal || 1);
-      } else if (shape === "stem") {
-        const pons = Math.exp(-Math.pow((ly - 0.22) / 0.32, 2)) * 0.38;
-        lz += pons;
-        lx *= 1.0 + pons * 0.45 - clamp(-ly, 0, 1) * 0.34;
-      } else if (shape === "cerebellum") {
-        const folia = Math.sin(ly * 18.0 + lz * 6.0) * 0.055;
-        lx *= 1.0 + folia;
-        lz *= 1.0 + folia;
-      }
-
-      const wx = pos[0] + lx * radii[0];
-      const wy = pos[1] + ly * radii[1];
-      const wz = pos[2] + lz * radii[2];
-      basePos.push([wx, wy, wz]);
-      analyticNormals.push([lx / Math.max(0.02, radii[0]), ly / Math.max(0.02, radii[1]), lz / Math.max(0.02, radii[2])]);
-      accumNormals.push([0, 0, 0]);
-    }
-  }
-
-  const stride = segs + 1;
-  // Outward counter-clockwise (CCW) winding matching outward normals.
-  for (let r = 0; r < rings; r += 1) {
-    for (let s = 0; s < segs; s += 1) {
-      const i0 = r * stride + s;
-      const i1 = i0 + 1;
-      const i2 = i0 + stride;
-      const i3 = i2 + 1;
-      indices.push(i0, i1, i2, i1, i3, i2);
-    }
-  }
-
-  for (let t = 0; t < indices.length; t += 3) {
-    const a = basePos[indices[t]];
-    const b = basePos[indices[t + 1]];
-    const c = basePos[indices[t + 2]];
-    const abx = b[0] - a[0];
-    const aby = b[1] - a[1];
-    const abz = b[2] - a[2];
-    const acx = c[0] - a[0];
-    const acy = c[1] - a[1];
-    const acz = c[2] - a[2];
-    const nx = aby * acz - abz * acy;
-    const ny = abz * acx - abx * acz;
-    const nz = abx * acy - aby * acx;
-    for (let k = 0; k < 3; k += 1) {
-      const vn = accumNormals[indices[t + k]];
-      vn[0] += nx;
-      vn[1] += ny;
-      vn[2] += nz;
-    }
-  }
-
-  for (let r = 0; r <= rings; r += 1) {
-    const aIdx = r * stride;
-    const bIdx = aIdx + segs;
-    const na = accumNormals[aIdx];
-    const nb = accumNormals[bIdx];
-    const sx = na[0] + nb[0];
-    const sy = na[1] + nb[1];
-    const sz = na[2] + nb[2];
-    na[0] = nb[0] = sx;
-    na[1] = nb[1] = sy;
-    na[2] = nb[2] = sz;
-  }
-
-  for (let i = 0; i < basePos.length; i += 1) {
-    const p = basePos[i];
-    const fn = accumNormals[i];
-    const fl = Math.hypot(fn[0], fn[1], fn[2]);
-    const useN = fl > 1e-6 ? fn : analyticNormals[i];
-    const nl = Math.hypot(useN[0], useN[1], useN[2]) || 1.0;
-    verts.push(
-      p[0],
-      p[1],
-      p[2],
-      useN[0] / nl,
-      useN[1] / nl,
-      useN[2] / nl,
-      col[0],
-      col[1],
-      col[2],
-      0.85,
-      parcelIdx,
-      hemiVal,
-      pos[0],
-      pos[1],
-      pos[2],
-      0.0
-    );
-  }
-  return { vertices: new Float32Array(verts), indices: new Uint16Array(indices), center: pos };
-}
-
-function mergeGeometries(list) {
-  let totalVerts = 0;
-  let totalIndices = 0;
-  for (const g of list) {
-    totalVerts += g.vertices.length;
-    totalIndices += g.indices.length;
-  }
-  const vertices = new Float32Array(totalVerts);
-  const indices = new Uint16Array(totalIndices);
-  let vOff = 0;
-  let iOff = 0;
-  let vBase = 0;
-  for (const g of list) {
-    vertices.set(g.vertices, vOff);
-    for (let k = 0; k < g.indices.length; k += 1) {
-      indices[iOff + k] = g.indices[k] + vBase;
-    }
-    vBase += g.vertices.length / 16;
-    vOff += g.vertices.length;
-    iOff += g.indices.length;
-  }
-  return { vertices, indices };
-}
-
-function buildCerebellumBrainstemParts() {
-  // Anatomical cerebellum lobes + vermis + brainstem (pons/medulla) seated cleanly beneath hemispheres.
-  const lhCereb = buildEllipsoidGeometry([-0.29, -0.49, -0.56], [0.27, 0.20, 0.24], "cerebellum", "#d9a99d", 0, -1, 16, 22);
-  const rhCereb = buildEllipsoidGeometry([0.29, -0.49, -0.56], [0.27, 0.20, 0.24], "cerebellum", "#d9a99d", 0, 1, 16, 22);
-  const vermis = buildEllipsoidGeometry([0.0, -0.48, -0.60], [0.11, 0.17, 0.20], "cerebellum", "#d4a397", 0, 0, 12, 16);
-  const stem = buildEllipsoidGeometry([0.0, -0.54, -0.22], [0.14, 0.34, 0.15], "stem", "#e4d5cd", 0, 0, 16, 20);
-  return {
-    lhPart: mergeGeometries([lhCereb]),
-    rhPart: mergeGeometries([rhCereb]),
-    midPart: mergeGeometries([vermis, stem]),
-  };
-}
-
-// ---------- WebGL2 PBR Renderer Wrapper ----------
-function createWebGLBrainRenderer(canvas) {
-  let gl = null;
+function resolveAbsoluteAssetUrl(url) {
+  const str = String(url || "").trim();
+  if (!str) return "";
   try {
-    gl = canvas.getContext("webgl2", {
+    if (globalThis.window && globalThis.window.location && globalThis.window.location.origin) {
+      return new URL(str, globalThis.window.location.origin).href;
+    }
+  } catch (_err) {
+    // Fallback to raw path in headless environments.
+  }
+  return str;
+}
+
+function computeDrone3DPos(target, timeSec, reducedMotion) {
+  const t = reducedMotion ? 0 : timeSec;
+  const ang = (target.phase || 0) + t * (target.speed || 0.25);
+  const r = target.orbit_r || 1.38;
+  const y = (target.orbit_y || 0) + Math.sin(ang * 2.0) * (reducedMotion ? 0 : 0.08);
+  return [Math.cos(ang) * r, y + RANGE_BRAIN_CENTER[1], Math.sin(ang) * r];
+}
+
+// ---------- Cached Offline ESM Loaders (Three.js 0.169 + GLTFLoader + Brain GLB + NiiVue) ----------
+let _threeBundlePromise = null;
+let _atlasGlbPromise = null;
+let _niivueModulePromise = null;
+
+function loadThreeBundle(assetUrls) {
+  if (_threeBundlePromise) return _threeBundlePromise;
+  const urls = { ...DEFAULT_ASSET_URLS, ...(assetUrls || {}) };
+  const threeHref = resolveAbsoluteAssetUrl(urls.three_js);
+  const gltfHref = resolveAbsoluteAssetUrl(urls.gltf_loader_js);
+  if (!threeHref || !gltfHref || typeof globalThis.window === "undefined" || !globalThis.window.location) {
+    return Promise.reject(new Error("Three.js offline ESM unavailable in headless environment"));
+  }
+  _threeBundlePromise = Promise.all([
+    import(/* @vite-ignore */ threeHref),
+    import(/* @vite-ignore */ gltfHref),
+  ])
+    .then(([THREE, gltfMod]) => {
+      if (!THREE || !THREE.WebGLRenderer || !gltfMod || !gltfMod.GLTFLoader) {
+        throw new Error("Invalid Three.js / GLTFLoader exports");
+      }
+      return { THREE, GLTFLoader: gltfMod.GLTFLoader };
+    })
+    .catch((err) => {
+      _threeBundlePromise = null;
+      throw err;
+    });
+  return _threeBundlePromise;
+}
+
+function loadBrainAtlasGlb(GLTFLoader, assetUrls) {
+  if (_atlasGlbPromise) return _atlasGlbPromise;
+  const urls = { ...DEFAULT_ASSET_URLS, ...(assetUrls || {}) };
+  const glbHref = resolveAbsoluteAssetUrl(urls.brain_atlas_glb);
+  _atlasGlbPromise = new Promise((resolve, reject) => {
+    const loader = new GLTFLoader();
+    loader.load(
+      glbHref,
+      (gltf) => resolve(gltf.scene),
+      undefined,
+      (err) => {
+        _atlasGlbPromise = null;
+        reject(err || new Error("Failed to load brain_atlas.glb"));
+      }
+    );
+  });
+  return _atlasGlbPromise;
+}
+
+function loadNiivueModule(assetUrls) {
+  if (_niivueModulePromise) return _niivueModulePromise;
+  const urls = { ...DEFAULT_ASSET_URLS, ...(assetUrls || {}) };
+  const nvHref = resolveAbsoluteAssetUrl(urls.niivue_js);
+  if (!nvHref || typeof globalThis.window === "undefined" || !globalThis.window.location) {
+    return Promise.reject(new Error("NiiVue unavailable in headless environment"));
+  }
+  _niivueModulePromise = import(/* @vite-ignore */ nvHref)
+    .then((mod) => {
+      if (!mod || !mod.Niivue) throw new Error("Missing Niivue export");
+      return mod;
+    })
+    .catch((err) => {
+      _niivueModulePromise = null;
+      throw err;
+    });
+  return _niivueModulePromise;
+}
+
+// ---------- Optional NiiVue 3D Volumetric Bridge ----------
+function createNiiVueBridge(canvas, assetUrls) {
+  let nv = null;
+  let loaded = false;
+  let loading = false;
+  let disposed = false;
+  let pendingView = { azimuth: 135, elevation: 22 };
+
+  async function ensureLoaded() {
+    if (loaded || loading || disposed || !canvas) return loaded;
+    loading = true;
+    try {
+      const mod = await loadNiivueModule(assetUrls);
+      if (disposed) return false;
+      const urls = { ...DEFAULT_ASSET_URLS, ...(assetUrls || {}) };
+      const volHref = resolveAbsoluteAssetUrl(urls.brain_volume_nii);
+      nv = new mod.Niivue({
+        backColor: [0.025, 0.032, 0.045, 1.0],
+        show3Dcrosshair: false,
+        isOrientCube: false,
+        isColorbar: false,
+        dragMode: 0,
+      });
+      await nv.attachToCanvas(canvas);
+      await nv.loadVolumes([{ url: volHref, colormap: "gray" }]);
+      const renderType = (mod.SLICE_TYPE && mod.SLICE_TYPE.RENDER) !== undefined ? mod.SLICE_TYPE.RENDER : 4;
+      if (typeof nv.setSliceType === "function") nv.setSliceType(renderType);
+      if (typeof nv.setRenderAzimuthElevation === "function") {
+        nv.setRenderAzimuthElevation(pendingView.azimuth, pendingView.elevation);
+      }
+      loaded = true;
+      return true;
+    } catch (_err) {
+      loaded = false;
+      return false;
+    } finally {
+      loading = false;
+    }
+  }
+
+  function setView(azimuth, elevation) {
+    pendingView = { azimuth, elevation };
+    if (loaded && nv && typeof nv.setRenderAzimuthElevation === "function") {
+      try {
+        nv.setRenderAzimuthElevation(azimuth, elevation);
+      } catch (_err) {
+        // Ignore transient resize/render errors.
+      }
+    }
+  }
+
+  function resize() {
+    if (loaded && nv && typeof nv.resizeListener === "function") {
+      try {
+        nv.resizeListener();
+      } catch (_err) {
+        // Ignore.
+      }
+    }
+  }
+
+  function dispose() {
+    disposed = true;
+    if (nv && typeof nv.cleanup === "function") {
+      try {
+        nv.cleanup();
+      } catch (_err) {
+        // Ignore cleanup errors.
+      }
+    }
+    nv = null;
+    loaded = false;
+  }
+
+  return { ensureLoaded, setView, resize, dispose, isLoaded: () => loaded };
+}
+
+// ---------- Offscreen Procedural Textures for Architectural Range & Steel Targets ----------
+function createConcreteFloorTexture(THREE) {
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.fillStyle = "#0e1219";
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle dark concrete grain
+  for (let i = 0; i < 2400; i += 1) {
+    const gx = (i * 97) % 512;
+    const gy = (i * 193) % 512;
+    const shade = 14 + (i % 14);
+    ctx.fillStyle = `rgb(${shade}, ${shade + 3}, ${shade + 8})`;
+    ctx.fillRect(gx, gy, 3, 3);
+  }
+
+  // Range lane markings & 5m / 10m distance stencils
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(18, 18, 476, 476);
+  ctx.beginPath();
+  ctx.moveTo(256, 0);
+  ctx.lineTo(256, 512);
+  ctx.moveTo(0, 170);
+  ctx.lineTo(512, 170);
+  ctx.moveTo(0, 340);
+  ctx.lineTo(512, 340);
+  ctx.stroke();
+
+  ctx.fillStyle = "rgba(203, 213, 225, 0.24)";
+  ctx.font = "700 22px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText("5M · RANGE BAY 01", 256, 330);
+  ctx.fillText("10M · SPECIMEN LINE", 256, 160);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  return tex;
+}
+
+function createSteelPlateTexture(THREE, title, subtitle, accentHex, shape) {
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+
+  // Brushed AR500 steel base
+  const grad = ctx.createLinearGradient(0, 0, 512, 512);
+  grad.addColorStop(0, "#3d4654");
+  grad.addColorStop(0.45, "#272e3a");
+  grad.addColorStop(1, "#181d26");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Horizontal brushed metallic streaks & subtle impact scuffs
+  for (let y = 0; y < 512; y += 3) {
+    const a = 0.02 + ((y * 17) % 9) * 0.006;
+    ctx.fillStyle = `rgba(226, 232, 240, ${a})`;
+    ctx.fillRect(0, y, 512, 1);
+  }
+  for (let i = 0; i < 18; i += 1) {
+    const px = 70 + ((i * 89) % 372);
+    const py = 70 + ((i * 137) % 372);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.35)";
+    ctx.beginPath();
+    ctx.arc(px, py, 5 + (i % 5), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Border framing
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = 14;
+  if (shape === "disc") {
+    ctx.beginPath();
+    ctx.arc(256, 256, 230, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(256, 256, 198, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    ctx.strokeRect(20, 20, 472, 472);
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(20, 20, 472, 18);
+    ctx.fillRect(20, 474, 472, 18);
+    // Corner bolts
+    ctx.fillStyle = "#94a3b8";
+    for (const [bx, by] of [[48, 56], [464, 56], [48, 456], [464, 456]]) {
+      ctx.beginPath();
+      ctx.arc(bx, by, 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Center sighting bullseye ring
+  ctx.strokeStyle = "rgba(255,255,255,0.16)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(256, 245, shape === "disc" ? 132 : 118, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // High-contrast military stencil text
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = shape === "disc" ? "900 74px system-ui, sans-serif" : "900 84px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(title, 256, 232);
+
+  ctx.fillStyle = accentHex;
+  ctx.font = "800 34px monospace";
+  ctx.fillText(subtitle, 256, 326);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// ---------- Full Three.js 0.169 Firing Range Engine ----------
+function createThreeRangeEngine(THREE, GLTFLoader, canvas, atlasData) {
+  let renderer = null;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas,
       alpha: true,
       antialias: true,
-      depth: true,
       powerPreference: "high-performance",
       preserveDrawingBuffer: true,
     });
   } catch (_err) {
-    gl = null;
-  }
-  if (!gl) return null;
-
-  function compile(type, src) {
-    const sh = gl.createShader(type);
-    gl.shaderSource(sh, src);
-    gl.compileShader(sh);
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-      gl.deleteShader(sh);
-      return null;
-    }
-    return sh;
-  }
-
-  const vs = compile(gl.VERTEX_SHADER, VERT_SHADER_SRC);
-  const fs = compile(gl.FRAGMENT_SHADER, FRAG_SHADER_SRC);
-  if (!vs || !fs) {
-    if (vs) gl.deleteShader(vs);
-    if (fs) gl.deleteShader(fs);
     return null;
   }
-  const prog = gl.createProgram();
-  gl.attachShader(prog, vs);
-  gl.attachShader(prog, fs);
-  gl.linkProgram(prog);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    gl.deleteProgram(prog);
-    return null;
-  }
+  if (!renderer) return null;
 
-  const loc = {
-    uMvp: gl.getUniformLocation(prog, "uMvp"),
-    uModelView: gl.getUniformLocation(prog, "uModelView"),
-    uNormalMat: gl.getUniformLocation(prog, "uNormalMat"),
-    uTime: gl.getUniformLocation(prog, "uTime"),
-    uShatter: gl.getUniformLocation(prog, "uShatter"),
-    uRipples: gl.getUniformLocation(prog, "uRipples"),
-    uAlpha: gl.getUniformLocation(prog, "uAlpha"),
-    uIsNucleus: gl.getUniformLocation(prog, "uIsNucleus"),
-    uIsBrainstem: gl.getUniformLocation(prog, "uIsBrainstem"),
-    uUseParcelStates: gl.getUniformLocation(prog, "uUseParcelStates"),
-    uUseVoronoi: gl.getUniformLocation(prog, "uUseVoronoi"),
-    uParcelCount: gl.getUniformLocation(prog, "uParcelCount"),
-    uParcelCenters: gl.getUniformLocation(prog, "uParcelCenters"),
-    uParcelMeta: gl.getUniformLocation(prog, "uParcelMeta"),
-    uParcelStates: gl.getUniformLocation(prog, "uParcelStates"),
-    uAtlasTint: gl.getUniformLocation(prog, "uAtlasTint"),
-    uPolicyNonViolent: gl.getUniformLocation(prog, "uPolicyNonViolent"),
-    uScanWaveY: gl.getUniformLocation(prog, "uScanWaveY"),
-    uDomeColor: gl.getUniformLocation(prog, "uDomeColor"),
-    uDecals: gl.getUniformLocation(prog, "uDecals"),
-    uDecalColors: gl.getUniformLocation(prog, "uDecalColors"),
-    uMuzzlePos: gl.getUniformLocation(prog, "uMuzzlePos"),
-    uMuzzleIntensity: gl.getUniformLocation(prog, "uMuzzleIntensity"),
-  };
+  renderer.autoClear = false;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.15;
+  renderer.setPixelRatio(Math.min(2, globalThis.devicePixelRatio || 1));
 
-  function uploadMesh(geom) {
-    const vao = gl.createVertexArray();
-    const vbo = gl.createBuffer();
-    const ebo = gl.createBuffer();
-    gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, geom.vertices, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geom.indices, gl.STATIC_DRAW);
-    const stride = 16 * 4;
-    const attrs = [
-      [0, 3, 0],
-      [1, 3, 12],
-      [2, 3, 24],
-      [3, 1, 36],
-      [4, 1, 40],
-      [5, 1, 44],
-      [6, 3, 48],
-      [7, 1, 60],
-    ];
-    for (const [idx, size, offset] of attrs) {
-      gl.enableVertexAttribArray(idx);
-      gl.vertexAttribPointer(idx, size, gl.FLOAT, false, stride, offset);
+  // Main Firing Range Scene + FPS Camera
+  const sceneWorld = new THREE.Scene();
+  sceneWorld.fog = new THREE.FogExp2(0x06090f, 0.055);
+  const cameraWorld = new THREE.PerspectiveCamera(50, 1.0, 0.08, 40.0);
+  cameraWorld.position.set(RANGE_CAMERA_ORIGIN[0], RANGE_CAMERA_ORIGIN[1], RANGE_CAMERA_ORIGIN[2]);
+  cameraWorld.rotation.order = "YXZ";
+
+  // Dedicated 3D Foreground Weapon Viewmodel System (from weapons_hud.py)
+  const vmSystem = createThreeViewmodelSystem(THREE);
+
+  // ---------- Architectural Lighting (Christopher Nolan Tenet x CS2 Dark Lab) ----------
+  const hemiLight = new THREE.HemisphereLight(0xdbe7ff, 0x161b26, 0.72);
+  sceneWorld.add(hemiLight);
+
+  const centerSpot = new THREE.SpotLight(0xfff4e6, 38, 16, Math.PI * 0.28, 0.55, 1.4);
+  centerSpot.position.set(0.0, 3.6, 1.5);
+  centerSpot.target.position.set(0.0, 0.05, 0.0);
+  sceneWorld.add(centerSpot);
+  sceneWorld.add(centerSpot.target);
+
+  const keyDir = new THREE.DirectionalLight(0xf6f8ff, 1.35);
+  keyDir.position.set(2.4, 3.2, 3.8);
+  sceneWorld.add(keyDir);
+
+  const rimDir = new THREE.DirectionalLight(0x7cb8ff, 0.85);
+  rimDir.position.set(-3.0, 1.8, -2.6);
+  sceneWorld.add(rimDir);
+
+  const leftPlateLight = new THREE.PointLight(0xfef08a, 4.5, 6.0, 1.6);
+  leftPlateLight.position.set(-2.35, 1.65, 0.8);
+  sceneWorld.add(leftPlateLight);
+
+  const rightPlateLight = new THREE.PointLight(0x6ee7b7, 4.5, 6.0, 1.6);
+  rightPlateLight.position.set(2.35, 1.65, 0.8);
+  sceneWorld.add(rightPlateLight);
+
+  const muzzleWorldLight = new THREE.PointLight(0xffb454, 0.0, 9.0, 1.5);
+  muzzleWorldLight.position.set(0.2, -0.1, 3.2);
+  sceneWorld.add(muzzleWorldLight);
+
+  // ---------- Architectural Range Bay Geometry ----------
+  const rangeGroup = new THREE.Group();
+  sceneWorld.add(rangeGroup);
+  const bayShellGroup = new THREE.Group();
+  rangeGroup.add(bayShellGroup);
+
+  const floorTex = createConcreteFloorTexture(THREE);
+  const concreteMat = new THREE.MeshStandardMaterial({
+    color: 0x1a202c,
+    map: floorTex,
+    roughness: 0.86,
+    metalness: 0.14,
+  });
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: 0x0e131b,
+    roughness: 0.90,
+    metalness: 0.18,
+  });
+  const gunmetalMat = new THREE.MeshStandardMaterial({
+    color: 0x222936,
+    roughness: 0.36,
+    metalness: 0.84,
+  });
+  const baffleMat = new THREE.MeshStandardMaterial({
+    color: 0x141a24,
+    roughness: 0.82,
+    metalness: 0.25,
+  });
+
+  // Floor & Ceiling
+  const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), concreteMat);
+  floorMesh.rotation.x = -Math.PI / 2;
+  floorMesh.position.set(0, -1.62, -0.5);
+  bayShellGroup.add(floorMesh);
+
+  const ceilMesh = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), wallMat);
+  ceilMesh.rotation.x = Math.PI / 2;
+  ceilMesh.position.set(0, 3.15, -0.5);
+  bayShellGroup.add(ceilMesh);
+
+  // Far Backstop Wall + Side Tactical Lane Walls
+  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(14, 6.2), wallMat);
+  backWall.position.set(0, 0.8, -4.6);
+  bayShellGroup.add(backWall);
+
+  for (const side of [-1, 1]) {
+    const sWall = new THREE.Mesh(new THREE.PlaneGeometry(14, 6.2), wallMat);
+    sWall.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
+    sWall.position.set(side * 5.2, 0.8, -0.5);
+    bayShellGroup.add(sWall);
+    // Vertical acoustic concrete ribs
+    for (let z = -3.8; z <= 3.0; z += 1.35) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.18, 4.8, 0.26), baffleMat);
+      rib.position.set(side * 5.05, 0.78, z);
+      bayShellGroup.add(rib);
     }
-    gl.bindVertexArray(null);
-    return { vao, vbo, ebo, count: geom.indices.length, pickSamples: geom.pickSamples || [] };
   }
 
-  function freeMesh(mesh) {
-    if (!mesh || !gl) return;
-    gl.deleteVertexArray(mesh.vao);
-    gl.deleteBuffer(mesh.vbo);
-    gl.deleteBuffer(mesh.ebo);
+  // Overhead Steel Trusses & Spotlight Hoods with Subtle Volumetric Light Cones
+  const coneMat = new THREE.MeshBasicMaterial({
+    color: 0xdbeafe,
+    transparent: true,
+    opacity: 0.032,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  for (const zBeam of [-2.4, -0.35, 1.8]) {
+    const truss = new THREE.Mesh(new THREE.BoxGeometry(10.4, 0.16, 0.22), gunmetalMat);
+    truss.position.set(0, 2.92, zBeam);
+    bayShellGroup.add(truss);
+  }
+  for (const [lx, col] of [[-2.35, 0xfef08a], [0.0, 0xf8fafc], [2.35, 0x6ee7b7]]) {
+    const hood = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.22, 14), gunmetalMat);
+    hood.position.set(lx, 2.74, -0.2);
+    bayShellGroup.add(hood);
+    const bulb = new THREE.Mesh(
+      new THREE.CircleGeometry(0.16, 14),
+      new THREE.MeshBasicMaterial({ color: col })
+    );
+    bulb.rotation.x = Math.PI / 2;
+    bulb.position.set(lx, 2.62, -0.2);
+    bayShellGroup.add(bulb);
+
+    const volCone = new THREE.Mesh(new THREE.ConeGeometry(1.05, 3.6, 18, 1, true), coneMat);
+    volCone.position.set(lx, 0.85, -0.2);
+    bayShellGroup.add(volCone);
   }
 
-  let lhMesh = null;
-  let rhMesh = null;
-  let nucleiMesh = null;
-  const bustParts = buildCerebellumBrainstemParts();
-  let lhCerebMesh = uploadMesh(bustParts.lhPart);
-  let rhCerebMesh = uploadMesh(bustParts.rhPart);
-  let midBustMesh = uploadMesh(bustParts.midPart);
-  let parcelTable = buildParcelVoronoiTable([], "single_core");
-  let disposed = false;
+  // Center Hydraulic Specimen Pedestal + Diegetic Status LED Ring
+  const pedGroup = new THREE.Group();
+  pedGroup.position.set(0, -1.62, 0);
+  rangeGroup.add(pedGroup);
 
-  function rebuildMeshes(targets, targetMode) {
-    freeMesh(lhMesh);
-    freeMesh(rhMesh);
-    freeMesh(nucleiMesh);
-    parcelTable = buildParcelVoronoiTable(targets, targetMode);
-    lhMesh = uploadMesh(buildHemisphereGeometry(-1, targets, targetMode, 48, 64, parcelTable));
-    rhMesh = uploadMesh(buildHemisphereGeometry(1, targets, targetMode, 48, 64, parcelTable));
-    if (targetMode === "volume_21" && targets.length > 0) {
-      const geoms = targets.map((t, i) =>
-        buildEllipsoidGeometry(
-          t.pos || [0, 0, 0],
-          t.radii || [0.1, 0.1, 0.1],
-          t.shape || "oval",
-          t.color || "#38bdf8",
-          i,
-          t.hemisphere === "L" ? -1 : t.hemisphere === "R" ? 1 : 0
-        )
+  const pedBase = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.92, 0.24, 28), gunmetalMat);
+  pedBase.position.y = 0.12;
+  pedGroup.add(pedBase);
+
+  const pedColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.42, 20), baffleMat);
+  pedColumn.position.y = 0.38;
+  pedGroup.add(pedColumn);
+
+  const pedDeck = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.62, 0.10, 28), gunmetalMat);
+  pedDeck.position.y = 0.60;
+  pedGroup.add(pedDeck);
+
+  const pedLedMat = new THREE.MeshBasicMaterial({ color: 0x10b981 });
+  const pedLedRing = new THREE.Mesh(new THREE.TorusGeometry(0.67, 0.022, 10, 48), pedLedMat);
+  pedLedRing.rotation.x = Math.PI / 2;
+  pedLedRing.position.y = 0.65;
+  pedGroup.add(pedLedRing);
+
+  // ---------- Diegetic Shootable Hinged AR500 Steel Range Targets ----------
+  const steelTargets = {};
+  const steelRaycastMeshes = [];
+
+  for (const key of ["prev", "next", "undo"]) {
+    const spec = STEEL_TARGETS_SPEC[key];
+    const root = new THREE.Group();
+    root.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+    root.rotation.y = spec.rotY;
+    rangeGroup.add(root);
+
+    // Mount frame / stanchion
+    if (spec.shape === "disc") {
+      const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.45, 10), gunmetalMat);
+      hanger.position.set(0, 0.88, 0);
+      root.add(hanger);
+      const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.06, 0.08), gunmetalMat);
+      crossbar.position.set(0, 0.40, 0);
+      root.add(crossbar);
+    } else {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.25, 0.11), gunmetalMat);
+      post.position.set(0, -1.06, 0);
+      root.add(post);
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.08, 0.44), gunmetalMat);
+      foot.position.set(0, -1.64, 0);
+      root.add(foot);
+    }
+
+    // Hinged pivot group for spring-loaded knockback!
+    const hingePivot = new THREE.Group();
+    const pivotOffsetY = spec.shape === "disc" ? 0.38 : -0.60;
+    hingePivot.position.set(0, pivotOffsetY, 0);
+    root.add(hingePivot);
+
+    const tex = createSteelPlateTexture(THREE, spec.title, spec.subtitle, spec.accent, spec.shape);
+    const faceMat = new THREE.MeshStandardMaterial({
+      color: 0xdbe2ec,
+      map: tex,
+      metalness: 0.78,
+      roughness: 0.30,
+      emissive: new THREE.Color(spec.accent),
+      emissiveIntensity: 0.06,
+    });
+    const edgeMat = new THREE.MeshStandardMaterial({
+      color: 0x384152,
+      metalness: 0.88,
+      roughness: 0.25,
+    });
+
+    let plateMesh = null;
+    if (spec.shape === "disc") {
+      plateMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(spec.size[0] * 0.5, spec.size[0] * 0.5, 0.05, 32),
+        [edgeMat, faceMat, edgeMat]
       );
-      nucleiMesh = uploadMesh(mergeGeometries(geoms));
+      plateMesh.rotation.x = Math.PI / 2;
+      plateMesh.position.set(0, -pivotOffsetY, 0);
     } else {
-      nucleiMesh = null;
+      plateMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(spec.size[0], spec.size[1], 0.055),
+        [edgeMat, edgeMat, edgeMat, edgeMat, faceMat, edgeMat]
+      );
+      plateMesh.position.set(0, -pivotOffsetY, 0);
     }
-    return { lhSamples: lhMesh.pickSamples, rhSamples: rhMesh.pickSamples, parcelTable };
+    plateMesh.userData = {
+      hitKind: "steel_target",
+      rangeAction: spec.action,
+      label: spec.lockLabel,
+      accent: spec.accent,
+    };
+    hingePivot.add(plateMesh);
+    steelRaycastMeshes.push(plateMesh);
+
+    // Diegetic LED Dwell-Arming Strip underneath the right NEXT ▶ steel target
+    let dwellBarFill = null;
+    let dwellBarMat = null;
+    if (key === "next") {
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.11, 0.07), gunmetalMat);
+      housing.position.set(0, -0.71, 0.03);
+      root.add(housing);
+
+      dwellBarMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+      dwellBarFill = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.055, 0.03), dwellBarMat);
+      dwellBarFill.position.set(0, -0.71, 0.068);
+      root.add(dwellBarFill);
+    }
+
+    steelTargets[key] = {
+      key,
+      spec,
+      root,
+      hingePivot,
+      plateMesh,
+      faceMat,
+      dwellBarFill,
+      dwellBarMat,
+      hingeAngle: 0.0,
+      hingeVel: 0.0,
+    };
   }
 
-  function render(state, mats, width, height) {
-    if (disposed || !gl || gl.isContextLost()) return false;
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-    }
-    gl.viewport(0, 0, width, height);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST);
-    gl.enable(gl.CULL_FACE);
-    gl.cullFace(gl.BACK);
-    gl.frontFace(gl.CCW);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.useProgram(prog);
+  // ---------- Real 3D Brain Specimen Assembly (Brainnetome-246 GLB + Procedural MNI Anchors) ----------
+  const brainRootGroup = new THREE.Group();
+  brainRootGroup.position.set(RANGE_BRAIN_CENTER[0], RANGE_BRAIN_CENTER[1], RANGE_BRAIN_CENTER[2]);
+  sceneWorld.add(brainRootGroup);
 
-    gl.uniformMatrix4fv(loc.uMvp, false, mats.mvp);
-    gl.uniformMatrix4fv(loc.uModelView, false, mats.modelView);
-    gl.uniformMatrix3fv(loc.uNormalMat, false, mats.normalMat3);
-    gl.uniform1f(loc.uTime, state.timeSec);
-    gl.uniform1f(loc.uShatter, state.shatter);
-    gl.uniform1f(loc.uPolicyNonViolent, state.policy === "non_violent" ? 1.0 : 0.0);
-    gl.uniform1f(loc.uScanWaveY, state.scanWaveY);
-    gl.uniform3fv(loc.uDomeColor, state.domeColor);
-    gl.uniform1i(loc.uParcelCount, parcelTable.count);
-    gl.uniform3fv(loc.uParcelCenters, parcelTable.centersFlat);
-    gl.uniform4fv(loc.uParcelMeta, parcelTable.metaFlat);
-    gl.uniform4fv(loc.uParcelStates, state.parcelStates);
-    gl.uniform4fv(loc.uRipples, state.rippleFlat);
-    gl.uniform4fv(loc.uDecals, state.decalFlat);
-    gl.uniform3fv(loc.uDecalColors, state.decalColorFlat);
-    gl.uniform3fv(loc.uMuzzlePos, [0.55, -0.45, -1.2]);
-    gl.uniform1f(loc.uMuzzleIntensity, state.muzzleFlash);
+  const brainRotGroup = new THREE.Group();
+  brainRotGroup.rotation.order = "XYZ";
+  brainRootGroup.add(brainRotGroup);
 
-    const drawMesh = (mesh) => {
-      if (!mesh) return;
-      gl.bindVertexArray(mesh.vao);
-      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
-    };
+  // MNI-RAS Z-up -> Three.js Y-up transform container
+  const orientation = (atlasData && atlasData.orientation) || {};
+  const mniCenter = orientation.center || [0.8233, -17.0165, 14.2952];
+  const mniRadius = orientation.bounding_radius || 93.5334;
+  const brainScale = 0.92 / Math.max(1.0, mniRadius);
 
-    const showLH = state.hemiMode !== "rh";
-    const showRH = state.hemiMode !== "lh";
+  const brainMniGroup = new THREE.Group();
+  brainMniGroup.rotation.x = -Math.PI / 2;
+  brainMniGroup.scale.setScalar(brainScale);
+  brainRotGroup.add(brainMniGroup);
 
-    if (state.targetMode === "volume_21") {
-      // Pass 1: Solid glowing 21 subcortical/cerebellar/brainstem nuclei.
-      if (nucleiMesh) {
-        gl.depthMask(true);
-        gl.uniform1f(loc.uAlpha, 1.0);
-        gl.uniform1f(loc.uIsNucleus, 1.0);
-        gl.uniform1f(loc.uIsBrainstem, 0.0);
-        gl.uniform1f(loc.uUseParcelStates, 1.0);
-        gl.uniform1f(loc.uUseVoronoi, 0.0);
-        gl.uniform1f(loc.uAtlasTint, 0.85);
-        drawMesh(nucleiMesh);
-      }
-      // Pass 2: Translucent front-only Fresnel glass cortex shell.
-      gl.depthMask(false);
-      const glassAlpha = state.xrayActive ? 0.05 : 0.16;
-      gl.uniform1f(loc.uAlpha, glassAlpha);
-      gl.uniform1f(loc.uIsNucleus, 0.0);
-      gl.uniform1f(loc.uIsBrainstem, 0.0);
-      gl.uniform1f(loc.uUseParcelStates, 0.0);
-      gl.uniform1f(loc.uUseVoronoi, 0.0);
-      gl.uniform1f(loc.uAtlasTint, 0.06);
-      if (showLH) drawMesh(lhMesh);
-      if (showRH) drawMesh(rhMesh);
-      gl.depthMask(true);
-    } else if (state.targetMode === "preproc_drones") {
-      // Translucent T1w brain bust + subtle cerebellum/brainstem surrounded by 6 orbiting artifact drones.
-      gl.depthMask(true);
-      gl.uniform1f(loc.uAlpha, 0.72);
-      gl.uniform1f(loc.uIsNucleus, 0.0);
-      gl.uniform1f(loc.uIsBrainstem, 1.0);
-      gl.uniform1f(loc.uUseParcelStates, 0.0);
-      gl.uniform1f(loc.uUseVoronoi, 0.0);
-      gl.uniform1f(loc.uAtlasTint, 0.0);
-      if (showLH) drawMesh(lhCerebMesh);
-      if (showRH) drawMesh(rhCerebMesh);
-      drawMesh(midBustMesh);
+  const brainGlbOffset = new THREE.Group();
+  brainGlbOffset.position.set(-mniCenter[0], -mniCenter[1], -mniCenter[2]);
+  brainMniGroup.add(brainGlbOffset);
 
-      gl.uniform1f(loc.uAlpha, 0.82);
-      gl.uniform1f(loc.uIsBrainstem, 0.0);
-      gl.uniform1f(loc.uAtlasTint, 0.08);
-      if (showLH) drawMesh(lhMesh);
-      if (showRH) drawMesh(rhMesh);
+  const decalsGroup = new THREE.Group();
+  brainRotGroup.add(decalsGroup);
+
+  const dronesGroup = new THREE.Group();
+  sceneWorld.add(dronesGroup);
+
+  const worldFxGroup = new THREE.Group();
+  sceneWorld.add(worldFxGroup);
+
+  const roiMeshes = [];
+  const proceduralVolMeshes = [];
+  const droneMeshes = [];
+  let glbLoaded = false;
+
+  const roiToDk68 = (atlasData && atlasData.roi_to_dk68) || {};
+  const roiToVol21 = (atlasData && atlasData.roi_to_vol21) || {};
+  const roiHemi = (atlasData && atlasData.roi_hemi) || {};
+  const subcorticalSet = new Set((atlasData && atlasData.subcortical_rois) || []);
+  const volAnchors = (atlasData && atlasData.vol21_procedural_anchors) || {};
+
+  // Build 7 MNI-aligned procedural volumetric anchors (ventral DC, brainstem, cerebellum WM/CX)
+  for (const [facetId, anchor] of Object.entries(volAnchors)) {
+    const semi = anchor.semi_axes_mm || [10, 10, 10];
+    const cen = anchor.centroid_mni || [0, 0, 0];
+    const isStem = anchor.shape === "capsule";
+    const geo = isStem
+      ? new THREE.CapsuleGeometry(semi[0], Math.max(4, semi[2] * 1.4), 10, 18)
+      : new THREE.SphereGeometry(1.0, 22, 18);
+    if (isStem) {
+      // CapsuleGeometry is Y-aligned; raw MNI superior-inferior axis is Z!
+      geo.rotateX(Math.PI / 2);
     } else {
-      // Solid photorealistic folded cortex + anatomical cerebellum & brainstem bust (surface_68, single_core, generic_multi).
-      gl.depthMask(true);
-      gl.uniform1f(loc.uAlpha, 1.0);
-      gl.uniform1f(loc.uIsNucleus, 0.0);
-      gl.uniform1f(loc.uIsBrainstem, 1.0);
-      gl.uniform1f(loc.uUseParcelStates, 0.0);
-      gl.uniform1f(loc.uUseVoronoi, 0.0);
-      gl.uniform1f(loc.uAtlasTint, 0.0);
-      if (showLH) drawMesh(lhCerebMesh);
-      if (showRH) drawMesh(rhCerebMesh);
-      drawMesh(midBustMesh);
+      geo.scale(semi[0], semi[1], semi[2]);
+    }
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: 0xd9a89d,
+      roughness: 0.48,
+      metalness: 0.04,
+      clearcoat: 0.25,
+      clearcoatRoughness: 0.35,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(cen[0], cen[1], cen[2]);
+    mesh.userData = {
+      hitKind: "brain_vol_anchor",
+      facetId,
+      hemi: anchor.hemisphere || "M",
+      cluster: anchor.cluster || "subcortical",
+      homePos: new THREE.Vector3(cen[0], cen[1], cen[2]),
+      outDir: new THREE.Vector3(cen[0] - mniCenter[0], cen[1] - mniCenter[1], cen[2] - mniCenter[2]).normalize(),
+    };
+    brainGlbOffset.add(mesh);
+    proceduralVolMeshes.push(mesh);
+  }
 
-      gl.uniform1f(loc.uIsBrainstem, 0.0);
-      gl.uniform1f(loc.uUseParcelStates, state.targetMode === "generic_multi" ? 0.0 : 1.0);
-      gl.uniform1f(loc.uUseVoronoi, state.targetMode === "surface_68" ? 1.0 : 0.0);
-      const surfaceAtlasTint = state.atlasVivid ? 0.78 : 0.38;
-      gl.uniform1f(loc.uAtlasTint, state.targetMode === "surface_68" ? surfaceAtlasTint : 0.06);
-      if (showLH) drawMesh(lhMesh);
-      if (showRH) drawMesh(rhMesh);
+  // Async load the real 246-ROI Brainnetome GLB and bind each roi_001..roi_246 mesh
+  const glbLoadPromise = loadBrainAtlasGlb(GLTFLoader, atlasData && atlasData.asset_urls)
+    .then((rawScene) => {
+      const cloned = rawScene.clone(true);
+      cloned.traverse((obj) => {
+        if (!obj.isMesh) return;
+        const roiName = String(obj.name || "").trim();
+        const isSub = subcorticalSet.has(roiName);
+        const hemi = roiHemi[roiName] || (parseInt(roiName.replace("roi_", ""), 10) % 2 === 1 ? "L" : "R");
+        const dk68 = roiToDk68[roiName] || "";
+        const vol21 = roiToVol21[roiName] || "";
+
+        if (obj.geometry) {
+          obj.geometry.computeBoundingBox();
+          if (!obj.geometry.attributes.normal) obj.geometry.computeVertexNormals();
+        }
+        const cen = new THREE.Vector3();
+        if (obj.geometry && obj.geometry.boundingBox) {
+          obj.geometry.boundingBox.getCenter(cen);
+        }
+        const outDir = cen.clone().sub(new THREE.Vector3(mniCenter[0], mniCenter[1], mniCenter[2]));
+        if (outDir.lengthSq() < 1e-4) outDir.set(hemi === "L" ? -1 : 1, 0.2, 0);
+        outDir.normalize();
+
+        obj.material = new THREE.MeshPhysicalMaterial({
+          color: 0xdba397,
+          roughness: 0.40,
+          metalness: 0.03,
+          clearcoat: 0.34,
+          clearcoatRoughness: 0.28,
+        });
+        obj.userData = {
+          hitKind: "brain_roi",
+          roiName,
+          hemi,
+          isSubcortical: isSub,
+          dk68Facet: dk68,
+          vol21Facet: vol21,
+          homePos: obj.position.clone(),
+          outDir,
+          seed: (parseInt(roiName.replace("roi_", ""), 10) || 1) * 0.37,
+        };
+        roiMeshes.push(obj);
+      });
+      brainGlbOffset.add(cloned);
+      glbLoaded = true;
+      return true;
+    })
+    .catch(() => {
+      glbLoaded = false;
+      return false;
+    });
+
+  // ---------- 3D Orbiting Drones / Generic Multi-Target Meshes ----------
+  function rebuildOrbitTargets(targets, targetMode) {
+    while (dronesGroup.children.length > 0) {
+      const child = dronesGroup.children[0];
+      dronesGroup.remove(child);
+    }
+    droneMeshes.length = 0;
+    if (targetMode !== "preproc_drones" && targetMode !== "generic_multi") return;
+
+    for (let i = 0; i < targets.length; i += 1) {
+      const t = targets[i];
+      const g = new THREE.Group();
+      const accent = new THREE.Color(t.color || "#38bdf8");
+      const hullMat = new THREE.MeshStandardMaterial({
+        color: 0x1e2633,
+        metalness: 0.85,
+        roughness: 0.24,
+      });
+      const coreMat = new THREE.MeshStandardMaterial({
+        color: accent,
+        emissive: accent,
+        emissiveIntensity: 0.72,
+        roughness: 0.2,
+        metalness: 0.3,
+      });
+
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 1), coreMat);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.025, 10, 28), hullMat);
+      const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.20, 0.018, 8, 24), coreMat);
+      ring2.rotation.x = Math.PI / 2;
+      g.add(core, ring, ring2);
+
+      // Generous invisible collider sphere for crisp center-reticle sniper shots
+      const hitSphere = new THREE.Mesh(
+        new THREE.SphereGeometry(0.27, 12, 10),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hitSphere.userData = {
+        hitKind: "orbit_target",
+        targetIndex: i,
+        targetId: t.target_id,
+      };
+      g.add(hitSphere);
+      g.userData = { target: t, index: i, coreMat, ring, ring2 };
+
+      dronesGroup.add(g);
+      droneMeshes.push({ group: g, collider: hitSphere, target: t, index: i, coreMat });
+    }
+  }
+
+  // ---------- World Ballistic VFX (3D Tracers, Sparks, Brass Casings, Smoke, Decals, Heavy 3D Ordnance) ----------
+  const activeVfx = [];
+  const decalMeshes = [];
+
+  function spawnTracer3D(fromVec, toVec, hexColor) {
+    const dir = toVec.clone().sub(fromVec);
+    const len = Math.max(0.05, dir.length());
+    const geo = new THREE.CylinderGeometry(0.008, 0.014, len, 6);
+    geo.rotateX(Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(hexColor || "#fde047"),
+      transparent: true,
+      opacity: 0.95,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(fromVec).addScaledVector(dir, 0.5);
+    mesh.lookAt(toVec);
+    worldFxGroup.add(mesh);
+    activeVfx.push({ kind: "tracer", mesh, age: 0, life: 0.14 });
+  }
+
+  function spawnSparks3D(point, normal, hexColor, count = 14) {
+    const col = new THREE.Color(hexColor || "#fde047");
+    const baseN = normal ? normal.clone().normalize() : new THREE.Vector3(0, 0, 1);
+    for (let i = 0; i < count; i += 1) {
+      const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 1.0 });
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.018, 0.09), mat);
+      mesh.position.copy(point);
+      const vel = baseN
+        .clone()
+        .multiplyScalar(2.0 + Math.random() * 3.8)
+        .add(new THREE.Vector3((Math.random() - 0.5) * 4.2, 0.8 + Math.random() * 3.4, (Math.random() - 0.5) * 4.2));
+      worldFxGroup.add(mesh);
+      activeVfx.push({ kind: "spark", mesh, vel, age: 0, life: 0.28 + Math.random() * 0.28 });
+    }
+  }
+
+  function spawnBrassCasing3D(nonViolent) {
+    const mat = new THREE.MeshStandardMaterial({
+      color: nonViolent ? 0x7dd3fc : 0xd4a438,
+      metalness: 0.92,
+      roughness: 0.22,
+    });
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.032, 8), mat);
+    const localPos = new THREE.Vector3(0.24, -0.14, -0.35);
+    localPos.applyQuaternion(cameraWorld.quaternion).add(cameraWorld.position);
+    mesh.position.copy(localPos);
+    const vel = new THREE.Vector3(1.15 + Math.random() * 0.6, 0.85 + Math.random() * 0.45, -0.2 + Math.random() * 0.4)
+      .applyQuaternion(cameraWorld.quaternion);
+    const spin = new THREE.Vector3(14 + Math.random() * 10, 11 + Math.random() * 12, 8);
+    worldFxGroup.add(mesh);
+    activeVfx.push({ kind: "casing", mesh, vel, spin, age: 0, life: 0.85 });
+  }
+
+  function spawnMuzzleSmoke3D(fromVec) {
+    for (let i = 0; i < 3; i += 1) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x94a3b8,
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.045 + i * 0.012, 8, 6), mat);
+      mesh.position.copy(fromVec).add(new THREE.Vector3((Math.random() - 0.5) * 0.06, 0.02, -0.05));
+      const vel = new THREE.Vector3((Math.random() - 0.5) * 0.25, 0.35 + Math.random() * 0.25, -0.45);
+      worldFxGroup.add(mesh);
+      activeVfx.push({ kind: "smoke", mesh, vel, age: 0, life: 0.48 });
+    }
+  }
+
+  function spawnBrainDecal3D(worldPoint, worldNormal, rating, nonViolent) {
+    const localPt = brainRotGroup.worldToLocal(worldPoint.clone());
+    const invQ = brainRotGroup.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const localN = (worldNormal ? worldNormal.clone() : new THREE.Vector3(0, 0, 1)).applyQuaternion(invQ).normalize();
+    const accent = rating === "UNCERTAIN" ? 0xf59e0b : 0xef4444;
+    const g = new THREE.Group();
+    if (nonViolent) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.032, 0.052, 20),
+        new THREE.MeshBasicMaterial({ color: accent, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })
+      );
+      g.add(ring);
+    } else {
+      const scorch = new THREE.Mesh(
+        new THREE.CircleGeometry(0.044, 16),
+        new THREE.MeshBasicMaterial({ color: 0x0b0505, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+      );
+      const ember = new THREE.Mesh(
+        new THREE.RingGeometry(0.034, 0.054, 18),
+        new THREE.MeshBasicMaterial({ color: accent, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })
+      );
+      ember.position.z = 0.002;
+      g.add(scorch, ember);
+    }
+    g.position.copy(localPt).addScaledVector(localN, 0.012);
+    g.lookAt(localPt.clone().add(localN));
+    decalsGroup.add(g);
+    decalMeshes.push(g);
+    if (decalMeshes.length > 24) {
+      const old = decalMeshes.shift();
+      decalsGroup.remove(old);
+    }
+  }
+
+  function popLastDecal3D() {
+    if (!decalMeshes.length) return;
+    const last = decalMeshes.pop();
+    decalsGroup.remove(last);
+  }
+
+  function clearDecals3D() {
+    while (decalMeshes.length > 0) {
+      decalsGroup.remove(decalMeshes.pop());
+    }
+  }
+
+  function spawnShockwaveRing(pos, hexColor) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(hexColor),
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.28, 32), mat);
+    ring.position.copy(pos);
+    ring.lookAt(cameraWorld.position);
+    worldFxGroup.add(ring);
+    activeVfx.push({ kind: "shockwave", mesh: ring, age: 0, life: 0.62 });
+  }
+
+  function build3DF35Jet(nonViolent) {
+    const jet = new THREE.Group();
+    const hullMat = new THREE.MeshStandardMaterial({
+      color: nonViolent ? 0x38bdf8 : 0x5c6675,
+      metalness: 0.86,
+      roughness: 0.24,
+    });
+    const canopyMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfbbf24,
+      metalness: 0.4,
+      roughness: 0.12,
+      clearcoat: 1.0,
+    });
+    // Sleek stealth fuselage along +X
+    const fuse = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.35, 6), hullMat);
+    fuse.rotation.z = -Math.PI / 2;
+    fuse.scale.set(1.0, 1.0, 0.48);
+    jet.add(fuse);
+
+    // Swept delta wings
+    const wingShape = new THREE.Shape();
+    wingShape.moveTo(0.28, 0.0);
+    wingShape.lineTo(-0.24, 0.78);
+    wingShape.lineTo(-0.42, 0.72);
+    wingShape.lineTo(-0.34, 0.0);
+    wingShape.lineTo(-0.42, -0.72);
+    wingShape.lineTo(-0.24, -0.78);
+    wingShape.closePath();
+    const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 0.035, bevelEnabled: false });
+    wingGeo.rotateX(Math.PI / 2);
+    const wings = new THREE.Mesh(wingGeo, hullMat);
+    wings.position.set(0.0, 0.02, 0.0);
+    jet.add(wings);
+
+    // Canted twin vertical tails
+    for (const side of [-1, 1]) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.025), hullMat);
+      fin.position.set(-0.48, 0.11, side * 0.15);
+      fin.rotation.x = side * 0.34;
+      jet.add(fin);
     }
 
-    gl.bindVertexArray(null);
-    return true;
+    // Gold-tinted stealth canopy
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.10, 12, 8), canopyMat);
+    canopy.scale.set(2.2, 0.65, 0.72);
+    canopy.position.set(0.24, 0.07, 0);
+    jet.add(canopy);
+
+    // Glowing afterburner plume
+    const burner = new THREE.Mesh(
+      new THREE.ConeGeometry(0.09, 0.55, 10),
+      new THREE.MeshBasicMaterial({ color: nonViolent ? 0x38bdf8 : 0xf97316, transparent: true, opacity: 0.92 })
+    );
+    burner.rotation.z = Math.PI / 2;
+    burner.position.set(-0.88, 0, 0);
+    jet.add(burner);
+
+    const jetLight = new THREE.PointLight(nonViolent ? 0x38bdf8 : 0xf97316, 12, 6);
+    jetLight.position.set(-0.75, -0.1, 0);
+    jet.add(jetLight);
+    return jet;
+  }
+
+  function spawnHeavyOrdnance3D(weaponId, fromVec, targetVec, nonViolent) {
+    if (weaponId === "f35") {
+      const jet = build3DF35Jet(nonViolent);
+      jet.position.set(-6.5, 1.95, -0.65);
+      worldFxGroup.add(jet);
+      activeVfx.push({
+        kind: "f35",
+        mesh: jet,
+        start: new THREE.Vector3(-6.5, 1.95, -0.65),
+        end: new THREE.Vector3(6.8, 2.25, -0.55),
+        target: targetVec.clone(),
+        nonViolent,
+        dropped: false,
+        age: 0,
+        life: 1.05,
+      });
+      return;
+    }
+
+    // 3D RPG-7 rocket / Tank shell / Torpedo projectile streaking downrange
+    const proj = new THREE.Group();
+    const accent = weaponId === "torpedo" ? 0x06b6d4 : weaponId === "tank" ? 0xeab308 : nonViolent ? 0x38bdf8 : 0xf97316;
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.042, 0.36, 10),
+      new THREE.MeshStandardMaterial({ color: weaponId === "torpedo" ? 0x0891b2 : 0x364135, metalness: 0.72, roughness: 0.3 })
+    );
+    body.rotation.x = Math.PI / 2;
+    const nose = new THREE.Mesh(
+      new THREE.ConeGeometry(0.052, 0.14, 10),
+      new THREE.MeshBasicMaterial({ color: accent })
+    );
+    nose.rotation.x = Math.PI / 2;
+    nose.position.z = 0.22;
+    const flame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.042, 0.24, 8),
+      new THREE.MeshBasicMaterial({ color: nonViolent ? 0x7dd3fc : 0xfef08a, transparent: true, opacity: 0.92 })
+    );
+    flame.rotation.x = -Math.PI / 2;
+    flame.position.z = -0.26;
+    const light = new THREE.PointLight(accent, 14, 5.5);
+    proj.add(body, nose, flame, light);
+    proj.position.copy(fromVec);
+    proj.lookAt(targetVec);
+    worldFxGroup.add(proj);
+    activeVfx.push({
+      kind: "rocket",
+      mesh: proj,
+      start: fromVec.clone(),
+      end: targetVec.clone(),
+      accent,
+      age: 0,
+      life: weaponId === "tank" ? 0.16 : 0.30,
+    });
+  }
+
+  function triggerSteelImpact(key, state) {
+    const st = steelTargets[key];
+    if (!st) return;
+    st.hingeVel = -9.5;
+    const wp = new THREE.Vector3();
+    st.plateMesh.getWorldPosition(wp);
+    const n = new THREE.Vector3(0, 0, 1).applyQuaternion(st.root.quaternion);
+    spawnSparks3D(wp, n, st.spec.accent, state.reducedMotion ? 4 : 20);
+  }
+
+  // ---------- Material Sync for All 246 ROIs + 7 Volumetric Anchors + Pedestal LED ----------
+  function syncSceneVisuals(state) {
+    const targetById = new Map();
+    for (const t of state.targets) targetById.set(t.target_id, t);
+
+    const visHemis = state.visibleHemispheres || ["L", "R"];
+    const showL = visHemis.includes("L");
+    const showR = visHemis.includes("R");
+    const pulseFail = 0.78 + 0.22 * Math.sin(state.timeSec * 6.0);
+    const pulseUnc = 0.78 + 0.22 * Math.sin(state.timeSec * 4.5);
+    const hoveredId = state.hoveredTarget ? state.hoveredTarget.target_id : null;
+    const hoveredSteel = state.hoveredRangeAction || null;
+    const isVivid = state.shadingMode === "dk_atlas";
+    const isVol = state.targetMode === "volume_21";
+    const isPreproc = state.targetMode === "preproc_drones";
+    const isSingle = state.targetMode === "single_core";
+    const singleRating = isSingle && state.targets[0] ? state.ratingsMap[state.targets[0].target_id] : null;
+    const shatter = state.shatter || 0;
+
+    // Pedestal status ring color
+    const flaggedCount = Object.keys(state.ratingsMap).length;
+    const anyFail = Object.values(state.ratingsMap).includes("FAIL");
+    const anyUnc = Object.values(state.ratingsMap).includes("UNCERTAIN");
+    if (anyFail) pedLedMat.color.setHex(0xef4444);
+    else if (anyUnc) pedLedMat.color.setHex(0xf59e0b);
+    else pedLedMat.color.setHex(0x10b981);
+
+    // Steel targets highlight + NEXT diegetic dwell-arming LED strip
+    for (const [k, st] of Object.entries(steelTargets)) {
+      const isHov = hoveredSteel === k;
+      st.faceMat.emissiveIntensity = isHov ? 0.34 : 0.06;
+      if (k === "next" && st.dwellBarFill && st.dwellBarMat) {
+        const pct = clamp(state.dwellProgress, 0.04, 1.0);
+        st.dwellBarFill.scale.x = pct;
+        st.dwellBarFill.position.x = -0.48 * (1.0 - pct);
+        if (flaggedCount > 0) {
+          st.dwellBarMat.color.setHex(anyFail ? 0xef4444 : 0xf59e0b);
+        } else if (state.dwellArmed) {
+          st.dwellBarMat.color.setHex(0x10b981);
+        } else {
+          st.dwellBarMat.color.setHex(0xf59e0b);
+        }
+      }
+    }
+
+    // Hide opaque range bay & brain meshes cleanly when NiiVue 3D renders underneath
+    const showBrainVisual = state.rendererMode !== "niivue";
+    bayShellGroup.visible = showBrainVisual;
+    pedGroup.visible = showBrainVisual;
+
+    for (let i = 0; i < roiMeshes.length; i += 1) {
+      const mesh = roiMeshes[i];
+      const u = mesh.userData;
+      const hemiOk = u.hemi === "L" ? showL : showR;
+
+      // Shatter radial displacement (bounded & reversible)
+      if (shatter > 0.001) {
+        const disp = shatter * (26.0 + (u.seed % 1.0) * 20.0);
+        mesh.position.copy(u.homePos).addScaledVector(u.outDir, disp);
+      } else {
+        mesh.position.copy(u.homePos);
+      }
+
+      if (!hemiOk) {
+        mesh.visible = false;
+        continue;
+      }
+
+      const mat = mesh.material;
+      if (isVol) {
+        mesh.visible = showBrainVisual;
+        if (u.isSubcortical) {
+          const facetId = u.vol21Facet;
+          const tMeta = targetById.get(facetId);
+          const rating = state.ratingsMap[facetId];
+          const isHov = hoveredId && hoveredId === facetId;
+          mat.transparent = false;
+          mat.opacity = 1.0;
+          mat.depthWrite = true;
+          if (rating === "FAIL") {
+            mat.color.setHex(0xef4444);
+            mat.emissive.setHex(0x991b1b);
+            mat.emissiveIntensity = 0.65 * pulseFail;
+          } else if (rating === "UNCERTAIN") {
+            mat.color.setHex(0xf59e0b);
+            mat.emissive.setHex(0x92400e);
+            mat.emissiveIntensity = 0.58 * pulseUnc;
+          } else {
+            mat.color.set(tMeta ? tMeta.color : "#38bdf8");
+            mat.emissive.set(isHov ? "#7dd3fc" : (tMeta ? tMeta.color : "#38bdf8"));
+            mat.emissiveIntensity = isHov ? 0.65 : 0.16;
+          }
+        } else {
+          // Glass Cortex X-Ray shell over deep nuclei
+          mat.transparent = true;
+          mat.opacity = state.xrayActive ? 0.045 : 0.15;
+          mat.depthWrite = false;
+          mat.color.setHex(0xcbd5e1);
+          mat.emissive.setHex(0x1e3a5f);
+          mat.emissiveIntensity = state.xrayActive ? 0.10 : 0.18;
+        }
+      } else {
+        // Cortical surface / preproc / single_core / generic_multi
+        if (u.isSubcortical) {
+          mesh.visible = false;
+          continue;
+        }
+        mesh.visible = showBrainVisual;
+        const facetId = u.dk68Facet;
+        const tMeta = targetById.get(facetId);
+        const rating = isSingle ? singleRating : state.ratingsMap[facetId];
+        const isHov = isSingle
+          ? Boolean(hoveredId)
+          : Boolean(hoveredId && hoveredId === facetId);
+
+        mat.transparent = isPreproc;
+        mat.opacity = isPreproc ? 0.72 : 1.0;
+        mat.depthWrite = !isPreproc;
+
+        if (rating === "FAIL") {
+          mat.color.setHex(0xdc2626);
+          mat.emissive.setHex(0x991b1b);
+          mat.emissiveIntensity = 0.55 * pulseFail;
+        } else if (rating === "UNCERTAIN") {
+          mat.color.setHex(0xf59e0b);
+          mat.emissive.setHex(0x92400e);
+          mat.emissiveIntensity = 0.52 * pulseUnc;
+        } else if (isVivid && tMeta && tMeta.color) {
+          mat.color.set(tMeta.color);
+          mat.emissive.setHex(isHov ? 0x38bdf8 : 0x000000);
+          mat.emissiveIntensity = isHov ? 0.42 : 0.0;
+        } else {
+          // Realistic warm wet clinical pial tissue with subtle anatomical hue
+          const baseCol = new THREE.Color(0xd7a095);
+          if (tMeta && tMeta.color) {
+            baseCol.lerp(new THREE.Color(tMeta.color), 0.12);
+          }
+          mat.color.copy(baseCol);
+          mat.emissive.setHex(isHov ? 0x38bdf8 : 0x220c0e);
+          mat.emissiveIntensity = isHov ? 0.42 : 0.06;
+        }
+      }
+    }
+
+    // 7 Procedural volumetric anchors (cerebellum + brainstem + ventral DC)
+    for (const mesh of proceduralVolMeshes) {
+      const u = mesh.userData;
+      const hemiOk = u.hemi === "M" ? true : (u.hemi === "L" ? showL : showR);
+      if (shatter > 0.001) {
+        mesh.position.copy(u.homePos).addScaledVector(u.outDir, shatter * 24.0);
+      } else {
+        mesh.position.copy(u.homePos);
+      }
+      if (!hemiOk || !showBrainVisual) {
+        mesh.visible = false;
+        continue;
+      }
+      if (!isVol && u.cluster === "diencephalon") {
+        mesh.visible = false;
+        continue;
+      }
+      mesh.visible = true;
+      const mat = mesh.material;
+      if (isVol) {
+        const tMeta = targetById.get(u.facetId);
+        const rating = state.ratingsMap[u.facetId];
+        const isHov = hoveredId === u.facetId;
+        if (rating === "FAIL") {
+          mat.color.setHex(0xef4444);
+          mat.emissive.setHex(0x991b1b);
+          mat.emissiveIntensity = 0.65 * pulseFail;
+        } else if (rating === "UNCERTAIN") {
+          mat.color.setHex(0xf59e0b);
+          mat.emissive.setHex(0x92400e);
+          mat.emissiveIntensity = 0.58 * pulseUnc;
+        } else {
+          mat.color.set(tMeta ? tMeta.color : "#cbd5e1");
+          mat.emissive.set(isHov ? "#7dd3fc" : (tMeta ? tMeta.color : "#64748b"));
+          mat.emissiveIntensity = isHov ? 0.62 : 0.16;
+        }
+      } else {
+        // Anatomical reference cerebellum & brainstem beneath cerebrum
+        mat.color.setHex(u.cluster === "midline" ? 0xd9ccc6 : 0xc7958b);
+        mat.emissive.setHex(0x160a0c);
+        mat.emissiveIntensity = 0.05;
+      }
+    }
+
+    // Orbiting Drones / Generic Multi targets
+    for (const dm of droneMeshes) {
+      const pos3 =
+        state.targetMode === "preproc_drones"
+          ? computeDrone3DPos(dm.target, state.timeSec, state.reducedMotion)
+          : [
+              (dm.target.pos ? dm.target.pos[0] : 1.2) * 1.05,
+              (dm.target.pos ? dm.target.pos[1] : 0.0) + RANGE_BRAIN_CENTER[1],
+              (dm.target.pos ? dm.target.pos[2] : 0.0) * 1.05,
+            ];
+      dm.group.position.set(pos3[0], pos3[1], pos3[2]);
+      if (!state.reducedMotion) {
+        dm.group.userData.ring.rotation.z = state.timeSec * 1.6 + dm.index;
+        dm.group.userData.ring2.rotation.y = -state.timeSec * 1.9 + dm.index;
+      }
+      const rating = state.ratingsMap[dm.target.target_id];
+      const isHov = hoveredId === dm.target.target_id;
+      if (rating === "FAIL") dm.coreMat.color.setHex(0xef4444);
+      else if (rating === "UNCERTAIN") dm.coreMat.color.setHex(0xf59e0b);
+      else dm.coreMat.color.set(dm.target.color || "#38bdf8");
+      dm.coreMat.emissive.copy(dm.coreMat.color);
+      dm.coreMat.emissiveIntensity = isHov ? 1.45 : rating ? 1.05 : 0.65;
+    }
+  }
+
+  // ---------- Center-Reticle Raycast (ALWAYS NDC (0, 0)!) ----------
+  const raycaster = new THREE.Raycaster();
+  const centerNdc = new THREE.Vector2(0, 0);
+
+  function raycastCenter(state) {
+    cameraWorld.updateMatrixWorld(true);
+    brainRootGroup.updateMatrixWorld(true);
+    raycaster.setFromCamera(centerNdc, cameraWorld);
+
+    // 1. Check diegetic AR500 steel range targets first
+    const steelHits = raycaster.intersectObjects(steelRaycastMeshes, false);
+    if (steelHits.length > 0) {
+      const h = steelHits[0];
+      const u = h.object.userData;
+      return {
+        hitKind: "steel_target",
+        rangeAction: u.rangeAction,
+        label: u.label,
+        point: h.point.clone(),
+        normal: h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : new THREE.Vector3(0, 0, 1),
+        distance: h.distance,
+        target: null,
+      };
+    }
+
+    // 2. Check orbiting Artifact Drones / Generic Multi targets
+    if (droneMeshes.length > 0) {
+      const colliders = droneMeshes.map((d) => d.collider);
+      const dHits = raycaster.intersectObjects(colliders, false);
+      if (dHits.length > 0) {
+        const h = dHits[0];
+        const t = state.targets[h.object.userData.targetIndex] || null;
+        return {
+          hitKind: "brain_target",
+          target: t,
+          targetId: t ? t.target_id : "",
+          point: h.point.clone(),
+          normal: new THREE.Vector3(0, 0, 1),
+          distance: h.distance,
+        };
+      }
+      if (state.targetMode === "preproc_drones" || state.targetMode === "generic_multi") {
+        return null;
+      }
+    }
+
+    // 3. Check real anatomical brain meshes (246 Brainnetome ROIs + 7 MNI procedural anchors)
+    const visHemis = state.visibleHemispheres || ["L", "R"];
+    const showL = visHemis.includes("L");
+    const showR = visHemis.includes("R");
+    const candidates = [];
+    if (state.targetMode === "volume_21") {
+      for (const m of roiMeshes) {
+        if (m.userData.isSubcortical && (m.userData.hemi === "L" ? showL : showR)) candidates.push(m);
+      }
+      for (const m of proceduralVolMeshes) {
+        if (m.userData.hemi === "M" || (m.userData.hemi === "L" ? showL : showR)) candidates.push(m);
+      }
+    } else {
+      for (const m of roiMeshes) {
+        if (!m.userData.isSubcortical && (m.userData.hemi === "L" ? showL : showR)) candidates.push(m);
+      }
+    }
+
+    if (candidates.length > 0) {
+      const bHits = raycaster.intersectObjects(candidates, false);
+      if (bHits.length > 0) {
+        const h = bHits[0];
+        const u = h.object.userData;
+        let tid = "";
+        if (state.targetMode === "single_core") {
+          tid = state.targets[0] ? state.targets[0].target_id : state.qcTask;
+        } else if (state.targetMode === "volume_21") {
+          tid = u.hitKind === "brain_vol_anchor" ? u.facetId : u.vol21Facet;
+        } else {
+          tid = u.dk68Facet;
+        }
+        const targetObj = state.targets.find((t) => t.target_id === tid) || (state.targetMode === "single_core" ? state.targets[0] : null);
+        if (targetObj) {
+          return {
+            hitKind: "brain_target",
+            target: targetObj,
+            targetId: targetObj.target_id,
+            roiName: u.roiName || u.facetId || "",
+            point: h.point.clone(),
+            normal: h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : new THREE.Vector3(0, 0, 1),
+            distance: h.distance,
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  function stepVfxAndSprings(dt, state) {
+    // Spring-hinged steel target knockback physics
+    for (const st of Object.values(steelTargets)) {
+      const stiffness = 62.0;
+      const damping = 9.5;
+      const acc = -stiffness * st.hingeAngle - damping * st.hingeVel;
+      st.hingeVel += acc * dt;
+      st.hingeAngle = clamp(st.hingeAngle + st.hingeVel * dt, -1.25, 0.35);
+      if (Math.abs(st.hingeAngle) < 0.002 && Math.abs(st.hingeVel) < 0.005) {
+        st.hingeAngle = 0;
+        st.hingeVel = 0;
+      }
+      st.hingePivot.rotation.x = st.hingeAngle;
+    }
+
+    // Dynamic world muzzle-flash light
+    muzzleWorldLight.intensity = state.muzzleFlash * 22.0;
+    muzzleWorldLight.color.setHex(state.policy === "non_violent" ? 0x38bdf8 : 0xffb454);
+
+    // Step 3D VFX
+    for (let i = activeVfx.length - 1; i >= 0; i -= 1) {
+      const fx = activeVfx[i];
+      fx.age += dt;
+      const t = clamp(fx.age / fx.life, 0, 1);
+
+      if (fx.kind === "tracer") {
+        fx.mesh.material.opacity = (1.0 - t) * 0.95;
+      } else if (fx.kind === "spark") {
+        fx.vel.y -= 9.5 * dt;
+        fx.mesh.position.addScaledVector(fx.vel, dt);
+        fx.mesh.material.opacity = 1.0 - t;
+      } else if (fx.kind === "casing") {
+        fx.vel.y -= 7.8 * dt;
+        fx.mesh.position.addScaledVector(fx.vel, dt);
+        fx.mesh.rotation.x += fx.spin.x * dt;
+        fx.mesh.rotation.y += fx.spin.y * dt;
+      } else if (fx.kind === "smoke") {
+        fx.mesh.position.addScaledVector(fx.vel, dt);
+        fx.mesh.scale.setScalar(1.0 + t * 2.4);
+        fx.mesh.material.opacity = (1.0 - t) * 0.24;
+      } else if (fx.kind === "shockwave") {
+        fx.mesh.scale.setScalar(1.0 + t * 7.8);
+        fx.mesh.material.opacity = (1.0 - t) * 0.85;
+      } else if (fx.kind === "rocket") {
+        fx.mesh.position.lerpVectors(fx.start, fx.end, t);
+        if (t >= 1.0) {
+          spawnShockwaveRing(fx.end, fx.accent);
+          spawnSparks3D(fx.end, new THREE.Vector3(0, 0, 1), fx.accent, 22);
+        }
+      } else if (fx.kind === "f35") {
+        fx.mesh.position.lerpVectors(fx.start, fx.end, t);
+        if (!fx.dropped && t >= 0.42) {
+          fx.dropped = true;
+          spawnShockwaveRing(fx.target, fx.nonViolent ? "#38bdf8" : "#f97316");
+          spawnSparks3D(fx.target, new THREE.Vector3(0, 0.3, 1), fx.nonViolent ? "#38bdf8" : "#fb923c", 26);
+        }
+      }
+
+      if (fx.age >= fx.life) {
+        worldFxGroup.remove(fx.mesh);
+        activeVfx.splice(i, 1);
+      }
+    }
+  }
+
+  function hasActiveFx(state) {
+    if (activeVfx.length > 0) return true;
+    for (const st of Object.values(steelTargets)) {
+      if (Math.abs(st.hingeAngle) > 0.002 || Math.abs(st.hingeVel) > 0.005) return true;
+    }
+    if (state && state.brainTargetRot) {
+      if (
+        Math.abs(shortestAngleDelta(brainRotGroup.rotation.x, state.brainTargetRot.rx)) > 0.004 ||
+        Math.abs(shortestAngleDelta(brainRotGroup.rotation.y, state.brainTargetRot.ry)) > 0.004
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function getWorldMuzzlePos() {
+    const localMuzzle = vmSystem.getMuzzleOffsetLocal();
+    return localMuzzle.applyQuaternion(cameraWorld.quaternion).add(cameraWorld.position);
+  }
+
+  function render(state, dt, width, height) {
+    const aspect = Math.max(0.25, width / Math.max(1, height));
+    if (canvas.width !== Math.round(width * renderer.getPixelRatio()) || canvas.height !== Math.round(height * renderer.getPixelRatio())) {
+      renderer.setSize(width, height, false);
+    }
+
+    // Smooth brain rotation sync (from left montage tab or preset)
+    const rotK = clamp(dt * 9.5, 0, 1);
+    brainRotGroup.rotation.x = shortestAngleLerp(brainRotGroup.rotation.x, state.brainTargetRot.rx, rotK);
+    brainRotGroup.rotation.y = shortestAngleLerp(brainRotGroup.rotation.y, state.brainTargetRot.ry, rotK);
+
+    // FPS Camera Orientation + Recoil Kick + Sniper Breathing Sway + FOV Zoom
+    const breathAmp = state.equippedWeaponId === "sniper" && state.adsBlend > 0.5 && !state.holdBreath && !state.reducedMotion ? 0.0042 : 0.0;
+    const breathX = breathAmp ? Math.sin(state.timeSec * 1.45) * breathAmp : 0.0;
+    const breathY = breathAmp ? Math.cos(state.timeSec * 2.15) * breathAmp * 0.72 : 0.0;
+    const kickPitch = state.recoil * (state.equippedWeaponId === "sniper" ? 0.048 : state.equippedWeaponId === "pistol" ? 0.018 : 0.026);
+    const shakeX = state.reducedMotion ? 0 : (Math.random() - 0.5) * state.shake * 0.022;
+    const shakeY = state.reducedMotion ? 0 : (Math.random() - 0.5) * state.shake * 0.022;
+
+    cameraWorld.rotation.y = state.fpsYaw + breathX + shakeX;
+    cameraWorld.rotation.x = clamp(state.fpsPitch + kickPitch + breathY + shakeY, -0.78, 0.78);
+
+    // Smooth FOV zoom on ADS (Sniper zooms 50 -> 16..7 deg via magnification, Rifle/Pistol subtle focus zoom 50 -> 40/44)
+    let targetFov = 50.0;
+    if (state.adsBlend > 0.001) {
+      if (state.equippedWeaponId === "sniper") {
+        const sniperFov = clamp(50.0 / Math.max(3.5, state.sniperZoom || 3.5), 6.2, 15.0);
+        targetFov = lerp(50.0, sniperFov, state.adsBlend);
+      } else if (state.equippedWeaponId === "rifle") {
+        targetFov = lerp(50.0, 39.0, state.adsBlend);
+      } else if (state.equippedWeaponId === "pistol") {
+        targetFov = lerp(50.0, 44.0, state.adsBlend);
+      }
+    }
+    if (Math.abs(cameraWorld.fov - targetFov) > 0.02 || Math.abs(cameraWorld.aspect - aspect) > 0.002) {
+      cameraWorld.fov = targetFov;
+      cameraWorld.aspect = aspect;
+      cameraWorld.updateProjectionMatrix();
+    }
+
+    stepVfxAndSprings(dt, state);
+    syncSceneVisuals(state);
+    vmSystem.update(dt, state, aspect);
+
+    // Pass 1: Firing Range + Real 3D Brain + Steel Targets
+    renderer.setClearColor(0x06080d, state.rendererMode === "niivue" ? 0.0 : 1.0);
+    renderer.clear();
+    renderer.render(sceneWorld, cameraWorld);
+
+    // Pass 2: Depth-cleared 3D Down-the-Barrel PBR Foreground Weapon Viewmodel
+    const hideVmForScope = state.equippedWeaponId === "sniper" && state.adsBlend > 0.72;
+    if (!hideVmForScope) {
+      renderer.clearDepth();
+      renderer.render(vmSystem.sceneVM, vmSystem.cameraVM);
+    }
   }
 
   function dispose() {
-    if (disposed) return;
-    disposed = true;
     try {
-      freeMesh(lhMesh);
-      freeMesh(rhMesh);
-      freeMesh(nucleiMesh);
-      freeMesh(lhCerebMesh);
-      freeMesh(rhCerebMesh);
-      freeMesh(midBustMesh);
-      lhMesh = null;
-      rhMesh = null;
-      nucleiMesh = null;
-      lhCerebMesh = null;
-      rhCerebMesh = null;
-      midBustMesh = null;
-      if (gl && prog) gl.deleteProgram(prog);
-      const loseExt = gl && typeof gl.getExtension === "function" ? gl.getExtension("WEBGL_lose_context") : null;
-      if (loseExt && typeof loseExt.loseContext === "function") {
-        loseExt.loseContext();
-      }
+      clearDecals3D();
+      const disposeTree = (root) => {
+        if (!root || typeof root.traverse !== "function") return;
+        root.traverse((obj) => {
+          if (obj.geometry && typeof obj.geometry.dispose === "function") obj.geometry.dispose();
+          const m = obj.material;
+          if (Array.isArray(m)) {
+            for (const sub of m) {
+              if (sub && sub.map && typeof sub.map.dispose === "function") sub.map.dispose();
+              if (sub && typeof sub.dispose === "function") sub.dispose();
+            }
+          } else if (m) {
+            if (m.map && typeof m.map.dispose === "function") m.map.dispose();
+            if (typeof m.dispose === "function") m.dispose();
+          }
+        });
+      };
+      disposeTree(sceneWorld);
+      disposeTree(vmSystem.sceneVM);
+      vmSystem.dispose();
+      renderer.dispose();
     } catch (_err) {
-      // Ignore WebGL cleanup errors on already-lost contexts.
+      // Ignore WebGL cleanup errors.
     }
-    gl = null;
   }
 
-  return { rebuildMeshes, render, dispose, gl };
+  return {
+    THREE,
+    glbLoadPromise,
+    isGlbLoaded: () => glbLoaded,
+    rebuildOrbitTargets,
+    raycastCenter,
+    spawnTracer3D,
+    spawnSparks3D,
+    spawnBrassCasing3D,
+    spawnMuzzleSmoke3D,
+    spawnBrainDecal3D,
+    popLastDecal3D,
+    clearDecals3D,
+    spawnHeavyOrdnance3D,
+    triggerSteelImpact,
+    getWorldMuzzlePos,
+    hasActiveFx,
+    render,
+    dispose,
+  };
 }
 
-// ---------- Canvas 2D PBR Fallback Brain Renderer ----------
-function renderFallback2DBrain(ctx, state, mats, width, height) {
-  ctx.clearRect(0, 0, width, height);
-  const center = projectPoint3D([0, 0, 0], mats, width, height);
-  const radius = center.scalePx * 0.92;
-  const shatterOffset = state.shatter * radius * 0.65;
-
-  // Holographic containment dome aura.
-  const dc = state.domeColor;
-  const domeRgb = `${Math.round(dc[0] * 255)}, ${Math.round(dc[1] * 255)}, ${Math.round(dc[2] * 255)}`;
-  const aura = ctx.createRadialGradient(center.sx, center.sy, radius * 0.2, center.sx, center.sy, radius * 1.24);
-  aura.addColorStop(0, `rgba(${domeRgb}, 0.08)`);
-  aura.addColorStop(0.75, `rgba(${domeRgb}, 0.14)`);
-  aura.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = aura;
-  ctx.beginPath();
-  ctx.arc(center.sx, center.sy, radius * 1.24, 0, Math.PI * 2);
-  ctx.fill();
-
-  const isGlass = state.targetMode === "volume_21" || state.targetMode === "preproc_drones";
-  const cortexAlpha = state.targetMode === "volume_21" ? (state.xrayActive ? 0.16 : 0.34) : isGlass ? 0.72 : 0.96;
-
-  // Anatomical cerebellum & brainstem silhouette behind/beneath hemispheres.
-  if (state.targetMode !== "volume_21") {
-    const cerebPr = projectPoint3D([0, -0.50, -0.56], mats, width, height);
-    const stemPr = projectPoint3D([0, -0.58, -0.22], mats, width, height);
-    ctx.save();
-    ctx.globalAlpha = cortexAlpha * 0.92;
-    ctx.fillStyle = "#d9b4aa";
-    ctx.beginPath();
-    ctx.ellipse(stemPr.sx, stemPr.sy, stemPr.scalePx * 0.14, stemPr.scalePx * 0.30, 0.12, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#c9968c";
-    ctx.beginPath();
-    ctx.ellipse(cerebPr.sx, cerebPr.sy, cerebPr.scalePx * 0.34, cerebPr.scalePx * 0.21, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(88, 38, 42, 0.45)";
-    ctx.lineWidth = 1.2;
-    for (let f = -2; f <= 2; f += 1) {
-      ctx.beginPath();
-      ctx.moveTo(cerebPr.sx - cerebPr.scalePx * 0.26, cerebPr.sy + f * cerebPr.scalePx * 0.06);
-      ctx.lineTo(cerebPr.sx + cerebPr.scalePx * 0.26, cerebPr.sy + f * cerebPr.scalePx * 0.06);
-      ctx.stroke();
+// ---------- Graceful Canvas 2D Fallback Firing Range (Headless Tests & Non-WebGL Fallback) ----------
+function projectFpsWorldPoint2D(worldPos, state, width, height) {
+  const aspect = Math.max(0.25, width / Math.max(1, height));
+  let fov = 50.0;
+  if (state.adsBlend > 0.001) {
+    if (state.equippedWeaponId === "sniper") {
+      fov = lerp(50.0, clamp(50.0 / Math.max(3.5, state.sniperZoom || 3.5), 6.2, 15.0), state.adsBlend);
+    } else if (state.equippedWeaponId === "rifle") {
+      fov = lerp(50.0, 39.0, state.adsBlend);
+    } else if (state.equippedWeaponId === "pistol") {
+      fov = lerp(50.0, 44.0, state.adsBlend);
     }
-    ctx.restore();
+  }
+  const dx = worldPos[0] - RANGE_CAMERA_ORIGIN[0];
+  const dy = worldPos[1] - RANGE_CAMERA_ORIGIN[1];
+  const dz = worldPos[2] - RANGE_CAMERA_ORIGIN[2];
+
+  // Apply inverse camera YXZ rotation: Ry(-fpsYaw), then Rx(-fpsPitch)
+  const cy = Math.cos(-state.fpsYaw);
+  const sy = Math.sin(-state.fpsYaw);
+  const x1 = dx * cy + dz * sy;
+  const z1 = -dx * sy + dz * cy;
+
+  const cx = Math.cos(-state.fpsPitch);
+  const sx = Math.sin(-state.fpsPitch);
+  const y2 = dy * cx - z1 * sx;
+  const z2 = dy * sx + z1 * cx;
+
+  const depth = -z2;
+  if (depth <= 0.1) return { visible: false, sx: -999, sy: -999, depth: 0.1, scalePx: 0 };
+  const f = 1.0 / Math.tan((fov * Math.PI) / 360.0);
+  const ndcX = (x1 * f) / (aspect * depth);
+  const ndcY = (y2 * f) / depth;
+  return {
+    visible: true,
+    sx: (ndcX * 0.5 + 0.5) * width,
+    sy: (0.5 - ndcY * 0.5) * height,
+    depth,
+    scalePx: (height * 0.5 * f) / depth,
+  };
+}
+
+function raycastCenterFallback2D(state, width, height) {
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+
+  // 1. Diegetic steel range targets (prev, next, undo)
+  for (const key of ["prev", "next", "undo"]) {
+    const spec = STEEL_TARGETS_SPEC[key];
+    const pr = projectFpsWorldPoint2D(spec.pos, state, width, height);
+    if (!pr.visible) continue;
+    const hw = spec.size[0] * 0.52 * pr.scalePx;
+    const hh = spec.size[1] * 0.52 * pr.scalePx;
+    if (Math.abs(cx - pr.sx) <= hw && Math.abs(cy - pr.sy) <= hh) {
+      return {
+        hitKind: "steel_target",
+        rangeAction: spec.action,
+        label: spec.lockLabel,
+        distance: pr.depth,
+        target: null,
+      };
+    }
   }
 
-  // Draw sculpted LH & RH brain lobes with warm clinical pial tissue & gyral creases.
-  const hemis = [];
-  if (state.hemiMode !== "rh") hemis.push(-1);
-  if (state.hemiMode !== "lh") hemis.push(1);
-
-  for (const side of hemis) {
-    const hCenter = projectPoint3D([side * (0.34 + state.shatter * 0.55), 0.05, 0.0], mats, width, height);
-    const rx = hCenter.scalePx * 0.70;
-    const ry = hCenter.scalePx * 0.56;
-    ctx.save();
-    ctx.globalAlpha = cortexAlpha;
-    const grad = ctx.createRadialGradient(
-      hCenter.sx - rx * 0.28,
-      hCenter.sy - ry * 0.32,
-      rx * 0.08,
-      hCenter.sx,
-      hCenter.sy,
-      Math.max(rx, ry) * 1.15
-    );
-    grad.addColorStop(0, "#f5cabd");
-    grad.addColorStop(0.55, "#d8a095");
-    grad.addColorStop(1, "#784244");
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.ellipse(hCenter.sx, hCenter.sy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = `rgba(${domeRgb}, 0.48)`;
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    // Winding gyral/sulcal contour ribbons.
-    ctx.strokeStyle = "rgba(104, 44, 48, 0.52)";
-    ctx.lineWidth = 2.0;
-    for (let g = -2; g <= 2; g += 1) {
-      ctx.beginPath();
-      ctx.moveTo(hCenter.sx - rx * 0.65, hCenter.sy + g * ry * 0.25);
-      ctx.bezierCurveTo(
-        hCenter.sx - rx * 0.15,
-        hCenter.sy + g * ry * 0.25 - 12,
-        hCenter.sx + rx * 0.25,
-        hCenter.sy + g * ry * 0.25 + 14,
-        hCenter.sx + rx * 0.65,
-        hCenter.sy + g * ry * 0.25 - 4
-      );
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  // Render depth-sorted anatomical targets (68 DK patches or 21 nuclei).
-  if (state.targetMode === "surface_68" || state.targetMode === "volume_21") {
-    const projected = state.targets
-      .map((t, i) => {
-        if (state.hemiMode === "lh" && t.hemisphere === "R") return null;
-        if (state.hemiMode === "rh" && t.hemisphere === "L") return null;
-        const pos = t.pos || [0, 0, 0];
-        const shifted = [pos[0] * (1 + state.shatter * 0.9), pos[1] * (1 + state.shatter * 0.9), pos[2] * (1 + state.shatter * 0.9)];
-        const pr = projectPoint3D(shifted, mats, width, height);
-        return { t, i, pr };
-      })
-      .filter(Boolean)
-      .sort((a, b) => b.pr.depth - a.pr.depth);
-
-    for (const item of projected) {
-      const { t, i, pr } = item;
-      const rating = state.ratingsMap[t.target_id];
-      const hovered = state.hoveredIdx === i;
-      const vividSurface = state.targetMode === "surface_68" && Boolean(state.atlasVivid);
-      const rPx = state.targetMode === "volume_21"
-        ? clamp(pr.scalePx * 0.14, 7, 22)
-        : clamp(pr.scalePx * (vividSurface ? 0.112 : 0.085), 5, vividSurface ? 18 : 14);
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(pr.sx, pr.sy, rPx, 0, Math.PI * 2);
-      if (rating === "FAIL") {
-        ctx.fillStyle = "rgba(239, 68, 68, 0.86)";
-      } else if (rating === "UNCERTAIN") {
-        ctx.fillStyle = "rgba(245, 158, 11, 0.86)";
-      } else if (hovered) {
-        ctx.fillStyle = "rgba(125, 211, 252, 0.92)";
-      } else {
-        ctx.fillStyle = t.color || "#38bdf8";
-        ctx.globalAlpha = state.targetMode === "volume_21" ? 0.88 : vividSurface ? 0.82 : 0.38;
+  // 2. Orbiting drones or generic multi targets
+  if (state.targetMode === "preproc_drones" || state.targetMode === "generic_multi") {
+    let best = null;
+    for (let i = 0; i < state.targets.length; i += 1) {
+      const t = state.targets[i];
+      const pos3 =
+        state.targetMode === "preproc_drones"
+          ? computeDrone3DPos(t, state.timeSec, state.reducedMotion)
+          : [
+              (t.pos ? t.pos[0] : 1.2) * 1.05,
+              (t.pos ? t.pos[1] : 0.0) + RANGE_BRAIN_CENTER[1],
+              (t.pos ? t.pos[2] : 0.0) * 1.05,
+            ];
+      const pr = projectFpsWorldPoint2D(pos3, state, width, height);
+      if (!pr.visible) continue;
+      const r = Math.max(18, 0.28 * pr.scalePx);
+      const d = Math.hypot(cx - pr.sx, cy - pr.sy);
+      if (d <= r && (!best || pr.depth < best.distance)) {
+        best = { hitKind: "brain_target", target: t, targetId: t.target_id, distance: pr.depth };
       }
-      ctx.fill();
-      ctx.lineWidth = rating || hovered ? 2.2 : vividSurface ? 1.5 : 1.0;
-      ctx.strokeStyle = rating || hovered ? "#ffffff" : vividSurface ? "rgba(15,23,42,0.72)" : "rgba(255,255,255,0.35)";
-      ctx.stroke();
-      ctx.restore();
     }
+    return best;
   }
 
-  // Shatter shards if heavy weapon fired.
-  if (shatterOffset > 2) {
-    ctx.save();
-    for (let k = 0; k < 18; k += 1) {
-      const ang = (k / 18) * Math.PI * 2 + state.shatter * 1.4;
-      const sx = center.sx + Math.cos(ang) * (radius * 0.5 + shatterOffset);
-      const sy = center.sy + Math.sin(ang) * (radius * 0.42 + shatterOffset * 0.85);
-      ctx.fillStyle = state.policy === "non_violent" ? "rgba(56,189,248,0.75)" : "rgba(242,192,180,0.85)";
-      ctx.beginPath();
-      ctx.moveTo(sx, sy - 7);
-      ctx.lineTo(sx + 8, sy + 5);
-      ctx.lineTo(sx - 7, sy + 6);
-      ctx.closePath();
-      ctx.fill();
+  // 3. Brain targets (single_core / surface_68 / volume_21)
+  const visHemis = state.visibleHemispheres || ["L", "R"];
+  const showL = visHemis.includes("L");
+  const showR = visHemis.includes("R");
+  const brainPr = projectFpsWorldPoint2D(RANGE_BRAIN_CENTER, state, width, height);
+  if (!brainPr.visible) return null;
+
+  const brainRadPx = 0.94 * brainPr.scalePx;
+  if (Math.hypot(cx - brainPr.sx, cy - brainPr.sy) > brainRadPx * 1.08) return null;
+
+  if (state.targetMode === "single_core" && state.targets[0]) {
+    return { hitKind: "brain_target", target: state.targets[0], targetId: state.targets[0].target_id, distance: brainPr.depth };
+  }
+
+  // Rotate each target anchor by brainRotGroup (Ry then Rx) into world space
+  const ry = state.brainTargetRot.ry;
+  const rx = state.brainTargetRot.rx;
+  const cyR = Math.cos(ry);
+  const syR = Math.sin(ry);
+  const cxR = Math.cos(rx);
+  const sxR = Math.sin(rx);
+  let best = null;
+
+  const isLateralOnlyView = state.activeViewKey === "lh.pial.left" || state.activeViewKey === "rh.pial.right" || state.activeViewKey === "Overview";
+  for (let i = 0; i < state.targets.length; i += 1) {
+    const t = state.targets[i];
+    if (t.hemisphere === "L" && !showL) continue;
+    if (t.hemisphere === "R" && !showR) continue;
+    if (state.targetMode === "surface_68" && isLateralOnlyView && t.wall === "medial") continue;
+    const p = t.pos || [0, 0, 0];
+    // Convert DK layout (x=L/R, y=S/I, z=A(+)/P(-)) into Y-up (Anterior=-Z)
+    const lx = p[0] * 0.72;
+    const ly = p[1] * 0.68;
+    const lz = -p[2] * 0.82;
+    const x1 = lx * cyR + lz * syR;
+    const z1 = -lx * syR + lz * cyR;
+    const y2 = ly * cxR - z1 * sxR;
+    const z2 = ly * sxR + z1 * cxR;
+    const pr = projectFpsWorldPoint2D([x1, y2 + RANGE_BRAIN_CENTER[1], z2], state, width, height);
+    if (!pr.visible) continue;
+    const d = Math.hypot(cx - pr.sx, cy - pr.sy);
+    const score = d + pr.depth * 18.0;
+    if (!best || score < best.score) {
+      best = { hitKind: "brain_target", target: t, targetId: t.target_id, distance: pr.depth, score };
     }
+  }
+  return best;
+}
+
+function renderFallback2DRange(ctx, state, width, height) {
+  ctx.clearRect(0, 0, width, height);
+  // Dark Nolan/CS2 architectural firing range backdrop
+  const bg = ctx.createRadialGradient(width * 0.5, height * 0.36, 20, width * 0.5, height * 0.5, Math.max(width, height) * 0.8);
+  bg.addColorStop(0, "#151c27");
+  bg.addColorStop(0.55, "#0a0e15");
+  bg.addColorStop(1, "#040609");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle range lane lines
+  const floorY = height * 0.72;
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, floorY);
+  ctx.lineTo(width, floorY);
+  ctx.stroke();
+
+  // Draw the 3 diegetic steel targets (◀ PREV, NEXT ▶, ↺ UNDO)
+  for (const key of ["prev", "next", "undo"]) {
+    const spec = STEEL_TARGETS_SPEC[key];
+    const pr = projectFpsWorldPoint2D(spec.pos, state, width, height);
+    if (!pr.visible) continue;
+    const pw = spec.size[0] * pr.scalePx;
+    const ph = spec.size[1] * pr.scalePx;
+    const isHov = state.hoveredRangeAction === key;
+
+    ctx.save();
+    ctx.translate(pr.sx, pr.sy);
+    ctx.fillStyle = isHov ? "#2c3647" : "#1c232e";
+    ctx.strokeStyle = spec.accent;
+    ctx.lineWidth = isHov ? 2.6 : 1.6;
+    if (spec.shape === "disc") {
+      ctx.beginPath();
+      ctx.arc(0, 0, pw * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      roundedRectPath(ctx, -pw * 0.5, -ph * 0.5, pw, ph, 5);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#f1f5f9";
+    ctx.font = "800 12px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(spec.title, 0, -4);
+    ctx.fillStyle = spec.accent;
+    ctx.font = "700 9px monospace";
+    ctx.fillText(spec.subtitle, 0, 12);
+
+    if (key === "next") {
+      const barW = pw * 0.9;
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(-barW * 0.5, ph * 0.5 + 6, barW, 6);
+      ctx.fillStyle = state.dwellArmed ? "#10b981" : "#f59e0b";
+      ctx.fillRect(-barW * 0.5, ph * 0.5 + 6, barW * clamp(state.dwellProgress, 0.05, 1.0), 6);
+    }
+    ctx.restore();
+  }
+
+  // Center 3D brain silhouette on pedestal
+  const bPr = projectFpsWorldPoint2D(RANGE_BRAIN_CENTER, state, width, height);
+  if (bPr.visible) {
+    const r = 0.88 * bPr.scalePx;
+    ctx.save();
+    ctx.fillStyle = state.shadingMode === "dk_atlas" ? "#4f7ec8" : "#c68f84";
+    ctx.globalAlpha = state.targetMode === "volume_21" ? (state.xrayActive ? 0.12 : 0.28) : 0.92;
+    ctx.beginPath();
+    ctx.ellipse(bPr.sx, bPr.sy, r * 0.94, r * 0.78, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.25)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
     ctx.restore();
   }
 }
 """
-
-SHADERS_GEOMETRY_JS = (
-    f"const VERT_SHADER_SRC = `{VERT_SHADER_SRC}`;\n\n" f"const FRAG_SHADER_SRC = `{FRAG_SHADER_SRC}`;\n\n" f"{_GEOMETRY_AND_RENDERER_JS}"
-)
 
 __all__ = [
     "DK_PARCEL_LAYOUT",

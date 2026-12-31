@@ -1,15 +1,11 @@
-"""Frameless WebGL2 PBR + Canvas 2D anatomical 3D viewport facade for Cortex Range FPS.
+"""Frameless Three.js 0.169 + Brainnetome-246 GLB + NiiVue 3D viewport facade for Cortex Range FPS.
 
 Provides lazy, mock-safe singleton registration of
 ``st.components.v2.component("qc_studio.cortex_range_fps", isolate_styles=True)``
 with a stable component key across subjects (updating via ``data``-diffing only),
-demand-driven rendering (0 fps when idle), explicit WebGL2 context disposal on
-unmount, and automatic fallback to an ultra-detailed Canvas 2D PBR software
-renderer whenever WebGL2 is unavailable or ``webglcontextlost`` fires.
-
-Asset modules live cleanly under ``gamification.plugins.cortex_range_assets``
-and ``gamification.audio_foley``; this facade preserves 100% backward-compatible
-public symbols and APIs.
+passing ``build_atlas_mapping_payload()`` and offline ``STATIC_ASSET_URLS`` cleanly
+to the frontend with graceful Canvas 2D fallback whenever WebGL2/Three.js is
+unavailable (e.g., headless Node unit tests).
 """
 
 from __future__ import annotations
@@ -23,6 +19,7 @@ from pydantic import BaseModel, ConfigDict
 
 from gamification.arsenal import ResolvedWeapon, get_arcade_weapons, get_qc_weapons
 from gamification.audio_foley import SHARED_AUDIO_FOLEY_JS
+from gamification.brain_atlas_map import STATIC_ASSET_URLS, build_atlas_mapping_payload
 from gamification.plugins.cortex_range_assets import (
     CORTEX_RANGE_CSS,
     CORTEX_RANGE_HTML,
@@ -50,7 +47,7 @@ HemisphereViewPreset = Literal["dual", "lh", "rh"]
 HEAVY_WEAPON_IDS: tuple[str, ...] = ("bazooka", "tank", "torpedo", "f35")
 CAMERA_VIEWS: tuple[CameraViewPreset, ...] = ("lateral", "medial", "superior", "inferior")
 HEMISPHERE_VIEWS: tuple[HemisphereViewPreset, ...] = ("dual", "lh", "rh")
-SPLIT_RATIO_PRESETS: tuple[float, ...] = (0.35, 0.42, 0.50)
+SPLIT_RATIO_PRESETS: tuple[float, ...] = (0.35, 0.45, 0.50)
 
 _GENERIC_PALETTE: tuple[str, ...] = ("#38bdf8", "#fb923c", "#34d399", "#c084fc", "#f472b6", "#facc15", "#2dd4bf", "#60a5fa")
 
@@ -267,7 +264,7 @@ def build_renderer_payload(
     muted: bool = False,
     reduced_motion: bool = False,
     gamification_keys_enabled: bool = True,
-    panel_ratio: float = 0.42,
+    panel_ratio: float = 0.45,
     undo_depth: int = 0,
     hud_stats: Optional[Mapping[str, Any]] = None,
     sentinel_feedback: Optional[Mapping[str, Any]] = None,
@@ -288,9 +285,10 @@ def build_renderer_payload(
     safe_stats = _strip_forbidden_keys(hud_stats or {})
     safe_feedback = _strip_forbidden_keys(sentinel_feedback) if sentinel_feedback else None
     safe_extra = _strip_forbidden_keys(extra_hints or {})
+    atlas_payload = build_atlas_mapping_payload()
 
     return {
-        "version": 1,
+        "version": 2,
         "page_token": str(page_token or ""),
         "slot_token": str(slot_token or page_token or ""),
         "qc_task": str(qc_task or ""),
@@ -299,6 +297,8 @@ def build_renderer_payload(
         "targets": renderer_targets,
         "scale": scale,
         "weapons": weapons,
+        "atlas": atlas_payload,
+        "static_asset_urls": dict(STATIC_ASSET_URLS),
         "policy": policy,
         "mode": mode,
         "equipped_weapon_id": equipped_weapon_id,
@@ -465,6 +465,7 @@ __all__ = [
     "PREPROC_DRONE_LAYOUT",
     "SHARED_AUDIO_FOLEY_JS",
     "SPLIT_RATIO_PRESETS",
+    "STATIC_ASSET_URLS",
     "SUBCORTICAL_NUCLEI_LAYOUT",
     "VERT_SHADER_SRC",
     "CameraViewPreset",

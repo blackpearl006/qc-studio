@@ -396,22 +396,25 @@ def build_undo_action(
 
 def build_confirm_action(
     *,
-    has_flagged: bool,
-    direction: Literal["next", "previous"] = "next",
+    has_flagged: bool = False,
+    direction: Literal["next", "previous", "prev"] = "next",
+    commit: bool = True,
     page_token: str = "",
     action_id: Optional[str] = None,
     client_ts_ms: int = 0,
     page_dwell_ms: int = 0,
     source: str = "cortex_range",
 ) -> CommitAndNavigateAction:
-    """Build the canonical commit-and-navigate action for Default-PASS / Flagged scans."""
+    """Build the canonical commit-and-navigate action for diegetic ``PREV`` / ``NEXT`` targets."""
+    resolved_dir: Literal["next", "previous"] = "previous" if direction in ("prev", "previous") else "next"
+    all_clear = bool(commit and resolved_dir == "next" and not has_flagged)
     return CommitAndNavigateAction(
         action_id=action_id or f"cr_commit_{uuid.uuid4().hex[:12]}",
         source=source,
         page_token=page_token,
-        direction=direction,
-        explicit_all_clear=not has_flagged,
-        confidence="explicit_pass" if not has_flagged else "high",
+        direction=resolved_dir,
+        explicit_all_clear=all_clear,
+        confidence="explicit_pass" if all_clear else "high",
         target_scope="single_task",
         client_ts_ms=max(0, int(client_ts_ms)),
         page_dwell_ms=max(0, int(page_dwell_ms)),
@@ -462,14 +465,15 @@ class CortexRangePlugin(BaseGamificationPlugin):
     """Flagship first-person anatomical 3D neuro-QC range plugin."""
 
     embeds_panel_controls: bool = True
+    minimal_chrome: bool = True
 
     _metadata: PluginMetadata = PluginMetadata(
         plugin_id="cortex_range",
         display_name="Cortex Range FPS",
-        version="1.0.0",
+        version="2.0.0",
         description=(
-            "First-person 3D anatomical neuro-QC range with 7-tier semantic arsenal, "
-            "optical Sniper X-Ray scope, Default-PASS dwell gate, and Walkie-Talkie voice notes."
+            "First-person 3D Brainnetome-246 neuro-QC firing range with down-the-barrel PBR weapons, "
+            "ADS optics & AWP ballistic scope, diegetic AR500 PREV/NEXT targets, and 0ms left-tab sync."
         ),
         author="Nipoppy QC-Studio",
         supported_slots=(
@@ -481,7 +485,7 @@ class CortexRangePlugin(BaseGamificationPlugin):
         ),
         supports_standalone_arcade=True,
         supports_non_violent_policy=True,
-        default_panel_ratio=0.42,
+        default_panel_ratio=0.45,
         requires_webgl=False,
     )
 
@@ -1082,7 +1086,10 @@ class CortexRangePlugin(BaseGamificationPlugin):
         else:
             if triggers.plugin_action is not None:
                 try:
-                    parsed = parse_plugin_action(triggers.plugin_action)
+                    raw_action = dict(triggers.plugin_action)
+                    if raw_action.get("action_type") == "commit_and_navigate" and raw_action.get("direction") == "prev":
+                        raw_action["direction"] = "previous"
+                    parsed = parse_plugin_action(raw_action)
                     if self._mark_action_seen(parsed.action_id):
                         if isinstance(parsed, UpdatePluginPrefAction):
                             self._apply_local_pref_update(parsed)
@@ -1147,28 +1154,7 @@ class CortexRangePlugin(BaseGamificationPlugin):
         return actions
 
     def _render_hud_top(self, ctx: RenderContext, ui: Any) -> PluginEffect:
-        """Render the compact top tactical telemetry strip."""
-        flagged = [t for t in ctx.targets if t.current_rating in ("FAIL", "UNCERTAIN")]
-        has_fail = any(t.current_rating == "FAIL" for t in flagged)
-        has_unc = any(t.current_rating == "UNCERTAIN" for t in flagged)
-        if has_fail:
-            status_badge = f"🔴 FAIL ({len(flagged)})"
-        elif has_unc:
-            status_badge = f"🟠 UNCERTAIN ({len(flagged)})"
-        else:
-            status_badge = "🟢 ALL CLEAR (PASS)"
-
-        keys_pill = "🔫 FPS KEYS (Alt+G)" if ctx.extra.get("gamification_keys_enabled", True) else "⌨️ CORE KEYS (Alt+G)"
-        weapons = get_qc_weapons(ctx.policy)
-        equipped = next((w for w in weapons if w.weapon_id == self._state.equipped_weapon_id), weapons[0])
-        equipped_label = equipped.display_name
-        if equipped.weapon_id == "rifle" and ctx.policy == "standard":
-            equipped_label = "AK-47 Tactical Rifle" if self._state.rifle_variant == "ak47" else "M15 Tactical Rifle"
-        ui.markdown(
-            f"**Cortex Range FPS** · {status_badge} · `{equipped_label}` · "
-            f"🪙 **{self._state.coins}** · 🔥 **{self._state.streak}** · "
-            f"Calib: `{self._state.fsm_state}` · `{keys_pill}`"
-        )
+        """Keep ``HUD_TOP`` intentionally empty because minimal telemetry lives inside the 3D viewport."""
         return PluginEffect()
 
     def _render_landing_config(self, ctx: RenderContext, ui: Any) -> PluginEffect:

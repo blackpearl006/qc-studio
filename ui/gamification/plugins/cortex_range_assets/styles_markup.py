@@ -1,100 +1,152 @@
-"""HTML markup and responsive isolated CSS assets for the Cortex Range FPS viewport."""
+"""Minimal Nolan/CS2 tactical HUD markup and isolated CSS for Cortex Range FPS."""
 
 from __future__ import annotations
 
 CORTEX_RANGE_HTML = """\
 <div class="cr-shell" data-el="shell" role="region" aria-label="Cortex Range FPS Neuro-QC Viewport">
-  <div class="cr-topbar">
-    <div class="cr-status-pill is-clear" data-el="status-pill" title="ALL CLEAR (PASS) — Pending Confirm">
-      <span class="cr-status-dot"></span>
-      <span data-el="status-text">ALL CLEAR</span>
-    </div>
-    <div class="cr-metrics">
-      <span class="cr-pill cr-coins" data-el="coins-pill" title="Calibration &amp; QC Coins">🪙0</span>
-      <span class="cr-pill cr-calib" data-el="calib-pill" title="Calibration Standing: CALIBRATED">CALIB</span>
-      <span class="cr-pill cr-streak" data-el="streak-pill" title="Clean Streak">🔥0</span>
-      <div class="cr-split-group" role="group" aria-label="Split width">
-        <button type="button" class="cr-mini-btn" data-ratio="0.35" title="35% split width">35</button>
-        <button type="button" class="cr-mini-btn" data-ratio="0.42" title="42% split width">42</button>
-        <button type="button" class="cr-mini-btn" data-ratio="0.50" title="50% split width">50</button>
-      </div>
-      <button type="button" class="cr-mini-btn" data-act="toggle-mute" data-el="mute-btn" title="Mute / Unmute audio (M)">🔊</button>
-    </div>
-  </div>
-
-  <div class="cr-cam-bar">
-    <div class="cr-cam-left">
-      <div class="cr-btn-group" data-el="cam-group" role="group" aria-label="Camera views">
-        <button type="button" class="cr-cam-btn is-active" data-cam="lateral" title="Lateral view (Q/E)">Lat</button>
-        <button type="button" class="cr-cam-btn" data-cam="medial" title="Medial wall view (Q/E)">Med</button>
-        <button type="button" class="cr-cam-btn" data-cam="superior" title="Superior view (Q/E)">Sup</button>
-        <button type="button" class="cr-cam-btn" data-cam="inferior" title="Inferior view (Q/E)">Inf</button>
-      </div>
-      <div class="cr-btn-group" data-el="hemi-group" role="group" aria-label="Hemisphere selector">
-        <button type="button" class="cr-cam-btn is-active" data-hemi="dual" title="Both hemispheres (X)">Dual</button>
-        <button type="button" class="cr-cam-btn" data-hemi="lh" title="Left hemisphere (X)">LH</button>
-        <button type="button" class="cr-cam-btn" data-hemi="rh" title="Right hemisphere (X)">RH</button>
-      </div>
-      <div class="cr-lobe-wrap" data-el="lobe-group">
-        <select class="cr-lobe-select" data-el="lobe-select" aria-label="Lobe focus zoom" title="Zoom to cortical lobe">
-          <option value="all">Lobe: All</option>
-          <option value="frontal">Frontal</option>
-          <option value="temporal">Temporal</option>
-          <option value="parietal">Parietal</option>
-          <option value="occipital">Occipital</option>
-        </select>
-      </div>
-      <span class="cr-mode-tag" data-el="mode-tag" hidden>6 Artifact Drones · Orbit</span>
-    </div>
-    <div class="cr-cam-right">
-      <button type="button" class="cr-cam-btn cr-atlas-btn" data-act="toggle-atlas" data-el="atlas-btn" title="Toggle vivid FreeSurfer Desikan-Killiany atlas colors" aria-pressed="false" hidden>Atlas</button>
-      <button type="button" class="cr-cam-btn cr-xray-btn" data-act="toggle-xray" data-el="xray-btn" hidden>X-Ray</button>
-      <button type="button" class="cr-cam-btn" data-act="toggle-rifle-variant" data-el="rifle-btn" title="Switch M15 / AK-47 silhouette" hidden>M15</button>
-      <button type="button" class="cr-cam-btn" data-act="toggle-scope" data-el="scope-btn" title="Optical Sniper Scope (RMB / Shift)">Scope</button>
-      <span class="cr-engine-badge" data-el="engine-badge">WebGL2 PBR</span>
-    </div>
-  </div>
-
-  <div class="cr-stage" data-el="stage">
+  <div class="cr-stage" data-el="stage" tabindex="0">
+    <canvas class="cr-nv-canvas" data-el="nv-canvas" hidden></canvas>
     <canvas class="cr-gl-canvas" data-el="gl-canvas"></canvas>
     <canvas class="cr-2d-canvas" data-el="fb-canvas" hidden></canvas>
     <canvas class="cr-hud-canvas" data-el="hud-canvas"></canvas>
-    <div class="cr-sentinel-banner" data-el="sentinel-banner" hidden></div>
-    <div class="cr-mic-toast" data-el="mic-toast" hidden></div>
-    <div class="cr-stage-hint" data-el="stage-hint">Drag: Orbit · Click: Flag · RMB: Scope · T: Radio · Z: Undo</div>
-  </div>
 
-  <div class="cr-arsenal">
-    <div class="cr-weapon-row" data-el="weapon-row"></div>
-    <div class="cr-heavy-row" data-el="heavy-row"></div>
-  </div>
-
-  <div class="cr-footer">
-    <div class="cr-chips" data-el="chips"></div>
-    <div class="cr-commit-row">
-      <div class="cr-dwell-wrap">
-        <div class="cr-dwell-track"><div class="cr-dwell-fill" data-el="dwell-fill"></div></div>
-        <span class="cr-dwell-label" data-el="dwell-label">Inspecting...</span>
+    <!-- Minimal Top-Left Tactical Telemetry -->
+    <div class="cr-hud-tl" data-el="hud-top-left">
+      <div class="cr-status-pill is-clear" data-el="status-pill" title="Scan QC Status">
+        <span class="cr-status-dot"></span>
+        <span data-el="status-text">ALL CLEAR</span>
       </div>
-      <div class="cr-action-btns">
-        <button type="button" class="cr-ptt-btn" data-act="toggle-ptt" data-el="ptt-btn" title="Walkie-Talkie Voice Note (Hold T or click)">📻 PTT [T]</button>
-        <button type="button" class="cr-undo-btn" data-act="undo" data-el="undo-btn" title="Undo last shot (Z)">↩ Undo</button>
-        <button type="button" class="cr-confirm-btn" data-act="confirm-next" data-el="confirm-btn">✅ CONFIRM CLEAR ↵</button>
-      </div>
+      <span class="cr-hud-meta" data-el="coins-pill" title="QC &amp; Calibration Coins">🪙 0</span>
+      <span class="cr-hud-meta cr-view-tag" data-el="view-tag" title="Synced Anatomical View">DUAL 3D</span>
     </div>
+
+    <!-- Single Minimal Top-Right Menu Trigger -->
+    <div class="cr-hud-tr">
+      <button type="button" class="cr-menu-trigger" data-act="toggle-menu" data-el="menu-btn" aria-expanded="false" title="Open Range Menu (Tab)">☰ MENU</button>
+    </div>
+
+    <!-- Transient Overlays -->
+    <div class="cr-sentinel-banner" data-el="sentinel-banner" hidden></div>
+    <div class="cr-target-lock" data-el="target-lock" hidden></div>
+    <div class="cr-mic-toast" data-el="mic-toast" hidden></div>
+    <div class="cr-aim-cue" data-el="aim-cue">CLICK RANGE TO AIM · RMB ADS · ESC EXIT · TAB MENU</div>
+
+    <!-- Minimal Bottom Translucent Weapon Strip + PTT Icon -->
+    <div class="cr-bottom-bar" data-el="bottom-bar">
+      <div class="cr-weapon-strip" data-el="weapon-row" role="group" aria-label="Weapon Slots"></div>
+      <button type="button" class="cr-ptt-pill" data-act="toggle-ptt" data-el="ptt-btn" title="Walkie-Talkie Voice Note (Hold T or click)">📻 T</button>
+    </div>
+
+    <!-- Dark Glassmorphic [ ☰ MENU ] Drawer -->
+    <aside class="cr-drawer" data-el="menu-drawer" aria-label="Range Settings Menu" hidden>
+      <div class="cr-drawer-head">
+        <span class="cr-drawer-title">CORTEX RANGE</span>
+        <button type="button" class="cr-drawer-close" data-act="close-menu" aria-label="Close Menu">✕</button>
+      </div>
+
+      <div class="cr-drawer-body">
+        <div class="cr-sec">
+          <div class="cr-sec-lbl">Rifle Variant (Slot 2)</div>
+          <div class="cr-seg" role="group" aria-label="Rifle Variant">
+            <button type="button" class="cr-seg-btn is-active" data-rifle="m15">M4A1-S</button>
+            <button type="button" class="cr-seg-btn" data-rifle="ak47">AK-47</button>
+          </div>
+        </div>
+
+        <div class="cr-sec">
+          <div class="cr-sec-lbl">Heavy Ordnance (Slot 4)</div>
+          <div class="cr-seg cr-seg-4" data-el="heavy-row" role="group" aria-label="Heavy Ordnance"></div>
+        </div>
+
+        <div class="cr-sec">
+          <div class="cr-sec-lbl">3D Renderer</div>
+          <div class="cr-seg" role="group" aria-label="3D Renderer">
+            <button type="button" class="cr-seg-btn is-active" data-renderer="three">3D Mesh</button>
+            <button type="button" class="cr-seg-btn" data-renderer="niivue">NiiVue 3D</button>
+          </div>
+        </div>
+
+        <div class="cr-sec">
+          <div class="cr-sec-lbl">Surface Shading</div>
+          <div class="cr-seg" role="group" aria-label="Surface Shading">
+            <button type="button" class="cr-seg-btn is-active" data-shading="clinical">Clinical Cortex</button>
+            <button type="button" class="cr-seg-btn" data-shading="dk_atlas">DK Atlas</button>
+          </div>
+        </div>
+
+        <div class="cr-sec" data-el="view-sec">
+          <div class="cr-sec-lbl">Anatomical View</div>
+          <div class="cr-seg cr-seg-3" role="group" aria-label="Anatomical View">
+            <button type="button" class="cr-seg-btn is-active" data-view="sync">Tab Sync</button>
+            <button type="button" class="cr-seg-btn" data-view="Overview">Dual 3D</button>
+            <button type="button" class="cr-seg-btn" data-view="lh.pial.left">LH Lat</button>
+            <button type="button" class="cr-seg-btn" data-view="lh.pial.right">LH Med</button>
+            <button type="button" class="cr-seg-btn" data-view="rh.pial.left">RH Med</button>
+            <button type="button" class="cr-seg-btn" data-view="rh.pial.right">RH Lat</button>
+          </div>
+          <button type="button" class="cr-row-btn" data-act="toggle-xray" data-el="xray-btn" hidden>Glass-Cortex X-Ray: OFF</button>
+        </div>
+
+        <div class="cr-sec">
+          <div class="cr-sec-lbl">Visual Policy</div>
+          <div class="cr-seg" role="group" aria-label="Visual Policy">
+            <button type="button" class="cr-seg-btn is-active" data-policy="standard">Tactical</button>
+            <button type="button" class="cr-seg-btn" data-policy="non_violent">Non-Violent</button>
+          </div>
+        </div>
+
+        <div class="cr-sec">
+          <div class="cr-sec-lbl">Split Width</div>
+          <div class="cr-seg cr-seg-3" role="group" aria-label="Split Width">
+            <button type="button" class="cr-seg-btn" data-ratio="0.35">35%</button>
+            <button type="button" class="cr-seg-btn is-active" data-ratio="0.45">45%</button>
+            <button type="button" class="cr-seg-btn" data-ratio="0.50">50%</button>
+          </div>
+        </div>
+
+        <div class="cr-sec">
+          <div class="cr-sec-head">
+            <span class="cr-sec-lbl">Mouse Sensitivity</span>
+            <span class="cr-sec-val" data-el="sens-val">1.0×</span>
+          </div>
+          <input type="range" class="cr-slider" data-el="sens-slider" min="0.4" max="2.5" step="0.1" value="1.0" aria-label="Mouse Sensitivity" />
+        </div>
+
+        <div class="cr-sec cr-row-split">
+          <button type="button" class="cr-row-btn" data-act="toggle-mute" data-el="mute-btn">🔊 Audio: ON</button>
+          <button type="button" class="cr-row-btn" data-act="undo" data-el="undo-btn">↺ Undo [Z]</button>
+        </div>
+
+        <div class="cr-sec">
+          <div class="cr-sec-lbl">Flagged Regions</div>
+          <div class="cr-chips" data-el="chips"></div>
+        </div>
+
+        <div class="cr-sec cr-links-grid">
+          <button type="button" class="cr-link-btn" data-act="open-controls">⌨ Controls [?]</button>
+          <button type="button" class="cr-link-btn" data-act="open-reference">📖 Guide [G]</button>
+          <button type="button" class="cr-link-btn cr-link-accent" data-act="open-arcade">🎯 Standalone Arcade</button>
+        </div>
+
+        <div class="cr-drawer-foot">
+          <span class="cr-engine-badge" data-el="engine-badge">Three.js · Brainnetome 246</span>
+          <span class="cr-calib-tag" data-el="calib-pill">CALIB</span>
+        </div>
+      </div>
+    </aside>
   </div>
 </div>
 """
 
 CORTEX_RANGE_CSS = """\
 .cr-shell {
-  font-family: var(--st-font, "Inter", system-ui, -apple-system, sans-serif);
-  background: radial-gradient(circle at 50% 0%, #101c33 0%, #070b14 78%);
-  color: #e2e8f0;
-  border: 1px solid rgba(56, 189, 248, 0.24);
-  border-radius: 12px;
+  font-family: var(--st-font, "Inter", "SF Pro Display", system-ui, -apple-system, sans-serif);
+  background: #06080d;
+  color: #e6ecf5;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
   overflow: hidden;
-  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   user-select: none;
   -webkit-user-select: none;
   box-sizing: border-box;
@@ -105,46 +157,76 @@ CORTEX_RANGE_CSS = """\
 .cr-shell [hidden] {
   display: none !important;
 }
-.cr-topbar {
-  display: flex;
-  flex-wrap: nowrap;
+.cr-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(560px, 76vh, 660px);
+  background: radial-gradient(ellipse at 50% 34%, #141a24 0%, #090d14 58%, #04060a 100%);
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  outline: none;
+}
+.cr-stage.is-locked,
+.cr-stage.is-scoped {
+  cursor: none;
+}
+.cr-nv-canvas,
+.cr-gl-canvas,
+.cr-2d-canvas,
+.cr-hud-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.cr-nv-canvas { z-index: 1; pointer-events: none; }
+.cr-gl-canvas,
+.cr-2d-canvas { z-index: 2; }
+.cr-hud-canvas { z-index: 4; pointer-events: none; }
+
+/* Top-Left Minimal Nolan/CS2 HUD */
+.cr-hud-tl {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 6;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 5px 8px;
-  background: rgba(15, 23, 42, 0.90);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  gap: 6px;
+  pointer-events: none;
+  max-width: calc(100% - 108px);
+  flex-wrap: wrap;
 }
 .cr-status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 7px;
-  border-radius: 999px;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 4px;
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.10em;
   text-transform: uppercase;
   white-space: nowrap;
-  flex-shrink: 0;
-  border: 1px solid rgba(16, 185, 129, 0.45);
-  background: rgba(16, 185, 129, 0.14);
-  color: #6ee7b7;
+  background: rgba(8, 12, 18, 0.72);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  color: #a7f3d0;
+  backdrop-filter: blur(8px);
 }
 .cr-status-pill.is-uncertain {
-  border-color: rgba(245, 158, 11, 0.55);
-  background: rgba(245, 158, 11, 0.16);
-  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.58);
+  color: #fde68a;
 }
 .cr-status-pill.is-fail {
-  border-color: rgba(239, 68, 68, 0.6);
-  background: rgba(239, 68, 68, 0.18);
-  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.62);
+  color: #fecaca;
 }
 .cr-status-pill.is-confirmed {
-  border-color: rgba(52, 211, 153, 0.75);
-  background: rgba(16, 185, 129, 0.28);
-  color: #d1fae5;
+  border-color: rgba(52, 211, 153, 0.78);
+  background: rgba(6, 78, 59, 0.72);
+  color: #ecfdf5;
 }
 .cr-status-dot {
   width: 6px;
@@ -153,348 +235,405 @@ CORTEX_RANGE_CSS = """\
   background: currentColor;
   box-shadow: 0 0 8px currentColor;
 }
-.cr-metrics {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  flex-wrap: nowrap;
-  min-width: 0;
-}
-.cr-pill {
-  font-size: 10px;
-  font-weight: 700;
-  padding: 2px 5px;
-  border-radius: 5px;
-  background: rgba(30, 41, 59, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.cr-coins { color: #fde047; border-color: rgba(250, 204, 21, 0.3); }
-.cr-calib { color: #6ee7b7; }
-.cr-calib.is-watch { color: #fde047; border-color: rgba(250, 204, 21, 0.35); }
-.cr-calib.is-remediation { color: #fdba74; border-color: rgba(249, 115, 22, 0.45); }
-.cr-calib.is-escalated { color: #fca5a5; border-color: rgba(239, 68, 68, 0.55); }
-.cr-streak { color: #fb923c; }
-.cr-split-group, .cr-btn-group {
-  display: inline-flex;
-  align-items: center;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: 5px;
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.cr-mini-btn, .cr-cam-btn {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: #cbd5e1;
-  font-size: 10px;
-  font-weight: 600;
-  padding: 3px 5px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 120ms ease, color 120ms ease;
-}
-.cr-mini-btn:hover, .cr-cam-btn:hover {
-  background: rgba(56, 189, 248, 0.16);
-  color: #f8fafc;
-}
-.cr-mini-btn.is-active, .cr-cam-btn.is-active {
-  background: rgba(14, 165, 233, 0.32);
-  color: #e0f2fe;
-}
-.cr-cam-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 3px 4px;
-  padding: 4px 7px;
-  background: rgba(9, 14, 26, 0.88);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-}
-.cr-cam-left {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-.cr-cam-right {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-  margin-left: auto;
-}
-.cr-lobe-wrap {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-.cr-lobe-select {
-  appearance: auto;
-  background: rgba(15, 23, 42, 0.92);
-  color: #cbd5e1;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  border-radius: 5px;
-  font-size: 10px;
-  font-weight: 600;
-  padding: 2px 4px;
-  cursor: pointer;
-  max-width: 74px;
-}
-.cr-lobe-select:focus {
-  outline: 1px solid rgba(56, 189, 248, 0.65);
-}
-.cr-mode-tag {
-  font-size: 10px;
-  font-weight: 700;
-  color: #7dd3fc;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-}
-.cr-atlas-btn {
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  border-radius: 999px;
-  padding: 2px 6px;
-}
-.cr-atlas-btn.is-active {
-  background: rgba(168, 85, 247, 0.34);
-  border-color: rgba(192, 132, 252, 0.72);
-  color: #f3e8ff;
-  box-shadow: 0 0 8px rgba(168, 85, 247, 0.28);
-}
-.cr-xray-btn.is-active {
-  background: rgba(56, 189, 248, 0.35);
-  color: #7dd3fc;
-}
-.cr-engine-badge {
-  font-size: 9px;
-  font-weight: 700;
-  padding: 2px 5px;
+.cr-hud-meta {
+  padding: 4px 8px;
   border-radius: 4px;
-  background: rgba(16, 185, 129, 0.14);
-  border: 1px solid rgba(16, 185, 129, 0.35);
-  color: #6ee7b7;
-  letter-spacing: 0.03em;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  background: rgba(8, 12, 18, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: #cbd5e1;
+  backdrop-filter: blur(8px);
   white-space: nowrap;
 }
-.cr-engine-badge.is-fallback {
-  background: rgba(245, 158, 11, 0.14);
-  border-color: rgba(245, 158, 11, 0.38);
-  color: #fcd34d;
+.cr-view-tag {
+  color: #93c5fd;
+  border-color: rgba(147, 197, 253, 0.24);
 }
-.cr-stage {
-  position: relative;
-  width: 100%;
-  height: 375px;
-  background: radial-gradient(ellipse at 50% 42%, #13223d 0%, #091122 52%, #04070e 100%);
-  overflow: hidden;
-  cursor: crosshair;
-  touch-action: none;
-}
-.cr-stage.is-orbiting { cursor: grabbing; }
-.cr-stage.is-scoped { cursor: none; }
-.cr-gl-canvas, .cr-2d-canvas, .cr-hud-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.cr-hud-canvas { pointer-events: none; z-index: 3; }
-.cr-gl-canvas, .cr-2d-canvas { z-index: 1; }
-.cr-sentinel-banner {
+
+/* Single Top-Right [ ☰ MENU ] Trigger */
+.cr-hud-tr {
   position: absolute;
   top: 10px;
+  right: 10px;
+  z-index: 8;
+}
+.cr-menu-trigger {
+  appearance: none;
+  padding: 5px 10px;
+  border-radius: 4px;
+  background: rgba(10, 14, 21, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e6ecf5;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.cr-menu-trigger:hover,
+.cr-menu-trigger.is-open {
+  background: rgba(24, 32, 46, 0.92);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+/* Center 1-Line Target Lock Readout */
+.cr-target-lock {
+  position: absolute;
+  top: calc(50% + 28px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 6;
+  padding: 3px 10px;
+  border-radius: 3px;
+  background: rgba(6, 9, 14, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f1f5f9;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  max-width: calc(100% - 28px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.cr-target-lock.is-fail {
+  border-color: rgba(239, 68, 68, 0.65);
+  color: #fecaca;
+}
+.cr-target-lock.is-uncertain {
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fde68a;
+}
+.cr-target-lock.is-steel {
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #d1fae5;
+}
+.cr-target-lock.is-steel-prev {
+  border-color: rgba(250, 204, 21, 0.55);
+  color: #fef08a;
+}
+
+.cr-sentinel-banner {
+  position: absolute;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
   padding: 5px 12px;
-  border-radius: 999px;
-  font-size: 11px;
+  border-radius: 4px;
+  font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.03em;
-  backdrop-filter: blur(8px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  letter-spacing: 0.06em;
+  backdrop-filter: blur(10px);
   pointer-events: none;
   white-space: nowrap;
 }
 .cr-sentinel-banner.is-pass {
-  background: rgba(6, 78, 59, 0.9);
+  background: rgba(6, 78, 59, 0.90);
   border: 1px solid #34d399;
-  color: #d1fae5;
+  color: #ecfdf5;
 }
 .cr-sentinel-banner.is-miss {
   background: rgba(127, 29, 29, 0.92);
   border: 1px solid #f87171;
   color: #fee2e2;
 }
+
 .cr-mic-toast {
   position: absolute;
-  bottom: 28px;
-  left: 92px;
-  right: 10px;
+  bottom: 50px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 7;
-  padding: 5px 9px;
-  border-radius: 7px;
-  background: rgba(15, 23, 42, 0.94);
+  padding: 5px 11px;
+  border-radius: 4px;
+  background: rgba(10, 14, 22, 0.92);
   border: 1px solid rgba(250, 204, 21, 0.55);
   color: #fef08a;
   font-size: 10.5px;
   font-weight: 600;
-  line-height: 1.3;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
-}
-.cr-stage-hint {
-  position: absolute;
-  left: 94px;
-  right: 10px;
-  bottom: 7px;
-  z-index: 4;
-  text-align: right;
-  font-size: 9.5px;
-  color: rgba(203, 213, 225, 0.72);
-  pointer-events: none;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
   white-space: nowrap;
+  max-width: calc(100% - 24px);
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: opacity 400ms ease;
+  pointer-events: none;
 }
-.cr-stage-hint.is-faded {
+
+.cr-aim-cue {
+  position: absolute;
+  bottom: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 3px 9px;
+  border-radius: 3px;
+  background: rgba(6, 9, 14, 0.56);
+  color: rgba(226, 232, 240, 0.72);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.09em;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity 320ms ease;
+}
+.cr-aim-cue.is-hidden {
   opacity: 0;
 }
-.cr-arsenal {
-  padding: 5px 8px 4px;
-  background: rgba(10, 15, 29, 0.94);
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
+
+/* Minimal Bottom Translucent Weapon Strip */
+.cr-bottom-bar {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 6;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: auto;
 }
-.cr-weapon-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-}
-.cr-weapon-btn {
-  appearance: none;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-  padding: 4px 6px;
-  border-radius: 7px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  background: rgba(20, 29, 49, 0.85);
-  color: #e2e8f0;
-  cursor: pointer;
-  text-align: left;
-  transition: transform 90ms ease, border-color 120ms ease, background 120ms ease;
-}
-.cr-weapon-btn:hover {
-  border-color: rgba(56, 189, 248, 0.55);
-  background: rgba(30, 41, 69, 0.95);
-}
-.cr-weapon-btn.is-equipped {
-  border-color: var(--accent, #38bdf8);
-  background: linear-gradient(180deg, rgba(30, 41, 70, 0.96), rgba(15, 23, 42, 0.96));
-  box-shadow: 0 0 0 1px var(--accent, #38bdf8), 0 0 14px rgba(56, 189, 248, 0.22);
-  transform: translateY(-1px);
-}
-.cr-weapon-top {
+.cr-weapon-strip {
   display: flex;
   align-items: center;
   gap: 4px;
-  width: 100%;
+  background: rgba(8, 12, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 5px;
+  padding: 3px;
+  backdrop-filter: blur(10px);
+  flex: 1;
+  min-width: 0;
 }
-.cr-weapon-slot {
-  font-size: 9.5px;
-  font-weight: 800;
-  color: var(--accent, #38bdf8);
-  letter-spacing: 0.03em;
-  flex-shrink: 0;
-}
-.cr-weapon-name {
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.15;
-  white-space: nowrap;
-}
-.cr-weapon-role {
-  font-size: 9px;
-  color: #94a3b8;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.cr-heavy-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-}
-.cr-heavy-pill {
+.cr-weapon-slot-btn {
   appearance: none;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  background: rgba(15, 23, 42, 0.78);
-  color: #cbd5e1;
-  border-radius: 6px;
-  padding: 3px 4px;
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 5px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: #94a3b8;
   font-size: 10px;
   font-weight: 700;
-  cursor: pointer;
+  letter-spacing: 0.04em;
   white-space: nowrap;
-  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
 }
-.cr-heavy-pill:hover {
-  border-color: rgba(249, 115, 22, 0.55);
-  color: #fff7ed;
+.cr-weapon-slot-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f1f5f9;
 }
-.cr-heavy-pill.is-active {
-  border-color: #f97316;
-  background: rgba(249, 115, 22, 0.22);
-  color: #fed7aa;
+.cr-weapon-slot-btn.is-equipped {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+  border-bottom-color: var(--accent, #e2e8f0);
 }
-.cr-footer {
-  padding: 5px 8px 7px;
-  background: rgba(7, 11, 20, 0.96);
-  border-top: 1px solid rgba(148, 163, 184, 0.14);
+.cr-slot-num {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 9.5px;
+  opacity: 0.75;
+  color: var(--accent, #cbd5e1);
+}
+.cr-ptt-pill {
+  appearance: none;
+  flex-shrink: 0;
+  padding: 6px 9px;
+  border-radius: 5px;
+  background: rgba(8, 12, 18, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #cbd5e1;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.cr-ptt-pill:hover {
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+}
+.cr-ptt-pill.is-recording {
+  background: rgba(153, 27, 27, 0.85);
+  border-color: #f87171;
+  color: #fef2f2;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.45);
+}
+
+/* Dark Glassmorphic [ ☰ MENU ] Drawer */
+.cr-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(292px, 88%);
+  z-index: 12;
+  background: rgba(8, 11, 17, 0.92);
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  box-shadow: -14px 0 36px rgba(0, 0, 0, 0.65);
+}
+.cr-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 13px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.cr-drawer-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: #e2e8f0;
+}
+.cr-drawer-close {
+  appearance: none;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #cbd5e1;
+  border-radius: 4px;
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.cr-drawer-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+.cr-drawer-body {
+  padding: 10px 13px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  flex: 1;
+}
+.cr-sec {
   display: flex;
   flex-direction: column;
   gap: 5px;
 }
+.cr-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cr-sec-lbl {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #8b97a8;
+}
+.cr-sec-val {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10px;
+  color: #e2e8f0;
+}
+.cr-seg {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.cr-seg-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cr-seg-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.cr-seg-btn,
+.cr-row-btn,
+.cr-link-btn {
+  appearance: none;
+  padding: 6px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+.cr-seg-btn:hover,
+.cr-row-btn:hover,
+.cr-link-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+.cr-seg-btn.is-active,
+.cr-row-btn.is-active {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(147, 197, 253, 0.65);
+  color: #ffffff;
+}
+.cr-row-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.cr-row-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.cr-slider {
+  width: 100%;
+  accent-color: #93c5fd;
+  cursor: pointer;
+}
 .cr-chips {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: 4px;
-  min-height: 20px;
-  max-height: 52px;
+  max-height: 76px;
   overflow-y: auto;
 }
 .cr-chip-empty {
-  font-size: 10.5px;
+  font-size: 10px;
   color: #6ee7b7;
-  font-weight: 600;
 }
 .cr-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 2px 6px;
-  border-radius: 999px;
-  font-size: 10px;
+  border-radius: 3px;
+  font-size: 9.5px;
   font-weight: 700;
-  border: 1px solid rgba(239, 68, 68, 0.45);
   background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(239, 68, 68, 0.45);
   color: #fecaca;
 }
 .cr-chip.is-uncertain {
-  border-color: rgba(245, 158, 11, 0.5);
   background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.45);
   color: #fde68a;
 }
 .cr-chip-x {
@@ -505,128 +644,57 @@ CORTEX_RANGE_CSS = """\
   font-weight: 800;
   cursor: pointer;
   padding: 0 2px;
-  line-height: 1;
 }
-.cr-commit-row {
-  display: flex;
-  flex-direction: column;
+.cr-links-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 5px;
 }
-.cr-dwell-wrap {
+.cr-link-accent {
+  grid-column: 1 / -1;
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #a7f3d0;
+}
+.cr-drawer-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
 }
-.cr-dwell-track {
-  flex: 1;
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(30, 41, 59, 0.95);
-  overflow: hidden;
-  border: 1px solid rgba(148, 163, 184, 0.18);
-}
-.cr-dwell-fill {
-  height: 100%;
-  width: 0%;
-  background: linear-gradient(90deg, #f59e0b, #10b981);
-  transition: width 120ms linear;
-}
-.cr-dwell-fill.is-armed {
-  background: linear-gradient(90deg, #10b981, #34d399);
-  box-shadow: 0 0 10px rgba(16, 185, 129, 0.7);
-}
-.cr-dwell-label {
-  font-size: 10px;
-  font-weight: 700;
+.cr-engine-badge {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 9px;
   color: #94a3b8;
-  min-width: 96px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
 }
-.cr-dwell-label.is-armed { color: #6ee7b7; }
-.cr-action-btns {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  gap: 4px;
+.cr-engine-badge.is-fallback {
+  color: #fcd34d;
 }
-.cr-ptt-btn, .cr-undo-btn, .cr-confirm-btn {
-  appearance: none;
-  border-radius: 7px;
-  padding: 6px 7px;
-  font-size: 10.5px;
+.cr-calib-tag {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 9px;
   font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  background: rgba(30, 41, 59, 0.92);
-  color: #e2e8f0;
-  transition: background 120ms ease, border-color 120ms ease, transform 80ms ease;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
 }
-.cr-ptt-btn.is-recording {
-  border-color: #ef4444;
-  background: rgba(220, 38, 38, 0.34);
-  color: #fecaca;
-  box-shadow: 0 0 14px rgba(239, 68, 68, 0.45);
-}
-.cr-undo-btn:disabled {
-  opacity: 0.42;
-  cursor: not-allowed;
-}
-.cr-confirm-btn {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  border-color: rgba(16, 185, 129, 0.55);
-  background: linear-gradient(135deg, rgba(6, 95, 70, 0.92), rgba(5, 150, 105, 0.92));
-  color: #ecfdf5;
-}
-.cr-confirm-btn.is-waiting {
-  border-color: rgba(245, 158, 11, 0.45);
-  background: rgba(51, 65, 85, 0.85);
-  color: #fde68a;
-}
-.cr-confirm-btn.is-flagged {
-  border-color: rgba(239, 68, 68, 0.65);
-  background: linear-gradient(135deg, rgba(153, 27, 27, 0.92), rgba(220, 38, 38, 0.9));
-  color: #fef2f2;
-}
-.cr-confirm-btn:hover { transform: translateY(-1px); }
+.cr-calib-tag.is-watch { background: rgba(245, 158, 11, 0.18); color: #fde68a; }
+.cr-calib-tag.is-remediation { background: rgba(249, 115, 22, 0.22); color: #fdba74; }
+.cr-calib-tag.is-escalated { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
 
 @container crshell (max-width: 360px) {
-  .cr-engine-badge {
-    display: none;
+  .cr-weapon-slot-btn {
+    font-size: 9.5px;
+    padding: 4px 3px;
   }
-  .cr-cam-bar {
+  .cr-hud-meta {
+    font-size: 9px;
     padding: 3px 6px;
-    gap: 2px 3px;
   }
-  .cr-cam-btn, .cr-mini-btn {
-    padding: 2px 4px;
-    font-size: 9.5px;
-  }
-  .cr-lobe-select {
-    max-width: 68px;
-    font-size: 9.5px;
-    padding: 2px 3px;
-  }
-  .cr-ptt-btn, .cr-undo-btn, .cr-confirm-btn {
-    padding: 5px 5px;
-    font-size: 10px;
-  }
-}
-.cr-shell.is-compact .cr-engine-badge {
-  display: none;
-}
-.cr-shell.is-compact .cr-cam-btn,
-.cr-shell.is-compact .cr-mini-btn {
-  padding: 2px 4px;
-  font-size: 9.5px;
-}
-.cr-shell.is-compact .cr-ptt-btn,
-.cr-shell.is-compact .cr-undo-btn,
-.cr-shell.is-compact .cr-confirm-btn {
-  padding: 5px 5px;
-  font-size: 10px;
 }
 """
 
