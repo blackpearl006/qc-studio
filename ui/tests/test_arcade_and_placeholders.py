@@ -6,6 +6,7 @@ import json
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -13,6 +14,7 @@ import pytest
 
 from gamification.actions import CommitAndNavigateAction, FlagRegionAction, SetRatingAction
 from gamification.arsenal import ARSENAL_TIERS, get_arcade_weapons
+from gamification.brain_atlas_map import STATIC_ASSET_URLS
 from gamification.events import (
     ItemLoadedEvent,
     NavigationEvent,
@@ -50,7 +52,9 @@ from views.arcade_page import (
     STANDALONE_ARCADE_HTML,
     STANDALONE_ARCADE_JS,
     build_arcade_progression_snapshot,
+    build_arcade_roi_waves,
     build_demotion_notice,
+    extract_arcade_action_payload,
     get_arcade_dock_label,
     get_standalone_arcade_component,
     mount_standalone_arcade,
@@ -334,6 +338,51 @@ class TestReturnToQCAndComponentRegistration:
             label = get_arcade_dock_label(entry["weapon_id"], policy)
             assert entry["short_label"] == label
             assert 1 <= len(label) <= 16
+
+    def test_mount_standalone_arcade_wires_offline_brain_atlas_glb_and_roi_waves(self):
+        snap = build_arcade_progression_snapshot(RaterProfile(rater_id="ace", arcade=ArcadeProgression(max_unlocked_tier=6)))
+        captured: dict = {}
+
+        def _fake_renderer(*, data, **_kwargs):
+            captured["data"] = data
+            return {"arcade_round_complete": None, "arcade_action": None}
+
+        fake_st = SimpleNamespace(components=SimpleNamespace(v2=SimpleNamespace(component=MagicMock(return_value=_fake_renderer))))
+        mount_standalone_arcade(snap, st_module=fake_st)
+
+        urls = captured["data"]["asset_urls"]
+        assert urls["brain_atlas_glb"] == "/app/static/gamification/brain_atlas.glb"
+        assert urls["three_js"] == STATIC_ASSET_URLS["three_js"]
+        assert urls["gltf_loader_js"] == STATIC_ASSET_URLS["gltf_loader_js"]
+        assert len(captured["data"]["atlas_orientation"]["rotation_euler_xyz_rad"]) == 3
+        waves = captured["data"]["arcade_roi_waves"]
+        assert set(waves.keys()) == {"wave_1", "wave_2", "wave_3"}
+        for wave_entries in waves.values():
+            assert len(wave_entries) >= 6
+            assert all(entry["rois"] and all(r.startswith("roi_") for r in entry["rois"]) for entry in wave_entries)
+
+    def test_show_arcade_page_handles_menu_return_to_qc_action_trigger(self, tmp_path, monkeypatch):
+        fake_st = _FakeUI()
+        fake_st.session_state.update({"gamification_view_mode": "arcade", "current_page": 4, "qc_records": [{"id": 1}]})
+        monkeypatch.setattr("managers.session_manager.st.session_state", fake_st.session_state)
+        action_payload = {"action": "return_to_qc", "action_id": "act_menu_ret_1"}
+        fake_renderer = MagicMock(return_value={"arcade_round_complete": None, "arcade_action": action_payload})
+        fake_st.components = SimpleNamespace(v2=SimpleNamespace(component=MagicMock(return_value=fake_renderer)))
+        callback = MagicMock()
+
+        show_arcade_page(
+            profile_store=RaterProfileStore(tmp_path / "profiles"),
+            rater_id="alice",
+            on_return_to_qc=callback,
+            st_module=fake_st,
+        )
+
+        assert extract_arcade_action_payload({"arcade_action": action_payload}) == action_payload
+        assert SessionManager.get_gamification_view_mode() == "qc"
+        assert fake_st.session_state["current_page"] == 4
+        assert fake_st.session_state["qc_records"] == [{"id": 1}]
+        callback.assert_called_once()
+        assert fake_st.rerun_called is True
 
 
 def _run_arcade_node_scenario(data: dict, scenario_js: str, *, js_src: str = STANDALONE_ARCADE_JS) -> dict:
@@ -676,6 +725,136 @@ class TestStandaloneArcadeJavaScript:
         assert result["state"]["wavesSeen"] == [1, 2, 3, 4, 5]
         assert result["state"]["bossHp"] is not None
         assert result["state"]["bossHp"] > 0
+
+    def test_arcade_js_wires_threejs_glb_ads_pointer_lock_and_tactical_menu(self):
+        assert "GLTFLoader" in STANDALONE_ARCADE_JS
+        assert "brain_atlas_glb" in STANDALONE_ARCADE_JS
+        assert "requestPointerLock" in STANDALONE_ARCADE_JS
+        assert "adsBlend" in STANDALONE_ARCADE_JS
+        assert "sniperZoom" in STANDALONE_ARCADE_JS
+        assert "return_to_qc" in STANDALONE_ARCADE_JS
+        assert 'data-role="menu-drawer"' in STANDALONE_ARCADE_HTML
+        assert 'data-role="gl-canvas"' in STANDALONE_ARCADE_HTML
+
+    def test_threejs_3d_arcade_path_boots_and_runs_with_real_three_module_in_node(self, tmp_path):
+        if shutil.which("node") is None:
+            pytest.skip("node is not installed in PATH")
+
+        three_bundle = Path(__file__).resolve().parents[1] / "static" / "gamification" / "three.module.min.js"
+        three_uri = three_bundle.resolve().as_uri()
+        arcade_mjs = tmp_path / "arcade.mjs"
+        three_wrap = tmp_path / "three_wrap.mjs"
+        gltf_wrap = tmp_path / "gltf_wrap.mjs"
+
+        arcade_mjs.write_text(STANDALONE_ARCADE_JS, encoding="utf-8")
+        three_wrap.write_text(
+            f"export * from {json.dumps(three_uri)};\n"
+            "export class WebGLRenderer {\n"
+            "  constructor() { this.toneMapping = 0; this.toneMappingExposure = 1; this.outputColorSpace = ''; }\n"
+            "  setPixelRatio() {} setSize() {} render() {} dispose() {}\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        gltf_wrap.write_text(
+            f"import * as THREE from {json.dumps(three_uri)};\n"
+            "export class GLTFLoader {\n"
+            "  load(_url, onLoad) {\n"
+            "    const root = new THREE.Group();\n"
+            "    ['roi_003', 'roi_005', 'roi_125', 'roi_215', 'roi_231'].forEach((name, idx) => {\n"
+            "      const m = new THREE.Mesh(new THREE.SphereGeometry(12, 8, 6), new THREE.MeshStandardMaterial());\n"
+            "      m.name = name;\n"
+            "      m.position.set((idx - 2) * 20, 0, 0);\n"
+            "      root.add(m);\n"
+            "    });\n"
+            "    onLoad({ scene: root });\n"
+            "  }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+        payload = _full_arsenal_payload("standard")
+        payload["asset_urls"] = {
+            "three_js": three_wrap.resolve().as_uri(),
+            "gltf_loader_js": gltf_wrap.resolve().as_uri(),
+            "brain_atlas_glb": "/app/static/gamification/brain_atlas.glb",
+        }
+        payload["atlas_orientation"] = {"rotation_euler_xyz_rad": [-1.5707963267948966, 0.0, 0.0]}
+        payload["subcortical_rois"] = ["roi_215", "roi_231"]
+        payload["arcade_roi_waves"] = build_arcade_roi_waves()
+
+        harness = (
+            f"import initArcade from {json.dumps(arcade_mjs.resolve().as_uri())};\n"
+            f"const data = {json.dumps(payload)};\n"
+            "const docListeners = new Map();\n"
+            "function mkEl() {\n"
+            "  const listeners = new Map();\n"
+            "  return {\n"
+            "    hidden: false, textContent: '', innerHTML: '', style: {}, dataset: {}, className: '', disabled: false, title: '', value: '1.0',\n"
+            "    addEventListener(k, fn) { listeners.set(k, fn); },\n"
+            "    removeEventListener(k) { listeners.delete(k); },\n"
+            "    dispatch(k, e = {}) { const fn = listeners.get(k); if (fn) fn(e); },\n"
+            "    appendChild() {}, focus() {}, querySelectorAll() { return []; },\n"
+            "    requestPointerLock() { globalThis.document.pointerLockElement = this; docListeners.get('pointerlockchange')?.(); },\n"
+            "    getBoundingClientRect() { return { left: 0, top: 0, width: 1120, height: 580 }; },\n"
+            "  };\n"
+            "}\n"
+            "const grad = { addColorStop() {} };\n"
+            "const ctx2d = new Proxy({}, {\n"
+            "  get(_t, prop) {\n"
+            "    if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => grad;\n"
+            "    if (prop === 'measureText') return (s) => ({ width: String(s).length * 7 });\n"
+            "    return () => {};\n"
+            "  },\n"
+            "});\n"
+            "let simNow = 1000; let rafCb = null;\n"
+            "globalThis.performance = { now: () => simNow };\n"
+            "globalThis.document = {\n"
+            "  pointerLockElement: null, createElement: () => mkEl(),\n"
+            "  addEventListener(k, fn) { docListeners.set(k, fn); },\n"
+            "  removeEventListener(k) { docListeners.delete(k); },\n"
+            "  exitPointerLock() { this.pointerLockElement = null; docListeners.get('pointerlockchange')?.(); },\n"
+            "};\n"
+            "globalThis.window = {\n"
+            "  devicePixelRatio: 1, WebGL2RenderingContext: function WebGL2RenderingContext() {},\n"
+            "  location: { origin: 'http://localhost:8501', href: 'http://localhost:8501/' },\n"
+            "  addEventListener() {}, removeEventListener() {},\n"
+            "  requestAnimationFrame(cb) { rafCb = cb; return 1; }, cancelAnimationFrame() { rafCb = null; },\n"
+            "};\n"
+            "function step(n = 1, ms = 33) { for (let i = 0; i < n; i += 1) { simNow += ms; if (rafCb) { const fn = rafCb; rafCb = null; fn(simNow); } } }\n"
+            "const startBtn = mkEl(), glCanvas = mkEl(), stageEl = mkEl(), lockBtn = mkEl(), menuBtn = mkEl(), sens = mkEl(), retBtn = mkEl();\n"
+            "const canvas = { ...mkEl(), width: 1120, height: 580, getContext: () => ctx2d };\n"
+            "const els = { '[data-role=\"stage\"]': stageEl, '[data-role=\"gl-canvas\"]': glCanvas, '[data-action=\"start\"]': startBtn,\n"
+            "  '[data-action=\"pointer-lock\"]': lockBtn, '[data-action=\"menu-toggle\"]': menuBtn,\n"
+            "  '[data-role=\"sensitivity-slider\"]': sens, '[data-action=\"return-to-qc\"]': retBtn };\n"
+            "const shell = { ...mkEl(), querySelector: (sel) => els[sel] || mkEl() };\n"
+            "const parentElement = { querySelector: (sel) => (sel === '.qa-shell' ? shell : sel === '.qa-canvas' ? canvas : null) };\n"
+            "const emitted = [];\n"
+            "const cleanup = initArcade({ data, parentElement, setTriggerValue(name, val) { emitted.push({ name, val }); } });\n"
+            "await new Promise((r) => setTimeout(r, 80));\n"
+            "startBtn.dispatch('click');\n"
+            "lockBtn.dispatch('click');\n"
+            "shell.dispatch('keydown', { key: '3' });\n"
+            "shell.dispatch('keydown', { key: 'f' });\n"
+            "canvas.dispatch('pointerdown', { clientX: 560, clientY: 290, button: 2 });\n"
+            "step(4, 40);\n"
+            "const scopedSnap = { ...parentElement.__qcArcadeState };\n"
+            "menuBtn.dispatch('click');\n"
+            "sens.dispatch('input', { target: { value: '1.6' } });\n"
+            "retBtn.dispatch('click');\n"
+            "const finalSnap = { ...parentElement.__qcArcadeState };\n"
+            "cleanup();\n"
+            "console.log(JSON.stringify({ scopedSnap, finalSnap, emitted }));\n"
+        )
+        proc = subprocess.run(["node", "--input-type=module", "-e", harness], capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, f"3D Node check failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        assert out["scopedSnap"]["rendererMode"] == "three_3d"
+        assert out["scopedSnap"]["scoped"] is True
+        assert out["scopedSnap"]["sniperZoom"] == 8.0
+        assert out["scopedSnap"]["adsBlend"] > 0.5
+        assert out["scopedSnap"]["hipWeaponDrawnLastFrame"] is False
+        assert out["finalSnap"]["sensitivity"] == pytest.approx(1.6)
+        assert any(e["name"] == "arcade_action" and e["val"]["action"] == "return_to_qc" for e in out["emitted"])
 
 
 class TestPlaceholderPlugins:

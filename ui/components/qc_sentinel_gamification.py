@@ -33,6 +33,7 @@ from gamification.actions import (
 )
 from gamification.events import (
     ItemLoadedEvent,
+    NavigationEvent,
     NoteEditedEvent,
     RatingSubmittedEvent,
     RegionFlaggedEvent,
@@ -86,6 +87,13 @@ def _get_active_gamification_host():
     if host is not None and getattr(host, "is_active", False) is True:
         return host
     return None
+
+
+def _is_minimal_chrome_active(host: Any = None) -> bool:
+    """Return ``True`` when the active gamification plugin opts into ultra-minimal page chrome."""
+    active_host = host if host is not None else _get_active_gamification_host()
+    plugin = getattr(active_host, "plugin", None) if active_host is not None else None
+    return getattr(plugin, "minimal_chrome", False) is True
 
 
 def _get_active_sentinel_probe() -> ActiveSentinelProbe | None:
@@ -573,7 +581,14 @@ def _commit_active_sentinel_probe(
                 for facet_name, facet_val in ratings.items():
                     if facet_val is not None and str(facet_val).strip().lower() not in {"", "none", "nan"}:
                         merged_ratings[facet_name] = facet_val
+            if cfg["type"] == "multi" and merged_ratings:
+                pass_val = "PASS" if "PASS" in cfg["scale"] else cfg["scale"][0]
+                for facet_name in cfg["facets"]:
+                    if merged_ratings.get(facet_name) not in cfg["scale"]:
+                        merged_ratings[facet_name] = pass_val
             effective_final = norm_final if norm_final is not None else existing_entry.get("final_qc")
+            if effective_final is None and merged_ratings:
+                effective_final = _normalize_sentinel_final_qc(None, merged_ratings)
             effective_notes = notes if notes else str(existing_entry.get("notes", ""))
             controller.record_probe_draft(
                 tname,
@@ -633,6 +648,38 @@ def _commit_active_sentinel_probe(
     _clear_page_undo_stack()
     SessionManager.reset_for_new_participant()
     return (True, eval_bundle)
+
+
+def _fill_pending_unshot_facets_for_commit(
+    participant_id: str,
+    session_id: str,
+    qc_tasks: list[str],
+    rver: int,
+) -> None:
+    """Fill unshot facets on confirmed gamified pages with PASS (preserving existing saved ratings)."""
+    qv = _viewer()
+    ui = qv.st
+    for tname in qc_tasks:
+        cfg = qv._resolve_rating_cfg_for_task(participant_id, session_id, tname, rver)
+        pass_val = "PASS" if "PASS" in cfg["scale"] else cfg["scale"][0]
+        existing = SessionManager.get_qc_record_for_participant(participant_id, session_id, tname)
+        if cfg["type"] == "multi":
+            ex_ratings = (existing.ratings if hasattr(existing, "ratings") else existing.get("ratings")) if existing is not None else None
+            for facet in cfg["facets"]:
+                fkey = qv._facet_rating_widget_key(tname, facet, rver)
+                if ui.session_state.get(fkey) not in cfg["scale"]:
+                    if isinstance(ex_ratings, dict) and ex_ratings.get(facet) in cfg["scale"]:
+                        ui.session_state[fkey] = ex_ratings[facet]
+                    else:
+                        ui.session_state[fkey] = pass_val
+            vals = [ui.session_state.get(qv._facet_rating_widget_key(tname, f, rver)) for f in cfg["facets"]]
+            if vals and all(v == pass_val for v in vals):
+                ui.session_state[qv._multifacet_bulk_widget_key(tname, rver)] = pass_val
+        else:
+            skey = qv._rating_widget_key(tname, rver)
+            if ui.session_state.get(skey) not in cfg["scale"]:
+                ex_fq = (existing.final_qc if hasattr(existing, "final_qc") else existing.get("final_qc")) if existing is not None else None
+                ui.session_state[skey] = ex_fq if ex_fq in cfg["scale"] else pass_val
 
 
 def _commit_explicit_all_clear_if_needed(
@@ -1233,7 +1280,7 @@ def _render_primary_gamification_hud(
             )
         )
 
-    if SlotId.HUD_TOP in host.plugin.metadata.supported_slots:
+    if not _is_minimal_chrome_active(host) and SlotId.HUD_TOP in host.plugin.metadata.supported_slots:
         hud_ctx = _build_render_context(
             SlotId.HUD_TOP,
             qc_pipeline=qc_pipeline,
@@ -1275,55 +1322,57 @@ def _render_gamification_side_panel_body(
             pass
 
     active_plugin = getattr(host, "plugin", None)
-    embeds_controls = getattr(active_plugin, "embeds_panel_controls", False) is True
+    minimal_chrome = getattr(active_plugin, "minimal_chrome", False) is True
+    embeds_controls = minimal_chrome or (getattr(active_plugin, "embeds_panel_controls", False) is True)
 
-    # Live synced Flagged Regions chip tray + Two-Stage Confirm status
-    flagged = _collect_flagged_regions_for_tasks(participant_id, session_id, qc_tasks)
-    if flagged:
-        chips = " ".join(f"`{target} ({val})`" for _, target, val in flagged[:16])
-        more = f" +{len(flagged) - 16} more" if len(flagged) > 16 else ""
-        ui.markdown(f"**Flagged Regions ({len(flagged)}):** {chips}{more}")
-    elif not embeds_controls:
-        if SessionManager.is_page_confirmed():
-            ui.success("✅ CONFIRMED ALL CLEAR (PASS)")
-        else:
-            ui.info("🟢 STATUS: ALL CLEAR (PASS) — Pending Confirm")
+    if not minimal_chrome:
+        # Live synced Flagged Regions chip tray + Two-Stage Confirm status
+        flagged = _collect_flagged_regions_for_tasks(participant_id, session_id, qc_tasks)
+        if flagged:
+            chips = " ".join(f"`{target} ({val})`" for _, target, val in flagged[:16])
+            more = f" +{len(flagged) - 16} more" if len(flagged) > 16 else ""
+            ui.markdown(f"**Flagged Regions ({len(flagged)}):** {chips}{more}")
+        elif not embeds_controls:
+            if SessionManager.is_page_confirmed():
+                ui.success("✅ CONFIRMED ALL CLEAR (PASS)")
+            else:
+                ui.info("🟢 STATUS: ALL CLEAR (PASS) — Pending Confirm")
 
-    if not embeds_controls:
-        current_page = SessionManager.get_current_page()
-        _, next_page = qv._filtered_adjacent_pages(
-            current_page=current_page,
-            total_participants=total_participants or 0,
-            participant_ids=participant_ids,
-            qc_cohort=qc_cohort,
-            session_id=session_id or "ses-01",
-        )
-        confirm_label = "✅ Confirm & Next ↵" if flagged or SessionManager.is_page_confirmed() else "✅ Confirm All-Clear & Next ↵"
-        if ui.button(confirm_label, key=f"gamification_confirm_next_{current_page}", width="stretch"):
-            ok = qv._trigger_next_page(
-                next_page,
-                participant_id=participant_id or "",
-                session_id=session_id or "ses-01",
-                qc_pipeline=qc_pipeline or "",
-                qc_tasks=qc_tasks,
+        if not embeds_controls:
+            current_page = SessionManager.get_current_page()
+            _, next_page = qv._filtered_adjacent_pages(
+                current_page=current_page,
+                total_participants=total_participants or 0,
                 participant_ids=participant_ids,
                 qc_cohort=qc_cohort,
-                total_participants=total_participants,
-                explicit_confirm=True,
+                session_id=session_id or "ses-01",
             )
-            if not ok and (pending_dwell := ui.session_state.pop("_pending_dwell_gate_msg", None)):
-                ui.warning(pending_dwell)
+            confirm_label = "✅ Confirm & Next ↵" if flagged or SessionManager.is_page_confirmed() else "✅ Confirm All-Clear & Next ↵"
+            if ui.button(confirm_label, key=f"gamification_confirm_next_{current_page}", width="stretch"):
+                ok = qv._trigger_next_page(
+                    next_page,
+                    participant_id=participant_id or "",
+                    session_id=session_id or "ses-01",
+                    qc_pipeline=qc_pipeline or "",
+                    qc_tasks=qc_tasks,
+                    participant_ids=participant_ids,
+                    qc_cohort=qc_cohort,
+                    total_participants=total_participants,
+                    explicit_confirm=True,
+                )
+                if not ok and (pending_dwell := ui.session_state.pop("_pending_dwell_gate_msg", None)):
+                    ui.warning(pending_dwell)
 
-        ratio_presets = [0.35, 0.42, 0.50]
-        current_ratio = SessionManager.get_gamification_panel_ratio()
-        ratio_cols = ui.columns(len(ratio_presets))
-        for col, preset in zip(ratio_cols, ratio_presets):
-            with col:
-                pct = int(round(preset * 100))
-                marker = f"● {pct}%" if abs(current_ratio - preset) < 0.025 else f"{pct}%"
-                if ui.button(marker, key=f"gamification_panel_ratio_{pct}", width="stretch"):
-                    SessionManager.set_gamification_panel_ratio(preset)
-                    ui.rerun()
+            ratio_presets = [0.35, 0.42, 0.50]
+            current_ratio = SessionManager.get_gamification_panel_ratio()
+            ratio_cols = ui.columns(len(ratio_presets))
+            for col, preset in zip(ratio_cols, ratio_presets):
+                with col:
+                    pct = int(round(preset * 100))
+                    marker = f"● {pct}%" if abs(current_ratio - preset) < 0.025 else f"{pct}%"
+                    if ui.button(marker, key=f"gamification_panel_ratio_{pct}", width="stretch"):
+                        SessionManager.set_gamification_panel_ratio(preset)
+                        ui.rerun()
 
     if effect and (effect.request_rerun or effect.actions):
         ui.rerun()
@@ -2232,7 +2281,7 @@ def apply_plugin_action(
             qc_cohort=qc_cohort,
             session_id=session_id,
         )
-        if action.direction == "previous":
+        if action.direction in ("previous", "prev"):
             return qv._trigger_previous_page(prev_page, from_hotkey=True, trigger_rerun=False)
         return qv._trigger_next_page(
             next_page,
@@ -2266,10 +2315,63 @@ def apply_plugin_action(
         )
         return True
 
+    def _enter_standalone_arcade() -> bool:
+        probe = _get_active_sentinel_probe()
+        from_token = probe.slot_token if probe is not None else SessionManager.get_active_slot_token(current_page)
+        if probe is not None:
+            controller = _get_sentinel_controller()
+            if controller is not None:
+                controller.abandon_active_probe(reason="open_arcade")
+                SessionManager.sync_sentinel_state_from_controller()
+            else:
+                state = SessionManager.get_sentinel_state()
+                if isinstance(state, dict):
+                    state["active_probe"] = None
+                    state["draft"] = {}
+        else:
+            qv._save_current_page_qc_state(participant_id, session_id, qc_pipeline, qc_tasks)
+        SessionManager.set_gamification_view_mode("arcade")
+        _emit_gamification_event(
+            NavigationEvent(
+                session_id=SessionManager.get_qc_session_id() or "qc_session",
+                from_item_token=from_token,
+                to_item_token=None,
+                direction="arcade_enter",
+                committed=SessionManager.is_page_confirmed(),
+                dwell_ms=int(_compute_dwell_seconds(getattr(action, "page_dwell_ms", None)) * 1000),
+            )
+        )
+        return True
+
+    if getattr(action, "action_type", None) == "open_standalone_arcade":
+        return _enter_standalone_arcade()
+
     if isinstance(action, UpdatePluginPrefAction):
         key = str(action.key or "").strip()
         profile = SessionManager.get_gamification_profile()
         pref_updates: dict[str, Any] = {}
+        if key == "open_arcade":
+            if bool(action.value):
+                return _enter_standalone_arcade()
+            SessionManager.set_gamification_view_mode("qc")
+            return True
+        if key == "toggle_reference_guide":
+            next_show = False if action.value is False else (not SessionManager.get_show_reference_guide())
+            SessionManager.set_show_reference_guide(next_show)
+            if next_show:
+                _emit_gamification_event(
+                    RuleReferenceRequestedEvent(
+                        session_id=SessionManager.get_qc_session_id() or "qc_session",
+                        item_token=SessionManager.get_active_slot_token(current_page),
+                        qc_task=qc_tasks[0] if qc_tasks else "",
+                        source=action.source,
+                    )
+                )
+            return True
+        if key == "toggle_hotkey_help":
+            next_show = False if action.value is False else (not SessionManager.get_show_hotkey_help())
+            SessionManager.set_show_hotkey_help(next_show)
+            return True
         if key == "panel_ratio" and isinstance(action.value, (int, float)):
             SessionManager.set_gamification_panel_ratio(float(action.value))
             pref_updates["panel_ratio"] = SessionManager.get_gamification_panel_ratio()

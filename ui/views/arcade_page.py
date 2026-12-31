@@ -29,6 +29,14 @@ from gamification.arsenal import (
     get_arcade_weapons,
     get_rank_title_for_tier,
 )
+from gamification.brain_atlas_map import (
+    ATLAS_GLB_ORIENTATION,
+    CORTICAL_ROI_NAMES,
+    DK68_TO_ROIS_MAP,
+    STATIC_ASSET_URLS,
+    SUBCORTICAL_ROI_NAMES,
+    VOL21_TO_ROIS_MAP,
+)
 from gamification.profile_store import RaterProfileStore
 from managers.session_manager import SessionManager
 from models.gamification_models import CalibrationFSMState, GamificationPolicy, RaterProfile
@@ -44,14 +52,15 @@ from views.arcade_assets import (
 
 STANDALONE_ARCADE_COMPONENT_NAME = "qc_studio.standalone_arcade"
 _SEEN_ROUND_IDS_STATE_KEY = "_arcade_seen_round_ids"
+_SEEN_ACTION_IDS_STATE_KEY = "_arcade_seen_action_ids"
 _MAX_SEEN_ROUND_IDS = 128
 
 ARCADE_DOCK_SHORT_LABELS: dict[str, dict[str, str]] = {
     "standard": {
         "pistol": "Small Pistol",
-        "rifle": "AK-47 / M15",
-        "sniper": "Optical Sniper",
-        "bazooka": "Bazooka",
+        "rifle": "M4A1-S / AK-47",
+        "sniper": "AWP Sniper",
+        "bazooka": "RPG-7 Bazooka",
         "tank": "Tank Cannon",
         "torpedo": "Torpedo Strike",
         "f35": "F-35 Airstrike",
@@ -66,6 +75,193 @@ ARCADE_DOCK_SHORT_LABELS: dict[str, dict[str, str]] = {
         "f35": "Orbital Beam",
     },
 }
+
+
+def _collect_cortical_rois(facets: tuple[str, ...]) -> list[str]:
+    """Return sorted unique cortical ``roi_###`` mesh names covering ``facets``."""
+    rois: set[str] = set()
+    for facet in facets:
+        for roi in DK68_TO_ROIS_MAP.get(facet, ()):
+            if roi in CORTICAL_ROI_NAMES:
+                rois.add(roi)
+    return sorted(rois)
+
+
+def _collect_subcortical_rois(facets: tuple[str, ...]) -> list[str]:
+    """Return sorted unique subcortical ``roi_###`` mesh names covering ``facets``."""
+    rois: set[str] = set()
+    for facet in facets:
+        for roi in VOL21_TO_ROIS_MAP.get(facet, ()):
+            if roi in SUBCORTICAL_ROI_NAMES:
+                rois.add(roi)
+    return sorted(rois)
+
+
+def build_arcade_roi_waves() -> dict[str, list[dict[str, Any]]]:
+    """Return deterministic Brainnetome-246 ``roi_###`` wave definitions for Waves 1-3."""
+    return {
+        "wave_1": [
+            {
+                "label": "L Frontal",
+                "rois": _collect_cortical_rois(("L supr frnt", "L rostr MFG", "L caudl MFG")),
+                "corrupted": True,
+                "hp": 44,
+                "deep": False,
+            },
+            {
+                "label": "L Parietal",
+                "rois": _collect_cortical_rois(("L supr pari", "L infr pari")),
+                "corrupted": False,
+                "hp": 40,
+                "deep": False,
+            },
+            {
+                "label": "R Frontal",
+                "rois": _collect_cortical_rois(("R supr frnt", "R rostr MFG", "R caudl MFG")),
+                "corrupted": False,
+                "hp": 40,
+                "deep": False,
+            },
+            {
+                "label": "R Temporal",
+                "rois": _collect_cortical_rois(("R supr temp", "R midl temp", "R infr temp")),
+                "corrupted": True,
+                "hp": 44,
+                "deep": False,
+            },
+            {
+                "label": "R Occipital",
+                "rois": _collect_cortical_rois(("R lat occip", "R cuneus cx")),
+                "corrupted": True,
+                "hp": 44,
+                "deep": False,
+            },
+            {
+                "label": "L Temporal",
+                "rois": _collect_cortical_rois(("L supr temp", "L midl temp", "L infr temp")),
+                "corrupted": True,
+                "hp": 44,
+                "deep": False,
+            },
+        ],
+        "wave_2": [
+            {
+                "label": "L Precentral",
+                "rois": _collect_cortical_rois(("L precentrl",)),
+                "corrupted": True,
+                "hp": 62,
+                "deep": False,
+            },
+            {
+                "label": "L Precuneus",
+                "rois": _collect_cortical_rois(("L precuneus",)),
+                "corrupted": True,
+                "hp": 62,
+                "deep": False,
+            },
+            {
+                "label": "R Parietal",
+                "rois": _collect_cortical_rois(("R supr pari", "R infr pari")),
+                "corrupted": False,
+                "hp": 50,
+                "deep": False,
+            },
+            {
+                "label": "R Precentral",
+                "rois": _collect_cortical_rois(("R precentrl",)),
+                "corrupted": True,
+                "hp": 62,
+                "deep": False,
+            },
+            {
+                "label": "R Fusiform",
+                "rois": _collect_cortical_rois(("R fusif gyr",)),
+                "corrupted": False,
+                "hp": 50,
+                "deep": False,
+            },
+            {
+                "label": "R Occipital",
+                "rois": _collect_cortical_rois(("R lat occip", "R lingu gyr")),
+                "corrupted": True,
+                "hp": 62,
+                "deep": False,
+            },
+            {
+                "label": "L Lingual",
+                "rois": _collect_cortical_rois(("L lingu gyr", "L cuneus cx")),
+                "corrupted": True,
+                "hp": 62,
+                "deep": False,
+            },
+            {
+                "label": "L Entorhinal",
+                "rois": _collect_cortical_rois(("L entorhinl", "L parahippo")),
+                "corrupted": True,
+                "hp": 62,
+                "deep": False,
+            },
+        ],
+        "wave_3": [
+            {
+                "label": "L Hippocampus",
+                "rois": _collect_subcortical_rois(("L hippocamp",)),
+                "corrupted": True,
+                "hp": 90,
+                "deep": True,
+            },
+            {
+                "label": "L Putamen",
+                "rois": _collect_subcortical_rois(("L putamen n",)),
+                "corrupted": True,
+                "hp": 90,
+                "deep": True,
+            },
+            {
+                "label": "R Hippocampus",
+                "rois": _collect_subcortical_rois(("R hippocamp",)),
+                "corrupted": True,
+                "hp": 90,
+                "deep": True,
+            },
+            {
+                "label": "R Thalamus",
+                "rois": _collect_subcortical_rois(("R whol thal",)),
+                "corrupted": False,
+                "hp": 60,
+                "deep": True,
+            },
+            {
+                "label": "R Caudate",
+                "rois": _collect_subcortical_rois(("R caudate n",)),
+                "corrupted": True,
+                "hp": 85,
+                "deep": True,
+            },
+            {
+                "label": "L Thalamus",
+                "rois": _collect_subcortical_rois(("L whol thal",)),
+                "corrupted": True,
+                "hp": 95,
+                "deep": True,
+            },
+            {
+                "label": "R Putamen",
+                "rois": _collect_subcortical_rois(("R putamen n",)),
+                "corrupted": False,
+                "hp": 60,
+                "deep": True,
+            },
+            {
+                "label": "L Amygdala",
+                "rois": _collect_subcortical_rois(("L whol amyg",)),
+                "corrupted": True,
+                "hp": 85,
+                "deep": True,
+            },
+        ],
+    }
+
 
 _CACHED_FACTORY: Any = None
 _CACHED_COMPONENT: Any = None
@@ -365,29 +561,136 @@ def get_standalone_arcade_component(st_module: Any | None = None) -> Any | None:
     return registered
 
 
-def extract_arcade_round_payload(result: Any) -> dict[str, Any] | None:
-    """Safely extract ``arcade_round_complete`` trigger dictionary from a v2 result."""
+def _extract_trigger_dict(result: Any, field_name: str) -> dict[str, Any] | None:
+    """Safely extract one trigger dictionary field from a Streamlit v2 result."""
     if result is None:
         return None
 
     raw: Any = None
     if isinstance(result, dict):
-        raw = result.get("arcade_round_complete")
+        raw = result.get(field_name)
     else:
         getter = getattr(result, "get", None)
         if callable(getter):
             try:
-                raw = getter("arcade_round_complete")
+                raw = getter(field_name)
             except Exception:  # noqa: BLE001
                 raw = None
-        if raw is None and hasattr(result, "arcade_round_complete"):
-            raw = getattr(result, "arcade_round_complete", None)
+        if raw is None and hasattr(result, field_name):
+            raw = getattr(result, field_name, None)
 
     return dict(raw) if isinstance(raw, dict) else None
 
 
+def extract_arcade_round_payload(result: Any) -> dict[str, Any] | None:
+    """Safely extract ``arcade_round_complete`` trigger dictionary from a v2 result."""
+    return _extract_trigger_dict(result, "arcade_round_complete")
+
+
+def extract_arcade_action_payload(result: Any) -> dict[str, Any] | None:
+    """Safely extract ``arcade_action`` trigger dictionary (e.g. Return to QC) from a v2 result."""
+    return _extract_trigger_dict(result, "arcade_action")
+
+
 def _noop_callback() -> None:
     """Default no-op trigger callback required by Streamlit v2 to expose trigger state."""
+
+
+def _build_standalone_arcade_data(
+    snapshot: ArcadeProgressionSnapshot,
+    *,
+    muted: bool = False,
+    reduced_motion: bool = False,
+    arcade_only: bool = False,
+) -> dict[str, Any]:
+    """Serialize progression, weapon gating, and offline 3D brain atlas metadata for the Arcade client."""
+
+    def _serialize_weapon(w: ResolvedWeapon) -> dict[str, Any]:
+        entry = w.model_dump(mode="json")
+        entry["short_label"] = get_arcade_dock_label(w.weapon_id, snapshot.policy, w.display_name)
+        return entry
+
+    next_tier_payload: dict[str, Any] | None = None
+    if snapshot.next_tier_spec is not None:
+        next_tier_payload = {
+            "tier": snapshot.next_tier_spec.tier,
+            "weapon_id": snapshot.next_tier_spec.weapon_id,
+            "display_name": snapshot.next_tier_spec.display_name_for_policy(snapshot.policy),
+            "rank_title": snapshot.next_tier_spec.rank_title,
+            "coins_req": snapshot.next_tier_spec.coins_req,
+            "min_sentinels": snapshot.next_tier_spec.min_sentinels,
+        }
+
+    return {
+        "policy": snapshot.policy,
+        "rank_title": snapshot.rank_title,
+        "active_arcade_tier": snapshot.active_arcade_tier,
+        "max_unlocked_tier": snapshot.max_unlocked_tier,
+        "demotion_steps": snapshot.demotion_steps,
+        "demotion_notice": snapshot.demotion_notice,
+        "coins": snapshot.coins,
+        "sentinels_passed": snapshot.sentinels_passed,
+        "high_score": snapshot.high_score,
+        "muted": bool(muted),
+        "reduced_motion": bool(reduced_motion),
+        "arcade_only": bool(arcade_only),
+        "next_tier": next_tier_payload,
+        "weapons": [_serialize_weapon(w) for w in snapshot.playable_weapons],
+        "locker_weapons": [_serialize_weapon(w) for w in snapshot.locker_weapons],
+        "asset_urls": dict(STATIC_ASSET_URLS),
+        "atlas_orientation": {
+            "center": list(ATLAS_GLB_ORIENTATION["center"]),
+            "bounding_radius": float(ATLAS_GLB_ORIENTATION["bounding_radius"]),
+            "rotation_euler_xyz_rad": list(ATLAS_GLB_ORIENTATION["threejs_y_up_transform"]["rotation_euler_xyz_rad"]),
+        },
+        "subcortical_rois": sorted(SUBCORTICAL_ROI_NAMES),
+        "arcade_roi_waves": build_arcade_roi_waves(),
+    }
+
+
+def _mount_standalone_arcade_triggers(
+    snapshot: ArcadeProgressionSnapshot,
+    *,
+    muted: bool = False,
+    reduced_motion: bool = False,
+    arcade_only: bool = False,
+    key: str = "qc_studio_standalone_arcade",
+    on_arcade_round_complete_change: Optional[Callable[[], None]] = None,
+    on_arcade_action_change: Optional[Callable[[], None]] = None,
+    st_module: Any | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Mount the Standalone Arcade v2 component and return ``(round_payload, action_payload)``."""
+    component = get_standalone_arcade_component(st_module=st_module)
+    if component is None:
+        return None, None
+
+    data = _build_standalone_arcade_data(
+        snapshot,
+        muted=muted,
+        reduced_motion=reduced_motion,
+        arcade_only=arcade_only,
+    )
+
+    try:
+        result = component(
+            data=data,
+            key=key,
+            on_arcade_round_complete_change=on_arcade_round_complete_change or _noop_callback,
+            on_arcade_action_change=on_arcade_action_change or _noop_callback,
+        )
+    except TypeError:
+        try:
+            result = component(
+                data=data,
+                key=key,
+                on_arcade_round_complete_change=on_arcade_round_complete_change or _noop_callback,
+            )
+        except Exception:  # noqa: BLE001
+            return None, None
+    except Exception:  # noqa: BLE001
+        return None, None
+
+    return extract_arcade_round_payload(result), extract_arcade_action_payload(result)
 
 
 def mount_standalone_arcade(
@@ -395,43 +698,24 @@ def mount_standalone_arcade(
     *,
     muted: bool = False,
     reduced_motion: bool = False,
+    arcade_only: bool = False,
     key: str = "qc_studio_standalone_arcade",
     on_arcade_round_complete_change: Optional[Callable[[], None]] = None,
+    on_arcade_action_change: Optional[Callable[[], None]] = None,
     st_module: Any | None = None,
 ) -> dict[str, Any] | None:
     """Mount the Standalone Arcade v2 component and return any round-complete payload."""
-    component = get_standalone_arcade_component(st_module=st_module)
-    if component is None:
-        return None
-
-    def _serialize_weapon(w: ResolvedWeapon) -> dict[str, Any]:
-        entry = w.model_dump(mode="json")
-        entry["short_label"] = get_arcade_dock_label(w.weapon_id, snapshot.policy, w.display_name)
-        return entry
-
-    data = {
-        "policy": snapshot.policy,
-        "rank_title": snapshot.rank_title,
-        "active_arcade_tier": snapshot.active_arcade_tier,
-        "max_unlocked_tier": snapshot.max_unlocked_tier,
-        "demotion_steps": snapshot.demotion_steps,
-        "high_score": snapshot.high_score,
-        "muted": bool(muted),
-        "reduced_motion": bool(reduced_motion),
-        "weapons": [_serialize_weapon(w) for w in snapshot.playable_weapons],
-        "locker_weapons": [_serialize_weapon(w) for w in snapshot.locker_weapons],
-    }
-
-    try:
-        result = component(
-            data=data,
-            key=key,
-            on_arcade_round_complete_change=on_arcade_round_complete_change or _noop_callback,
-        )
-    except Exception:  # noqa: BLE001
-        return None
-
-    return extract_arcade_round_payload(result)
+    round_payload, _ = _mount_standalone_arcade_triggers(
+        snapshot,
+        muted=muted,
+        reduced_motion=reduced_motion,
+        arcade_only=arcade_only,
+        key=key,
+        on_arcade_round_complete_change=on_arcade_round_complete_change,
+        on_arcade_action_change=on_arcade_action_change,
+        st_module=st_module,
+    )
+    return round_payload
 
 
 def _resolve_store_and_profile(
@@ -469,7 +753,7 @@ def _resolve_store_and_profile(
 
 
 def _render_progression_hud(st_mod: Any, snapshot: ArcadeProgressionSnapshot) -> None:
-    """Render the Arsenal Locker, KPI HUD, next-tier progress bar, and demotion banner."""
+    """Render the sleek minimal KPI HUD, next-tier progress bar, and demotion banner."""
     if snapshot.demotion_notice:
         st_mod.warning(f"⚠️ {snapshot.demotion_notice}")
 
@@ -491,17 +775,6 @@ def _render_progression_hud(st_mod: Any, snapshot: ArcadeProgressionSnapshot) ->
         st_mod.progress(snapshot.overall_progress, text=progress_text)
     else:
         st_mod.progress(1.0, text="🏆 Full 7-Tier Arsenal Unlocked (Ace Auditor)!")
-
-    st_mod.markdown("#### Arsenal Locker")
-    locker_cols = st_mod.columns(len(snapshot.locker_weapons))
-    for col, weapon in zip(locker_cols, snapshot.locker_weapons):
-        if weapon.unlocked:
-            badge = "✅ READY"
-        elif weapon.tier <= snapshot.max_unlocked_tier:
-            badge = "⚠️ GROUNDED"
-        else:
-            badge = f"🔒 {weapon.coins_req:,}c / {weapon.min_sentinels}✔"
-        col.markdown(f"**T{weapon.tier} · {weapon.display_name}**  \n{badge}")
 
 
 def show_arcade_page(
@@ -570,14 +843,38 @@ def show_arcade_page(
     snapshot = build_arcade_progression_snapshot(profile, policy=effective_policy)
     _render_progression_hud(st_mod, snapshot)
 
-    round_payload = mount_standalone_arcade(
+    round_payload, action_payload = _mount_standalone_arcade_triggers(
         snapshot,
         muted=profile.preferences.muted or SessionManager.is_gamification_muted(),
         reduced_motion=profile.preferences.reduced_motion,
+        arcade_only=effective_arcade_only,
         st_module=st_mod,
     )
-    if round_payload is None and get_standalone_arcade_component(st_module=st_mod) is None:
+    if round_payload is None and action_payload is None and get_standalone_arcade_component(st_module=st_mod) is None:
         st_mod.info("Interactive Arcade canvas requires Streamlit v2 components.")
+
+    if action_payload is not None and not effective_arcade_only:
+        act_name = str(action_payload.get("action") or "").strip().lower()
+        act_id = str(action_payload.get("action_id") or "").strip()
+        seen_actions: Optional[list[str]] = None
+        if session_state is not None:
+            raw_seen_act = session_state.get(_SEEN_ACTION_IDS_STATE_KEY) if hasattr(session_state, "get") else None
+            if isinstance(raw_seen_act, list):
+                seen_actions = raw_seen_act
+            else:
+                seen_actions = []
+                try:
+                    session_state[_SEEN_ACTION_IDS_STATE_KEY] = seen_actions
+                except Exception:  # noqa: BLE001
+                    pass
+        already_seen = bool(act_id and seen_actions is not None and act_id in seen_actions)
+        if act_name == "return_to_qc" and not already_seen:
+            if act_id and seen_actions is not None:
+                seen_actions.append(act_id)
+                if len(seen_actions) > _MAX_SEEN_ROUND_IDS:
+                    del seen_actions[: len(seen_actions) - _MAX_SEEN_ROUND_IDS]
+            return_to_qc(on_return_to_qc=on_return_to_qc, rerun=True, st_module=st_mod)
+            return profile
 
     seen_ids: Optional[list[str]] = None
     if session_state is not None:
@@ -630,7 +927,9 @@ __all__ = [
     "STANDALONE_ARCADE_JS",
     "build_arcade_js",
     "build_arcade_progression_snapshot",
+    "build_arcade_roi_waves",
     "build_demotion_notice",
+    "extract_arcade_action_payload",
     "extract_arcade_round_payload",
     "get_arcade_dock_label",
     "get_standalone_arcade_component",

@@ -54,12 +54,14 @@ from components.qc_sentinel_gamification import (
     _display_sanitized_iqm_panel,
     _display_sanitized_montage_panel,
     _emit_gamification_event,
+    _fill_pending_unshot_facets_for_commit,
     _get_active_gamification_host,
     _get_active_sentinel_probe,
     _get_or_load_rater_profile,
     _get_page_undo_stack,
     _get_sentinel_controller,
     _get_sentinel_manifest,
+    _is_minimal_chrome_active,
     _normalize_sentinel_final_qc,
     _persist_rater_profile,
     _pop_page_undo_entry_matching,
@@ -423,6 +425,7 @@ def _render_tasks_in_viewer(
     qc_pipeline: str | None,
     compact_split_ratio: float = 0.0,
     side_panel_active: bool = False,
+    minimal_chrome: bool = False,
     active_probe: ActiveSentinelProbe | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     """Render all QC tasks and their rating forms, returning parsed configs and rating configs."""
@@ -557,6 +560,7 @@ def _render_tasks_in_viewer(
             task_has_data_sources=task_has_data_sources,
             side_panel_active=side_panel_active,
             side_panel_ratio=compact_split_ratio,
+            minimal_chrome=minimal_chrome,
         )
 
     return parsed_cfgs, rating_cfgs
@@ -605,6 +609,7 @@ def display_qc_viewers(
 
     host = _get_active_gamification_host()
     gamification_active = host is not None
+    minimal_chrome = _is_minimal_chrome_active(host)
     has_side_panel = bool(gamification_active and SlotId.SIDE_PANEL_RIGHT in host.plugin.metadata.supported_slots)
     active_probe = _get_active_sentinel_probe()
     SessionManager.set_active_real_slot_context(
@@ -669,6 +674,7 @@ def display_qc_viewers(
                 qc_pipeline=qc_pipeline,
                 compact_split_ratio=ratio,
                 side_panel_active=True,
+                minimal_chrome=minimal_chrome,
             )
         with side_col:
             _render_gamification_side_panel_column(
@@ -700,6 +706,7 @@ def display_qc_viewers(
             qc_pipeline=qc_pipeline,
             compact_split_ratio=0.0,
             side_panel_active=False,
+            minimal_chrome=minimal_chrome,
         )
 
     _render_reference_guide_and_teaching_modals(
@@ -1353,11 +1360,13 @@ def _display_qc_rating_for_task(
     task_has_data_sources: bool = True,
     side_panel_active: bool = False,
     side_panel_ratio: float = 0.0,
+    minimal_chrome: bool = False,
 ) -> None:
     """PASS/FAIL/UNCERTAIN and notes for one task (shown under that task's viewers)."""
     label = (display_label or qc_task).strip()
     cfg = _task_rating_config(rating_config)
-    st.markdown(f"#### 📊 Rate **{label}**")
+    if not minimal_chrome:
+        st.markdown(f"#### 📊 Rate **{label}**")
     rver = SessionManager.get_rating_version()
     nver = SessionManager.get_notes_version()
     default_rating = SessionManager.get_default_qc_rating()
@@ -1401,19 +1410,21 @@ def _display_qc_rating_for_task(
             existing_ratings = {}
             initial_notes = ""
 
-    if cfg["type"] == "single":
-        options = cfg["scale"]
-        single_key = _rating_widget_key(qc_task, rver)
-        st.radio(
-            " ",
-            options=options,
-            index=None if single_key in st.session_state else (options.index(initial_rating) if initial_rating in options else None),
-            key=single_key,
-            label_visibility="collapsed",
-            on_change=_on_rating_change,
-            args=(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg),
-        )
-    else:
+    def _render_rating_controls(*, allow_nested_expander: bool) -> None:
+        if cfg["type"] == "single":
+            options = cfg["scale"]
+            single_key = _rating_widget_key(qc_task, rver)
+            st.radio(
+                " ",
+                options=options,
+                index=None if single_key in st.session_state else (options.index(initial_rating) if initial_rating in options else None),
+                key=single_key,
+                label_visibility="collapsed",
+                on_change=_on_rating_change,
+                args=(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg),
+            )
+            return
+
         options = cfg["scale"]
         facet_initial_values: dict[str, str | None] = {}
         for facet in cfg["facets"]:
@@ -1484,38 +1495,48 @@ def _display_qc_rating_for_task(
                                 args=(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg),
                             )
 
-        if collapse_facets:
+        if collapse_facets and allow_nested_expander:
             with st.expander("📋 All Facet Ratings (manual override)", expanded=False):
                 _render_multifacet_widgets()
         else:
             _render_multifacet_widgets()
 
-    notes_editable = st.session_state.get(_notes_edit_mode_key(qc_task), False)
-    action_col, notes_col = st.columns([2, 6])
-    with action_col:
-        st.caption("Autoplay will be paused when you add notes. Notes are saved when you continue with rating or navigation.")
-        if st.button("Add notes" if not notes_editable else "Edit notes", key=f"_toggle_notes_{qc_task}_{nver}", use_container_width=True):
-            _save_and_toggle_notes_editing_for_task(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg)
-            st.rerun()
-        if SessionManager.is_voice_notes_enabled() is True and _is_real_streamlit_widget(getattr(st, "audio_input", None)):
-            _render_task_core_voice_note(
-                participant_id=participant_id,
-                session_id=session_id,
-                qc_pipeline=qc_pipeline,
-                qc_task=qc_task,
-                nver=nver,
+    def _render_notes_controls(*, compact: bool) -> None:
+        notes_editable = st.session_state.get(_notes_edit_mode_key(qc_task), False)
+        action_col, notes_col = st.columns([2, 6])
+        with action_col:
+            if not compact:
+                st.caption("Autoplay will be paused when you add notes. Notes are saved when you continue with rating or navigation.")
+            if st.button("Add notes" if not notes_editable else "Edit notes", key=f"_toggle_notes_{qc_task}_{nver}", use_container_width=True):
+                _save_and_toggle_notes_editing_for_task(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg)
+                st.rerun()
+            if SessionManager.is_voice_notes_enabled() is True and _is_real_streamlit_widget(getattr(st, "audio_input", None)):
+                _render_task_core_voice_note(
+                    participant_id=participant_id,
+                    session_id=session_id,
+                    qc_pipeline=qc_pipeline,
+                    qc_task=qc_task,
+                    nver=nver,
+                )
+
+        with notes_col:
+            st.text_area(
+                MESSAGES["qc_notes_prompt"],
+                value=initial_notes,
+                key=_notes_widget_key(qc_task, nver),
+                height=notes_height,
+                disabled=not notes_editable,
+                on_change=_on_notes_change,
+                args=(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg),
             )
 
-    with notes_col:
-        st.text_area(
-            MESSAGES["qc_notes_prompt"],
-            value=initial_notes,
-            key=_notes_widget_key(qc_task, nver),
-            height=notes_height,
-            disabled=not notes_editable,
-            on_change=_on_notes_change,
-            args=(participant_id, session_id, qc_pipeline, qc_task, rver, nver, cfg),
-        )
+    if minimal_chrome:
+        with st.expander("Manual Rating & Notes", expanded=False):
+            _render_rating_controls(allow_nested_expander=False)
+            _render_notes_controls(compact=True)
+    else:
+        _render_rating_controls(allow_nested_expander=True)
+        _render_notes_controls(compact=False)
 
 
 def _record_all_qc_tasks(participant_id: str, session_id: str, qc_pipeline: str, qc_tasks: list) -> None:
@@ -1979,6 +2000,12 @@ def _trigger_next_page(
                     st.session_state["_pending_dwell_gate_msg"] = warn_msg
                 return False
         else:
+            _fill_pending_unshot_facets_for_commit(
+                participant_id,
+                session_id,
+                list(qc_tasks or []),
+                SessionManager.get_rating_version(),
+            )
             _record_all_qc_tasks(participant_id, session_id, qc_pipeline, qc_tasks)
     else:
         _record_all_qc_tasks(participant_id, session_id, qc_pipeline, qc_tasks)

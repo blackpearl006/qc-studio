@@ -128,12 +128,17 @@ class TestM1CliFlagsAndArcadeOnly:
 
     @pytest.fixture(autouse=True)
     def _stub_streamlit(self, monkeypatch):
+        before = set(sys.modules)
         streamlit_stub = MagicMock()
         streamlit_stub.__path__ = []
         monkeypatch.setitem(sys.modules, "streamlit", streamlit_stub)
         monkeypatch.setitem(sys.modules, "streamlit.components", MagicMock())
         monkeypatch.setitem(sys.modules, "streamlit.components.v1", MagicMock())
         monkeypatch.delitem(sys.modules, "main", raising=False)
+        yield
+        for mod_name in list(sys.modules):
+            if mod_name not in before:
+                sys.modules.pop(mod_name, None)
 
     def test_parse_args_defaults_and_env_override(self, monkeypatch):
         monkeypatch.delenv("QC_STUDIO_GAMIFICATION", raising=False)
@@ -1453,6 +1458,274 @@ class TestM1SplitLayoutAndTwoStageCommit:
             hud_slots = [ctx for ctx in spy.rendered_slots if ctx.slot == SlotId.HUD_TOP]
             assert len(hud_slots) == 1
             assert {t.target_id: t.current_rating for t in hud_slots[0].targets} == by_id
+
+    def test_diegetic_prev_action_navigates_previous_without_rubber_stamping(self):
+        from components import qc_viewer
+
+        spy = _SpyGamificationPlugin()
+        host = GamificationHost(spy)
+        facets = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
+        cohort = [
+            {"participant_id": "sub-01", "session_id": "ses-01"},
+            {"participant_id": "sub-02", "session_id": "ses-01"},
+        ]
+
+        with _session_state_ctx() as state:
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            SessionManager.set_current_page(2)
+            state["_qc_rating_cfg_by_task"] = {
+                "FS_preproc_workflow": {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets},
+            }
+
+            prev_action = CommitAndNavigateAction(
+                action_id="diegetic_prev_1",
+                page_token=SessionManager.get_or_create_page_item_token(2),
+                direction="previous",
+                explicit_all_clear=False,
+                page_dwell_ms=500,
+            )
+            applied = qc_viewer.apply_plugin_action(
+                prev_action,
+                participant_id="sub-02",
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                qc_tasks=["FS_preproc_workflow"],
+                current_page=2,
+                total_participants=2,
+                qc_cohort=cohort,
+            )
+            assert applied is True
+            assert SessionManager.get_current_page() == 1
+            assert SessionManager.get_qc_record_for_participant("sub-02", "ses-01", "FS_preproc_workflow") is None
+            nav_events = [e for e in spy.events if getattr(e, "event_type", None) == "navigation"]
+            assert nav_events and nav_events[-1].direction == "previous" and nav_events[-1].committed is False
+
+    def test_diegetic_prev_action_abandons_active_sentinel_probe_cleanly(self):
+        from components import qc_viewer
+        from models.sentinel_models import ActiveSentinelProbe
+
+        host = GamificationHost(_SpyGamificationPlugin())
+        cohort = [
+            {"participant_id": "sub-01", "session_id": "ses-01"},
+            {"participant_id": "sub-02", "session_id": "ses-01"},
+        ]
+        probe = ActiveSentinelProbe(
+            sentinel_id="s_prev_01",
+            qc_tasks=["FS_preproc_workflow"],
+            slot_token="snt_prev_tok",
+            presentation_alias="sub-DEMO9001",
+            presentation_session_id="ses-01",
+            injected_at_real_page=2,
+        )
+        fake_controller = MagicMock()
+        fake_controller.has_active_probe = True
+
+        with _session_state_ctx():
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            SessionManager.set_current_page(2)
+            SessionManager.set_sentinel_state({"active_probe": probe, "draft": {"FS_preproc_workflow": {"final_qc": "FAIL"}}})
+
+            with (
+                patch.object(qc_viewer, "_get_sentinel_controller", return_value=fake_controller),
+                patch.object(SessionManager, "sync_sentinel_state_from_controller"),
+            ):
+                applied = qc_viewer.apply_plugin_action(
+                    CommitAndNavigateAction(
+                        action_id="diegetic_prev_probe",
+                        page_token=probe.slot_token,
+                        direction="previous",
+                        explicit_all_clear=False,
+                    ),
+                    participant_id=probe.presentation_alias,
+                    session_id="ses-01",
+                    qc_pipeline="fsqc",
+                    qc_tasks=["FS_preproc_workflow"],
+                    current_page=2,
+                    total_participants=2,
+                    qc_cohort=cohort,
+                )
+
+            assert applied is True
+            fake_controller.abandon_active_probe.assert_called_once_with(reason="previous_navigation")
+            assert SessionManager.get_current_page() == 1
+            assert SessionManager.get_qc_records() == []
+
+    def test_diegetic_next_action_commits_pending_unshot_facets_into_mixed(self):
+        from components import qc_viewer
+
+        host = GamificationHost(_SpyGamificationPlugin())
+        facets = ["Cropped", "Aliasing", "Motion", "Susceptibility", "Ringing", "Inhomogeneity"]
+        cohort = [
+            {"participant_id": "sub-01", "session_id": "ses-01"},
+            {"participant_id": "sub-02", "session_id": "ses-01"},
+        ]
+
+        with _session_state_ctx() as state:
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            state["_qc_rating_cfg_by_task"] = {
+                "FS_preproc_workflow": {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": facets},
+            }
+            rver = SessionManager.get_rating_version()
+            # Simulate a confirmed partial edit (1 facet FAIL, remaining 5 unshot/None)
+            state[qc_viewer._facet_rating_widget_key("FS_preproc_workflow", "Motion", rver)] = "FAIL"
+            SessionManager.set_page_confirmed(True)
+
+            applied = qc_viewer.apply_plugin_action(
+                CommitAndNavigateAction(
+                    action_id="diegetic_next_partial",
+                    page_token=SessionManager.get_or_create_page_item_token(1),
+                    direction="next",
+                    explicit_all_clear=False,
+                    page_dwell_ms=2200,
+                ),
+                participant_id="sub-01",
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                qc_tasks=["FS_preproc_workflow"],
+                current_page=1,
+                total_participants=2,
+                qc_cohort=cohort,
+            )
+            assert applied is True
+            assert SessionManager.get_current_page() == 2
+            rec = SessionManager.get_qc_record_for_participant("sub-01", "ses-01", "FS_preproc_workflow")
+            assert rec is not None
+            assert rec.final_qc == "Mixed"
+            assert rec.ratings["Motion"] == "FAIL"
+            assert rec.ratings["Aliasing"] == "PASS"
+
+    def test_menu_pref_actions_open_arcade_and_toggle_reference_and_hotkey_modals(self):
+        from components import qc_viewer
+
+        spy = _SpyGamificationPlugin()
+        host = GamificationHost(spy)
+        cohort = [{"participant_id": "sub-01", "session_id": "ses-01"}]
+        common = dict(
+            participant_id="sub-01",
+            session_id="ses-01",
+            qc_pipeline="fsqc",
+            qc_tasks=["FS_preproc_workflow"],
+            current_page=1,
+            total_participants=1,
+            qc_cohort=cohort,
+        )
+
+        with _session_state_ctx():
+            SessionManager.set_rater_id("rater1")
+            SessionManager.set_qc_session_id("sess1")
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+
+            assert (
+                qc_viewer.apply_plugin_action(UpdatePluginPrefAction(action_id="m_ref_1", key="toggle_reference_guide", value=True), **common) is True
+            )
+            assert SessionManager.get_show_reference_guide() is True
+            assert (
+                qc_viewer.apply_plugin_action(UpdatePluginPrefAction(action_id="m_ref_2", key="toggle_reference_guide", value=True), **common) is True
+            )
+            assert SessionManager.get_show_reference_guide() is False
+
+            assert qc_viewer.apply_plugin_action(UpdatePluginPrefAction(action_id="m_hk_1", key="toggle_hotkey_help", value=True), **common) is True
+            assert SessionManager.get_show_hotkey_help() is True
+            assert qc_viewer.apply_plugin_action(UpdatePluginPrefAction(action_id="m_hk_2", key="toggle_hotkey_help", value=True), **common) is True
+            assert SessionManager.get_show_hotkey_help() is False
+
+            assert qc_viewer.apply_plugin_action(UpdatePluginPrefAction(action_id="m_arc_1", key="open_arcade", value=True), **common) is True
+            assert SessionManager.get_gamification_view_mode() == "arcade"
+            assert SessionManager.get_qc_records() == []
+            assert any(getattr(e, "direction", None) == "arcade_enter" for e in spy.events)
+
+    def test_minimal_chrome_suppresses_hud_top_and_side_panel_clutter_and_collapses_left_controls(self):
+        from components import qc_viewer
+
+        class _MinimalChromePlugin(_SpyGamificationPlugin):
+            embeds_panel_controls = True
+            minimal_chrome = True
+
+        plugin = _MinimalChromePlugin()
+        host = GamificationHost(plugin)
+        cfg = {"type": "multi", "scale": ["PASS", "FAIL", "UNCERTAIN"], "facets": ["Motion", "Ringing", "Aliasing", "Cropped"]}
+
+        mock_st = MagicMock()
+        mock_st.session_state = {}
+        mock_st.columns.side_effect = _columns_side_effect
+        mock_st.expander.return_value = _ctx_mock()
+        mock_st.button.return_value = False
+
+        with (
+            patch.object(qc_viewer, "st", mock_st),
+            patch("managers.session_manager.st", mock_st),
+            patch.object(qc_viewer, "parse_qc_config", return_value={"rating": cfg}),
+        ):
+            SessionManager.init_session_state()
+            SessionManager.set_gamification_runtime(host)
+            SessionManager.set_gamification_plugin_id("spy_fps")
+            mock_st.session_state["_qc_rating_cfg_by_task"] = {"FS_preproc_workflow": cfg}
+            rver = SessionManager.get_rating_version()
+            mock_st.session_state[qc_viewer._facet_rating_widget_key("FS_preproc_workflow", "Motion", rver)] = "FAIL"
+
+            # 1. HUD_TOP is suppressed while targets & ItemLoadedEvent still initialize cleanly
+            targets = qc_viewer._render_primary_gamification_hud(
+                host=host,
+                qc_config_path="dummy.json",
+                substitution_values={},
+                participant_id="sub-01",
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                primary_task="FS_preproc_workflow",
+                tasks=["FS_preproc_workflow"],
+                total_participants=2,
+                active_probe=None,
+            )
+            assert len(targets) == 4
+            assert not any(ctx.slot == SlotId.HUD_TOP for ctx in plugin.rendered_slots)
+            assert any(getattr(e, "event_type", None) == "item_loaded" for e in plugin.events)
+
+            # 2. Side panel suppresses Flagged Regions markdown, STATUS banners, and Confirm/Split buttons
+            side_ctx = RenderContext(slot=SlotId.SIDE_PANEL_RIGHT, session_id="sess1", qc_task="FS_preproc_workflow")
+            qc_viewer._render_gamification_side_panel_body(
+                host=host,
+                side_ctx=side_ctx,
+                participant_id="sub-01",
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                qc_tasks=["FS_preproc_workflow"],
+                total_participants=2,
+                participant_ids=["sub-01", "sub-02"],
+                qc_cohort=[
+                    {"participant_id": "sub-01", "session_id": "ses-01"},
+                    {"participant_id": "sub-02", "session_id": "ses-01"},
+                ],
+            )
+            mock_st.markdown.assert_not_called()
+            mock_st.info.assert_not_called()
+            mock_st.success.assert_not_called()
+            mock_st.button.assert_not_called()
+
+            # 3. Left column collapses radios + notes into a single "Manual Rating & Notes" expander with zero Rate header
+            qc_viewer._display_qc_rating_for_task(
+                participant_id="sub-01",
+                session_id="ses-01",
+                qc_pipeline="fsqc",
+                qc_task="FS_preproc_workflow",
+                rating_config=cfg,
+                task_has_data_sources=True,
+                side_panel_active=True,
+                side_panel_ratio=0.45,
+                minimal_chrome=True,
+            )
+            mock_st.expander.assert_called_once_with("Manual Rating & Notes", expanded=False)
+            mock_st.markdown.assert_not_called()
+            mock_st.caption.assert_not_called()
 
 
 class TestM1PluginLifecycleArcadeModeAndZeroImpact:
