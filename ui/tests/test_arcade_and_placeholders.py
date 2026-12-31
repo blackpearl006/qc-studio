@@ -1013,6 +1013,159 @@ class TestStandaloneArcadeJavaScript:
         assert out["envActive"] is True
         assert out["hasComputedNormals"] is True
 
+    def test_hero_brain_scale_visible_3d_gloved_hands_and_single_line_hud_in_node(self, tmp_path):
+        if shutil.which("node") is None:
+            pytest.skip("node is not installed in PATH")
+
+        # Single-line lock-hint CSS contract
+        assert ".qa-lock-hint" in STANDALONE_ARCADE_CSS
+        assert "white-space: nowrap;" in STANDALONE_ARCADE_CSS
+
+        three_bundle = Path(__file__).resolve().parents[1] / "static" / "gamification" / "three.module.min.js"
+        three_uri = three_bundle.resolve().as_uri()
+        arcade_mjs = tmp_path / "arcade_hands.mjs"
+        three_wrap = tmp_path / "three_hands_wrap.mjs"
+        gltf_wrap = tmp_path / "gltf_hands_wrap.mjs"
+
+        arcade_mjs.write_text(STANDALONE_ARCADE_JS, encoding="utf-8")
+        three_wrap.write_text(
+            f"export * from {json.dumps(three_uri)};\n"
+            "export class WebGLRenderer {\n"
+            "  constructor() { this.toneMapping = 0; this.toneMappingExposure = 1; this.outputColorSpace = ''; this.autoClear = true; }\n"
+            "  setPixelRatio() {} setSize() {} clear() {} clearDepth() {} render() {} dispose() {}\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        gltf_wrap.write_text(
+            f"import * as THREE from {json.dumps(three_uri)};\n"
+            "export class GLTFLoader {\n"
+            "  load(_url, onLoad) {\n"
+            "    const root = new THREE.Group();\n"
+            "    const m = new THREE.Mesh(new THREE.BoxGeometry(138.64, 173.85, 127.6), new THREE.MeshStandardMaterial());\n"
+            "    m.name = 'dk_lh_superiorparietal';\n"
+            "    root.add(m);\n"
+            "    globalThis.__glbRoot = root;\n"
+            "    onLoad({ scene: root });\n"
+            "  }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+        payload = _full_arsenal_payload("standard")
+        payload["asset_urls"] = {
+            "three_js": three_wrap.resolve().as_uri(),
+            "gltf_loader_js": gltf_wrap.resolve().as_uri(),
+            "brain_atlas_glb": "/app/static/gamification/brain_atlas.glb",
+        }
+        payload["atlas_orientation"] = {"rotation_euler_xyz_rad": [-1.5707963267948966, 0.0, 0.0]}
+        payload["subcortical_rois"] = ["roi_215", "roi_231"]
+        payload["arcade_roi_waves"] = build_arcade_roi_waves()
+
+        harness = (
+            f"import initArcade from {json.dumps(arcade_mjs.resolve().as_uri())};\n"
+            f"const data = {json.dumps(payload)};\n"
+            "function mkEl() {\n"
+            "  const listeners = new Map();\n"
+            "  return {\n"
+            "    hidden: false, textContent: '', innerHTML: '', style: {}, dataset: {}, className: '', disabled: false, title: '', value: '1.0',\n"
+            "    addEventListener(k, fn) { listeners.set(k, fn); },\n"
+            "    removeEventListener(k) { listeners.delete(k); },\n"
+            "    dispatch(k, e = {}) { const fn = listeners.get(k); if (fn) fn(e); },\n"
+            "    appendChild() {}, focus() {}, querySelectorAll() { return []; },\n"
+            "    getBoundingClientRect() { return { left: 0, top: 0, width: 978, height: 580 }; },\n"
+            "  };\n"
+            "}\n"
+            "const bannerDraws = [];\n"
+            "const grad = { addColorStop() {} };\n"
+            "const ctx2d = new Proxy({}, {\n"
+            "  get(_t, prop) {\n"
+            "    if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => grad;\n"
+            "    if (prop === 'measureText') return (s) => ({ width: String(s).length * 7 });\n"
+            "    if (prop === 'fillText') return (txt, x, y) => { bannerDraws.push({ txt: String(txt), x, y }); };\n"
+            "    return () => {};\n"
+            "  },\n"
+            "});\n"
+            "let simNow = 1000; let rafCb = null;\n"
+            "const winListeners = new Map();\n"
+            "globalThis.performance = { now: () => simNow };\n"
+            "globalThis.document = { pointerLockElement: null, createElement: () => mkEl(), addEventListener() {}, removeEventListener() {} };\n"
+            "globalThis.window = {\n"
+            "  devicePixelRatio: 1, WebGL2RenderingContext: function WebGL2RenderingContext() {},\n"
+            "  location: { origin: 'http://localhost:8501', href: 'http://localhost:8501/' },\n"
+            "  addEventListener(k, fn) { winListeners.set(k, fn); }, removeEventListener(k) { winListeners.delete(k); },\n"
+            "  requestAnimationFrame(cb) { rafCb = cb; return 1; }, cancelAnimationFrame() { rafCb = null; },\n"
+            "};\n"
+            "function step(n = 1, ms = 33) { for (let i = 0; i < n; i += 1) { simNow += ms; if (rafCb) { const fn = rafCb; rafCb = null; fn(simNow); } } }\n"
+            "const startBtn = mkEl(), glCanvas = mkEl(), stageEl = mkEl();\n"
+            "const canvas = { ...mkEl(), width: 978, height: 580, getContext: () => ctx2d };\n"
+            "const els = { '[data-role=\"stage\"]': stageEl, '[data-role=\"gl-canvas\"]': glCanvas, '[data-action=\"start\"]': startBtn };\n"
+            "const shell = { ...mkEl(), querySelector: (sel) => els[sel] || mkEl() };\n"
+            "const parentElement = { querySelector: (sel) => (sel === '.qa-shell' ? shell : sel === '.qa-canvas' ? canvas : null) };\n"
+            "const cleanup = initArcade({ data, parentElement, setTriggerValue() {} });\n"
+            "await new Promise((r) => setTimeout(r, 80));\n"
+            "startBtn.dispatch('click');\n"
+            "step(2, 33);\n"
+            "const hipHands = {};\n"
+            "const adsHands = {};\n"
+            "const checks = [\n"
+            "  ['pistol', ['1']], ['rifle_m15', ['2']], ['rifle_ak47', ['2', 'v']],\n"
+            "  ['sniper', ['3']], ['bazooka', ['4']], ['tank', ['5']], ['torpedo', ['6']], ['f35', ['7']],\n"
+            "];\n"
+            "for (const [label, keys] of checks) {\n"
+            "  for (const k of keys) shell.dispatch('keydown', { key: k });\n"
+            "  step(2, 33);\n"
+            "  hipHands[label] = parentElement.__qcArcadeState.vmHands;\n"
+            "  canvas.dispatch('pointerdown', { clientX: 489, clientY: 290, button: 2 });\n"
+            "  step(12, 40);\n"
+            "  adsHands[label] = { hands: parentElement.__qcArcadeState.vmHands, hipDrawn: parentElement.__qcArcadeState.hipWeaponDrawnLastFrame };\n"
+            "  winListeners.get('pointerup')?.({ button: 2 });\n"
+            "  step(12, 40);\n"
+            "}\n"
+            "bannerDraws.length = 0;\n"
+            "shell.dispatch('keydown', { key: '1' });\n"
+            "step(1, 33);\n"
+            "const out = {\n"
+            "  brainNormRadius: parentElement.__qcArcadeState.brainNormRadius,\n"
+            "  brainWorldY: parentElement.__qcArcadeState.brainWorldY,\n"
+            "  glbScale: globalThis.__glbRoot ? globalThis.__glbRoot.scale.x : 0,\n"
+            "  hipHands,\n"
+            "  adsHands,\n"
+            "  bannerDraws,\n"
+            "};\n"
+            "cleanup();\n"
+            "console.log(JSON.stringify(out));\n"
+        )
+        proc = subprocess.run(["node", "--input-type=module", "-e", harness], capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, f"Hero brain & 3D hands check failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+
+        # 1. Heroic ~1.28x 3D brain scale (1.90 vs old 1.48) with generous pedestal elevation
+        assert out["brainNormRadius"] == pytest.approx(1.90)
+        assert out["glbScale"] > 0.0145  # 1.90 / 128.18 ~= 0.01482 (vs old 1.48 / 128.18 ~= 0.01155)
+        assert out["brainWorldY"] >= 0.16
+
+        # 2. Every weapon shows both sculpted gloved hands strictly inside 978x580 in hip-fire
+        for wname, hands in out["hipHands"].items():
+            assert len(hands) == 2, f"{wname} should have 2 gloved hands"
+            for h in hands:
+                assert h["visible"] is True, f"{wname} hand not visible in hip-fire"
+                assert 500.0 <= h["x"] <= 950.0, f"{wname} hand x={h['x']} outside lower-right bay"
+                assert 360.0 <= h["y"] <= 565.0, f"{wname} hand y={h['y']} cropped or blocking crosshair"
+
+        # 3. In ADS, AWP hides weapon+hands cleanly behind scope; other weapons keep hands clear below sightline (y=290)
+        assert out["adsHands"]["sniper"]["hipDrawn"] is False
+        for wname in ("pistol", "rifle_m15", "rifle_ak47", "bazooka", "tank", "torpedo", "f35"):
+            for h in out["adsHands"][wname]["hands"]:
+                assert h["y"] >= 390.0, f"{wname} ADS hand y={h['y']} intrudes into sightline"
+
+        # 4. Toast banner stacks cleanly below Wave banner without colliding with hero brain
+        wave_texts = [d for d in out["bannerDraws"] if "WAVE 1/5" in d["txt"]]
+        toast_texts = [d for d in out["bannerDraws"] if "EQUIPPED:" in d["txt"]]
+        assert toast_texts, "Expected upper-center feedback toast banner draw"
+        assert toast_texts[0]["y"] < 140.0
+        if wave_texts:
+            assert toast_texts[0]["y"] > wave_texts[0]["y"] + 40.0
+
 
 class TestPlaceholderPlugins:
     """Single-logic tests verifying the 3 clean placeholder plugins on the Plugin API."""

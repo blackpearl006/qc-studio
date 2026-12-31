@@ -293,6 +293,10 @@ ARCADE_CSS = """\
   border: 1px solid rgba(148, 163, 184, 0.22);
   border-radius: 6px;
   padding: 4px 9px;
+  white-space: nowrap;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: none;
 }
 .qa-menu-drawer {
@@ -823,15 +827,18 @@ function createThreeArcadeEngine(opts) {
   let swayX = 0;
   let swayY = 0;
 
+  const BRAIN_NORM_RADIUS = 1.90;
+  const BRAIN_REST_Y = 0.22;
+
   const WEAPON_POSES = {
-    pistol:     { hipPos: [0.19, -0.175, -0.41], hipRot: [0.02, 0.065, 0.0], adsPos: [0.0, -0.056, -0.31], adsRot: [0.0, 0.0, 0.0], adsFov: 48, muzzle: [0, 0.026, -0.37], eject: [0.036, 0.034, -0.04] },
-    rifle_m15:  { hipPos: [0.21, -0.195, -0.45], hipRot: [0.02, 0.060, 0.0], adsPos: [0.0, -0.080, -0.26], adsRot: [0.0, 0.0, 0.0], adsFov: 41, muzzle: [0, 0.012, -0.66], eject: [0.046, 0.020, -0.04] },
-    rifle_ak47: { hipPos: [0.21, -0.198, -0.45], hipRot: [0.02, 0.060, 0.0], adsPos: [0.0, -0.055, -0.28], adsRot: [0.0, 0.0, 0.0], adsFov: 44, muzzle: [0, 0.008, -0.67], eject: [0.046, 0.024, -0.04] },
-    sniper:     { hipPos: [0.22, -0.195, -0.47], hipRot: [0.01, 0.055, 0.0], adsPos: [0.0, -0.084, -0.24], adsRot: [0.0, 0.0, 0.0], adsFov: 16, muzzle: [0, 0.028, -0.78], eject: [0.050, 0.028, 0.02] },
-    bazooka:    { hipPos: [0.24, -0.175, -0.44], hipRot: [0.01, 0.050, 0.0], adsPos: [0.05, -0.105, -0.35], adsRot: [0.0, 0.0, 0.0], adsFov: 47, muzzle: [0, 0.020, -0.72], eject: [0.0, 0.0, 0.0] },
-    tank:       { hipPos: [0.24, -0.195, -0.47], hipRot: [0.01, 0.050, 0.0], adsPos: [0.05, -0.125, -0.38], adsRot: [0.0, 0.0, 0.0], adsFov: 46, muzzle: [0, 0.020, -0.70], eject: [0.0, 0.0, 0.0] },
-    torpedo:    { hipPos: [0.22, -0.185, -0.44], hipRot: [0.02, 0.055, 0.0], adsPos: [0.0, -0.090, -0.34], adsRot: [0.0, 0.0, 0.0], adsFov: 46, muzzle: [0, 0.018, -0.44], eject: [0.0, 0.0, 0.0] },
-    f35:        { hipPos: [0.19, -0.175, -0.40], hipRot: [0.02, 0.055, 0.0], adsPos: [0.0, -0.065, -0.31], adsRot: [0.0, 0.0, 0.0], adsFov: 46, muzzle: [0.03, 0.016, -0.28], eject: [0.0, 0.0, 0.0] },
+    pistol:     { hipPos: [0.212, -0.114, -0.55], hipRot: [0.036, 0.112, -0.020], adsPos: [0.0, -0.056, -0.31], adsRot: [0.0, 0.0, 0.0], adsFov: 48, muzzle: [0, 0.026, -0.37], eject: [0.036, 0.034, -0.04] },
+    rifle_m15:  { hipPos: [0.242, -0.124, -0.60], hipRot: [0.028, 0.095, -0.015], adsPos: [0.0, -0.080, -0.26], adsRot: [0.0, 0.0, 0.0], adsFov: 41, muzzle: [0, 0.012, -0.66], eject: [0.046, 0.020, -0.04] },
+    rifle_ak47: { hipPos: [0.242, -0.126, -0.60], hipRot: [0.028, 0.095, -0.015], adsPos: [0.0, -0.055, -0.28], adsRot: [0.0, 0.0, 0.0], adsFov: 44, muzzle: [0, 0.008, -0.67], eject: [0.046, 0.024, -0.04] },
+    sniper:     { hipPos: [0.252, -0.124, -0.62], hipRot: [0.020, 0.088, -0.010], adsPos: [0.0, -0.084, -0.24], adsRot: [0.0, 0.0, 0.0], adsFov: 16, muzzle: [0, 0.028, -0.78], eject: [0.050, 0.028, 0.02] },
+    bazooka:    { hipPos: [0.260, -0.128, -0.55], hipRot: [0.022, 0.080,  0.000], adsPos: [0.05, -0.105, -0.35], adsRot: [0.0, 0.0, 0.0], adsFov: 47, muzzle: [0, 0.020, -0.72], eject: [0.0, 0.0, 0.0] },
+    tank:       { hipPos: [0.260, -0.136, -0.58], hipRot: [0.022, 0.075,  0.000], adsPos: [0.05, -0.125, -0.38], adsRot: [0.0, 0.0, 0.0], adsFov: 46, muzzle: [0, 0.020, -0.70], eject: [0.0, 0.0, 0.0] },
+    torpedo:    { hipPos: [0.228, -0.128, -0.53], hipRot: [0.028, 0.090,  0.000], adsPos: [0.0, -0.090, -0.34], adsRot: [0.0, 0.0, 0.0], adsFov: 46, muzzle: [0, 0.018, -0.44], eject: [0.0, 0.0, 0.0] },
+    f35:        { hipPos: [0.208, -0.124, -0.51], hipRot: [0.028, 0.090,  0.000], adsPos: [0.0, -0.065, -0.31], adsRot: [0.0, 0.0, 0.0], adsFov: 46, muzzle: [0.03, 0.016, -0.28], eject: [0.0, 0.0, 0.0] },
   };
 
   function activeWeaponKey() {
@@ -927,7 +934,7 @@ function createThreeArcadeEngine(opts) {
 
     const specimenSpot = new THREE.SpotLight(0xfff4e2, 42, 18, Math.PI * 0.34, 0.56, 1.35);
     specimenSpot.position.set(0.0, 3.6, -1.4);
-    specimenSpot.target.position.set(0.0, 0.10, -3.35);
+    specimenSpot.target.position.set(0.0, BRAIN_REST_Y, -3.35);
     sceneWorld.add(specimenSpot);
     sceneWorld.add(specimenSpot.target);
 
@@ -985,28 +992,28 @@ function createThreeArcadeEngine(opts) {
     addBox(sceneWorld, 7.2, 0.16, 0.72, 0, -1.16, 1.15, trimMat);
     addBox(sceneWorld, 7.2, 0.025, 0.04, 0, -1.07, 0.82, cyanLed);
 
-    // Central anodized neuro-specimen pedestal + counter-rotating holo rings
-    const pedBase = addCyl(sceneWorld, 1.25, 1.48, 0.32, 32, 0, -1.46, -3.35, 0, 0, 0, trimMat);
+    // Central anodized neuro-specimen pedestal + counter-rotating holo rings (spaced cleanly below enlarged hero brain)
+    const pedBase = addCyl(sceneWorld, 1.34, 1.58, 0.26, 32, 0, -1.49, -3.35, 0, 0, 0, trimMat);
     pedBase.receiveShadow = true;
     pedestalRingA = new THREE.Mesh(
-      new THREE.TorusGeometry(1.36, 0.022, 12, 64),
+      new THREE.TorusGeometry(1.46, 0.022, 12, 64),
       makeMat(0x38bdf8, { metalness: 0.2, roughness: 0.2, emissive: 0x0ea5e9, emissiveIntensity: 1.4 }),
     );
     pedestalRingA.rotation.x = Math.PI / 2;
-    pedestalRingA.position.set(0, -1.26, -3.35);
+    pedestalRingA.position.set(0, -1.32, -3.35);
     sceneWorld.add(pedestalRingA);
 
     pedestalRingB = new THREE.Mesh(
-      new THREE.TorusGeometry(1.06, 0.014, 10, 48),
+      new THREE.TorusGeometry(1.14, 0.014, 10, 48),
       makeMat(0x22d3ee, { metalness: 0.2, roughness: 0.2, emissive: 0x06b6d4, emissiveIntensity: 0.95 }),
     );
     pedestalRingB.rotation.x = Math.PI / 2;
-    pedestalRingB.position.set(0, -1.22, -3.35);
+    pedestalRingB.position.set(0, -1.28, -3.35);
     sceneWorld.add(pedestalRingB);
 
     // Specimen brain rig + immediate lightweight fallback geometry while GLB streams
     brainRig = new THREE.Group();
-    brainRig.position.set(0, 0.10, -3.35);
+    brainRig.position.set(0, BRAIN_REST_Y, -3.35);
     sceneWorld.add(brainRig);
 
     brainInner = new THREE.Group();
@@ -1014,12 +1021,12 @@ function createThreeArcadeEngine(opts) {
 
     placeholderBrain = new THREE.Group();
     const phMat = makeMat(0xc9b5a6, { metalness: 0.06, roughness: 0.50, transparent: true, opacity: 0.78 });
-    const phL = new THREE.Mesh(new THREE.SphereGeometry(0.72, 24, 20), phMat);
+    const phL = new THREE.Mesh(new THREE.SphereGeometry(0.92, 24, 20), phMat);
     phL.scale.set(0.84, 0.92, 1.18);
-    phL.position.x = -0.34;
-    const phR = new THREE.Mesh(new THREE.SphereGeometry(0.72, 24, 20), phMat.clone());
+    phL.position.x = -0.43;
+    const phR = new THREE.Mesh(new THREE.SphereGeometry(0.92, 24, 20), phMat.clone());
     phR.scale.set(0.84, 0.92, 1.18);
-    phR.position.x = 0.34;
+    phR.position.x = 0.43;
     placeholderBrain.add(phL, phR);
     brainRig.add(placeholderBrain);
 
@@ -1076,8 +1083,11 @@ function createThreeArcadeEngine(opts) {
     const walnut = makeMat(0x8a4f26, { metalness: 0.06, roughness: 0.48, envMapIntensity: 0.85 });
     const olive = makeMat(0x475c48, { metalness: 0.18, roughness: 0.54, envMapIntensity: 0.95 });
     const warheadMat = makeMat(0xb91c1c, { metalness: 0.42, roughness: 0.34, envMapIntensity: 1.15 });
-    const gloveMat = makeMat(nv ? 0x2d4b70 : 0x3a4452, { metalness: 0.10, roughness: 0.70, envMapIntensity: 0.9 });
-    const knuckleMat = makeMat(nv ? 0x7dd3fc : 0x64748b, { metalness: 0.38, roughness: 0.40, envMapIntensity: 1.15 });
+    const sleeveMat = makeMat(nv ? 0x264060 : 0x2b3342, { metalness: 0.08, roughness: 0.78, envMapIntensity: 0.85 });
+    const cuffStrapMat = makeMat(nv ? 0x38bdf8 : 0xa38056, { metalness: 0.16, roughness: 0.54, envMapIntensity: 1.05 });
+    const gloveMat = makeMat(nv ? 0x355880 : 0x46505e, { metalness: 0.10, roughness: 0.64, envMapIntensity: 1.08 });
+    const fingerPadMat = makeMat(nv ? 0x4f7ca8 : 0x5d6777, { metalness: 0.12, roughness: 0.56, envMapIntensity: 1.12 });
+    const knuckleMat = makeMat(nv ? 0x7dd3fc : 0x94a3b8, { metalness: 0.48, roughness: 0.30, envMapIntensity: 1.38 });
     const nvChassis = makeMat(0xdbe4f0, { metalness: 0.46, roughness: 0.25, envMapIntensity: 1.3 });
     const tritium = makeMat(0x4ade80, { metalness: 0.1, roughness: 0.2, emissive: 0x22c55e, emissiveIntensity: 2.2 });
     const holoRed = makeMat(0xff3b47, { metalness: 0.1, roughness: 0.2, emissive: 0xef4444, emissiveIntensity: 2.5, doubleSide: true });
@@ -1086,22 +1096,123 @@ function createThreeArcadeEngine(opts) {
     const purpleGlow = makeMat(0xc084fc, { metalness: 0.2, roughness: 0.2, emissive: 0xa855f7, emissiveIntensity: 2.2 });
     const opticGlass = makeMat(0x38bdf8, { metalness: 0.12, roughness: 0.08, transparent: true, opacity: 0.22, doubleSide: true });
 
-    function buildGlovedHand(side) {
-      const g = new THREE.Group();
-      // Tactical forearm sleeve & cuff plate
-      const arm = addBox(g, 0.068, 0.062, 0.22, side * 0.015, -0.056, 0.14, gloveMat);
-      arm.rotation.x = 0.24;
-      arm.rotation.y = -side * 0.16;
-      addBox(g, 0.072, 0.016, 0.036, side * 0.010, -0.028, 0.055, knuckleMat);
-      // Palm & armored knuckle guard plate
-      addBox(g, 0.058, 0.052, 0.086, 0, -0.016, 0.0, gloveMat);
-      addBox(g, 0.062, 0.017, 0.050, 0, 0.013, -0.012, knuckleMat);
-      // Wrapped fingers + thumb
-      for (let f = 0; f < 3; f += 1) {
-        addBox(g, 0.017, 0.036, 0.021, -side * 0.022, -0.018, -0.026 - f * 0.018, gloveMat);
+    function addKnucklePods(parent, coords) {
+      const podGeo = new THREE.SphereGeometry(0.0085, 8, 6);
+      for (const [kx, ky, kz] of coords) {
+        const pod = new THREE.Mesh(podGeo, knuckleMat);
+        pod.position.set(kx, ky, kz);
+        pod.scale.set(1.05, 0.82, 1.15);
+        parent.add(pod);
       }
-      const thumb = addBox(g, 0.018, 0.020, 0.052, -side * 0.030, 0.015, -0.016, gloveMat);
-      thumb.rotation.x = -0.25;
+    }
+
+    function buildGlovedHand(side, style = "rifle_right") {
+      const g = new THREE.Group();
+      g.userData.isGlovedHand = true;
+      g.userData.handSide = side;
+      g.userData.handStyle = style;
+
+      if (style === "pistol_left") {
+        // CS2/PUBG two-hand thumbs-forward support grip cupping left/front of pistol grip
+        addCyl(g, 0.030, 0.039, 0.28, 12, -0.048, -0.056, 0.152, Math.PI / 2 + 0.34, 0, 0.36, sleeveMat);
+        addCyl(g, 0.033, 0.034, 0.028, 12, -0.025, -0.019, 0.056, Math.PI / 2 + 0.30, 0, 0.30, cuffStrapMat);
+        addBox(g, 0.016, 0.014, 0.020, -0.032, -0.002, 0.052, knuckleMat);
+        // Sculpted outer-left palm + armored knuckle plate facing camera
+        const palm = addBox(g, 0.026, 0.058, 0.072, -0.016, -0.006, 0.004, gloveMat);
+        palm.rotation.x = -0.18;
+        const guard = addBox(g, 0.014, 0.052, 0.022, -0.028, -0.008, -0.024, knuckleMat);
+        guard.rotation.x = -0.18;
+        addKnucklePods(g, [
+          [-0.033, 0.011, -0.026],
+          [-0.034, -0.004, -0.024],
+          [-0.034, -0.019, -0.021],
+          [-0.033, -0.033, -0.018],
+        ]);
+        // 4 overlapping articulated support fingers wrapping front of grip
+        for (let f = 0; f < 4; f += 1) {
+          addBox(g, 0.048, 0.013, 0.019, -0.002, 0.010 - f * 0.016, -0.038 + f * 0.002, fingerPadMat);
+        }
+        // Iconic thumbs-forward tactical left thumb resting along left frame below slide
+        const lThumb = addBox(g, 0.016, 0.016, 0.056, -0.020, 0.028, -0.030, fingerPadMat);
+        lThumb.rotation.x = -0.06;
+        addBox(g, 0.014, 0.011, 0.014, -0.020, 0.030, -0.054, knuckleMat);
+        return g;
+      }
+
+      if (style === "forend_left") {
+        // Tactical C-clamp / forend support hand cradling rifle, AWP, or RPG-7 handguard
+        addCyl(g, 0.030, 0.039, 0.30, 12, -0.060, -0.068, 0.148, Math.PI / 2 + 0.42, 0, 0.38, sleeveMat);
+        addCyl(g, 0.033, 0.034, 0.028, 12, -0.028, -0.024, 0.054, Math.PI / 2 + 0.36, 0, 0.32, cuffStrapMat);
+        addBox(g, 0.018, 0.013, 0.020, -0.035, -0.008, 0.048, knuckleMat);
+        // Cupped palm under handguard + outer-left metacarpal shell & carbon knuckles
+        addBox(g, 0.062, 0.024, 0.084, -0.004, -0.020, 0.0, gloveMat);
+        addBox(g, 0.018, 0.042, 0.074, -0.034, -0.004, 0.002, gloveMat);
+        addBox(g, 0.012, 0.020, 0.056, -0.042, 0.002, -0.004, knuckleMat);
+        addKnucklePods(g, [
+          [-0.044, 0.004, -0.024],
+          [-0.045, 0.004, -0.008],
+          [-0.045, 0.002, 0.008],
+          [-0.044, -0.001, 0.023],
+        ]);
+        // 4 curled fingers hugging right side of forend
+        for (let f = 0; f < 4; f += 1) {
+          addBox(g, 0.016, 0.034, 0.015, 0.028, 0.002, -0.026 + f * 0.017, fingerPadMat);
+        }
+        // High tactical thumb riding along left flank of handguard (stays clear below optic/iron rail)
+        const fThumb = addBox(g, 0.016, 0.016, 0.054, -0.032, 0.020, -0.012, fingerPadMat);
+        fThumb.rotation.y = -0.14;
+        fThumb.rotation.x = -0.08;
+        return g;
+      }
+
+      if (style === "side_grip") {
+        // Ergonomic side-console tactical grip (Tank yoke, Torpedo & F-35 designators)
+        addCyl(g, 0.029, 0.038, 0.27, 12, side * 0.036, -0.054, 0.148, Math.PI / 2 + 0.34, 0, -side * 0.26, sleeveMat);
+        addCyl(g, 0.032, 0.033, 0.026, 12, side * 0.018, -0.018, 0.054, Math.PI / 2 + 0.28, 0, -side * 0.20, cuffStrapMat);
+        addBox(g, 0.016, 0.013, 0.018, side * 0.024, -0.003, 0.050, knuckleMat);
+        addBox(g, 0.046, 0.052, 0.072, side * 0.008, -0.004, 0.002, gloveMat);
+        addBox(g, 0.014, 0.044, 0.046, side * 0.030, 0.002, -0.008, knuckleMat);
+        addKnucklePods(g, [
+          [side * 0.034, 0.012, -0.024],
+          [side * 0.035, -0.002, -0.022],
+          [side * 0.035, -0.016, -0.019],
+          [side * 0.034, -0.029, -0.016],
+        ]);
+        for (let f = 0; f < 3; f += 1) {
+          addBox(g, 0.034, 0.014, 0.018, -side * 0.010, 0.006 - f * 0.017, -0.034, fingerPadMat);
+        }
+        const sThumb = addBox(g, 0.017, 0.016, 0.048, -side * 0.014, 0.024, -0.012, fingerPadMat);
+        sThumb.rotation.x = -0.14;
+        return g;
+      }
+
+      // Default: "pistol_right" / "rifle_right" firing hand wrapping pistol grip + trigger guard
+      addCyl(g, 0.030, 0.039, 0.27, 12, 0.024, -0.050, 0.155, Math.PI / 2 + 0.32, 0, -0.20, sleeveMat);
+      addCyl(g, 0.033, 0.034, 0.028, 12, 0.014, -0.016, 0.056, Math.PI / 2 + 0.26, 0, -0.16, cuffStrapMat);
+      addBox(g, 0.018, 0.013, 0.020, 0.016, 0.002, 0.052, knuckleMat);
+      // Sculpted back-of-hand & armored knuckle bridge
+      const rPalm = addBox(g, 0.052, 0.050, 0.072, 0.010, -0.004, 0.006, gloveMat);
+      rPalm.rotation.x = -0.18;
+      const rGuard = addBox(g, 0.056, 0.016, 0.026, 0.012, 0.016, -0.018, knuckleMat);
+      rGuard.rotation.x = -0.18;
+      addKnucklePods(g, [
+        [0.034, 0.014, -0.024],
+        [0.036, 0.000, -0.022],
+        [0.036, -0.015, -0.019],
+        [0.034, -0.029, -0.016],
+      ]);
+      // Middle, ring, pinky fingers wrapped snugly across front of grip
+      for (let f = 0; f < 3; f += 1) {
+        addBox(g, 0.044, 0.014, 0.020, -0.005, -0.008 - f * 0.017, -0.030, fingerPadMat);
+      }
+      // Extended index finger resting cleanly along trigger guard / trigger
+      const triggerFinger = addBox(g, 0.014, 0.014, 0.050, 0.024, 0.012, -0.042, fingerPadMat);
+      triggerFinger.rotation.y = 0.14;
+      // High firing thumb wrapping over backstrap onto left side of grip (visible to camera!)
+      const rThumbBase = addBox(g, 0.020, 0.018, 0.036, -0.016, 0.022, 0.012, gloveMat);
+      rThumbBase.rotation.y = -0.22;
+      const rThumbTip = addBox(g, 0.016, 0.016, 0.036, -0.022, 0.024, -0.016, fingerPadMat);
+      rThumbTip.rotation.x = -0.10;
       return g;
     }
 
@@ -1131,6 +1242,8 @@ function createThreeArcadeEngine(opts) {
       addCyl(pistol, 0.025, 0.025, 0.04, 16, 0, 0.022, -0.05, Math.PI / 2, 0, 0, machinedSteel);
       addCyl(pistol, 0.017, 0.017, 0.05, 16, 0, 0.022, -0.31, Math.PI / 2, 0, 0, amberGlow);
       addBox(pistol, 0.046, 0.054, 0.15, 0, -0.010, -0.01, polymer);
+      const nvGrip = addBox(pistol, 0.038, 0.108, 0.058, 0, -0.068, 0.050, polymer);
+      nvGrip.rotation.x = -0.22;
     } else {
       // Polymer lower frame, trigger guard & angled tactical grip
       addBox(pistol, 0.042, 0.032, 0.24, 0, -0.008, -0.04, polymer);
@@ -1162,12 +1275,13 @@ function createThreeArcadeEngine(opts) {
       addCyl(pistol, 0.018, 0.018, 0.022, 16, 0, 0.026, -0.175, Math.PI / 2, 0, 0, machinedSteel);
       addCyl(pistol, 0.017, 0.017, 0.014, 16, 0, 0.026, -0.345, Math.PI / 2, 0, 0, machinedSteel);
     }
-    const pRHand = buildGlovedHand(1);
-    pRHand.position.set(0.012, -0.070, 0.065);
-    const pLHand = buildGlovedHand(-1);
-    pLHand.position.set(-0.024, -0.080, 0.042);
-    pLHand.rotation.y = 0.28;
+    const pRHand = buildGlovedHand(1, "pistol_right");
+    pRHand.position.set(0.008, -0.054, 0.056);
+    const pLHand = buildGlovedHand(-1, "pistol_left");
+    pLHand.position.set(-0.016, -0.056, 0.044);
+    pLHand.rotation.y = 0.14;
     pistol.add(pRHand, pLHand);
+    pistol.userData.handGroups = [pRHand, pLHand];
     pistol.userData.muzzleFlash = buildMuzzleFlash("pistol");
     pistol.add(pistol.userData.muzzleFlash);
     weaponModels.pistol = pistol;
@@ -1179,6 +1293,8 @@ function createThreeArcadeEngine(opts) {
       addBox(m15, 0.058, 0.062, 0.25, 0, 0.004, -0.02, gunmetal);
       addBox(m15, 0.062, 0.012, 0.25, 0, 0.038, -0.02, machinedSteel);
       addCyl(m15, 0.020, 0.020, 0.06, 16, 0, 0.014, -0.56, Math.PI / 2, 0, 0, holoRed);
+      const nvRifleGrip = addBox(m15, 0.036, 0.098, 0.052, 0, -0.072, 0.078, polymer);
+      nvRifleGrip.rotation.x = -0.24;
     } else {
       addBox(m15, 0.056, 0.066, 0.26, 0, 0.0, 0.0, gunmetal);
       addBox(m15, 0.062, 0.012, 0.26, 0, 0.038, -0.01, machinedSteel); // Picatinny top rail
@@ -1217,12 +1333,12 @@ function createThreeArcadeEngine(opts) {
       holoHood.add(reticleDot);
       m15.add(holoHood);
     }
-    const mRHand = buildGlovedHand(1);
-    mRHand.position.set(0.018, -0.074, 0.092);
-    const mLHand = buildGlovedHand(-1);
-    mLHand.position.set(-0.026, -0.044, -0.25);
-    mLHand.rotation.y = 0.22;
+    const mRHand = buildGlovedHand(1, "rifle_right");
+    mRHand.position.set(0.006, -0.056, 0.078);
+    const mLHand = buildGlovedHand(-1, "forend_left");
+    mLHand.position.set(-0.004, -0.026, -0.245);
     m15.add(mRHand, mLHand);
+    m15.userData.handGroups = [mRHand, mLHand];
     m15.userData.muzzleFlash = buildMuzzleFlash("rifle_m15");
     m15.add(m15.userData.muzzleFlash);
     weaponModels.rifle_m15 = m15;
@@ -1256,12 +1372,12 @@ function createThreeArcadeEngine(opts) {
     akRing.position.set(0, 0.048, -0.59);
     ak47.add(akRing);
     addBox(ak47, 0.004, 0.012, 0.004, 0, 0.048, -0.59, tritium);
-    const akRHand = buildGlovedHand(1);
-    akRHand.position.set(0.018, -0.072, 0.098);
-    const akLHand = buildGlovedHand(-1);
-    akLHand.position.set(-0.026, -0.044, -0.24);
-    akLHand.rotation.y = 0.20;
+    const akRHand = buildGlovedHand(1, "rifle_right");
+    akRHand.position.set(0.006, -0.054, 0.082);
+    const akLHand = buildGlovedHand(-1, "forend_left");
+    akLHand.position.set(-0.004, -0.028, -0.235);
     ak47.add(akRHand, akLHand);
+    ak47.userData.handGroups = [akRHand, akLHand];
     ak47.userData.muzzleFlash = buildMuzzleFlash("rifle_ak47");
     ak47.add(ak47.userData.muzzleFlash);
     weaponModels.rifle_ak47 = ak47;
@@ -1270,6 +1386,9 @@ function createThreeArcadeEngine(opts) {
     const sniper = new THREE.Group();
     const chassisMat = nv ? nvChassis : olive;
     addBox(sniper, 0.060, 0.072, 0.36, 0, -0.006, -0.06, chassisMat);
+    addBox(sniper, 0.046, 0.064, 0.18, 0, -0.012, 0.18, chassisMat);
+    const snGrip = addBox(sniper, 0.038, 0.092, 0.050, 0, -0.066, 0.086, chassisMat);
+    snGrip.rotation.x = -0.24;
     addBox(sniper, 0.052, 0.044, 0.28, 0, 0.026, -0.04, gunmetal);
     addCyl(sniper, 0.015, 0.019, 0.54, 16, 0, 0.028, -0.47, Math.PI / 2, 0, 0, machinedSteel);
     addBox(sniper, 0.036, 0.030, 0.074, 0, 0.028, -0.75, darkSteel);
@@ -1288,11 +1407,12 @@ function createThreeArcadeEngine(opts) {
     addCyl(sniper, 0.031, 0.023, 0.09, 18, 0, 0.084, -0.24, Math.PI / 2, 0, 0, gunmetal);
     addCyl(sniper, 0.025, 0.023, 0.07, 18, 0, 0.084, 0.09, Math.PI / 2, 0, 0, gunmetal);
     addCyl(sniper, 0.022, 0.022, 0.01, 18, 0, 0.084, -0.29, Math.PI / 2, 0, 0, cyanGlow);
-    const snRHand = buildGlovedHand(1);
-    snRHand.position.set(0.020, -0.070, 0.11);
-    const snLHand = buildGlovedHand(-1);
-    snLHand.position.set(-0.026, -0.046, -0.22);
+    const snRHand = buildGlovedHand(1, "rifle_right");
+    snRHand.position.set(0.008, -0.052, 0.088);
+    const snLHand = buildGlovedHand(-1, "forend_left");
+    snLHand.position.set(-0.004, -0.034, -0.215);
     sniper.add(snRHand, snLHand);
+    sniper.userData.handGroups = [snRHand, snLHand];
     sniper.userData.muzzleFlash = buildMuzzleFlash("sniper");
     sniper.add(sniper.userData.muzzleFlash);
     weaponModels.sniper = sniper;
@@ -1313,11 +1433,16 @@ function createThreeArcadeEngine(opts) {
     addBox(bazooka, 0.008, 0.074, 0.008, -0.036, 0.084, -0.34, machinedSteel);
     addBox(bazooka, 0.008, 0.074, 0.008, 0.036, 0.084, -0.34, machinedSteel);
     addBox(bazooka, 0.074, 0.006, 0.008, 0, 0.104, -0.34, tritium);
-    const bzRHand = buildGlovedHand(1);
-    bzRHand.position.set(0.024, -0.068, -0.05);
-    const bzLHand = buildGlovedHand(-1);
-    bzLHand.position.set(-0.028, -0.065, -0.24);
+    // Ergonomic rear trigger grip & front vertical foregrip
+    const bzRearGrip = addBox(bazooka, 0.028, 0.084, 0.034, 0, -0.056, -0.045, polymer);
+    bzRearGrip.rotation.x = -0.18;
+    addBox(bazooka, 0.028, 0.074, 0.032, 0, -0.048, -0.235, polymer);
+    const bzRHand = buildGlovedHand(1, "rifle_right");
+    bzRHand.position.set(0.008, -0.052, -0.045);
+    const bzLHand = buildGlovedHand(-1, "forend_left");
+    bzLHand.position.set(-0.006, -0.046, -0.235);
     bazooka.add(bzRHand, bzLHand);
+    bazooka.userData.handGroups = [bzRHand, bzLHand];
     bazooka.userData.muzzleFlash = buildMuzzleFlash("bazooka");
     bazooka.add(bazooka.userData.muzzleFlash);
     weaponModels.bazooka = bazooka;
@@ -1328,9 +1453,14 @@ function createThreeArcadeEngine(opts) {
     addCyl(tank, 0.048, 0.058, 0.62, 22, 0, 0.018, -0.38, Math.PI / 2, 0, 0, nv ? nvChassis : olive);
     addCyl(tank, 0.072, 0.072, 0.16, 22, 0, 0.018, -0.40, Math.PI / 2, 0, 0, machinedSteel);
     addCyl(tank, 0.044, 0.044, 0.02, 22, 0, 0.018, -0.69, Math.PI / 2, 0, 0, nv ? cyanGlow : amberGlow);
-    const tkRHand = buildGlovedHand(1);
-    tkRHand.position.set(0.036, -0.080, 0.04);
-    tank.add(tkRHand);
+    addBox(tank, 0.024, 0.076, 0.032, 0.048, -0.052, 0.020, darkSteel);
+    addBox(tank, 0.024, 0.072, 0.032, -0.056, -0.048, -0.125, darkSteel);
+    const tkRHand = buildGlovedHand(1, "side_grip");
+    tkRHand.position.set(0.048, -0.046, 0.020);
+    const tkLHand = buildGlovedHand(-1, "side_grip");
+    tkLHand.position.set(-0.056, -0.042, -0.125);
+    tank.add(tkRHand, tkLHand);
+    tank.userData.handGroups = [tkRHand, tkLHand];
     tank.userData.muzzleFlash = buildMuzzleFlash("tank");
     tank.add(tank.userData.muzzleFlash);
     weaponModels.tank = tank;
@@ -1341,11 +1471,12 @@ function createThreeArcadeEngine(opts) {
     addBox(torpedo, 0.116, 0.012, 0.22, 0, 0.054, -0.14, machinedSteel);
     addCyl(torpedo, 0.028, 0.030, 0.18, 18, 0, 0.018, -0.33, Math.PI / 2, 0, 0, machinedSteel);
     addBox(torpedo, 0.082, 0.054, 0.01, 0, 0.015, -0.016, cyanGlow);
-    const tpRHand = buildGlovedHand(1);
-    tpRHand.position.set(0.056, -0.058, -0.05);
-    const tpLHand = buildGlovedHand(-1);
-    tpLHand.position.set(-0.056, -0.058, -0.05);
+    const tpRHand = buildGlovedHand(1, "side_grip");
+    tpRHand.position.set(0.058, -0.032, -0.060);
+    const tpLHand = buildGlovedHand(-1, "side_grip");
+    tpLHand.position.set(-0.058, -0.032, -0.060);
     torpedo.add(tpRHand, tpLHand);
+    torpedo.userData.handGroups = [tpRHand, tpLHand];
     torpedo.userData.muzzleFlash = buildMuzzleFlash("torpedo");
     torpedo.add(torpedo.userData.muzzleFlash);
     weaponModels.torpedo = torpedo;
@@ -1358,11 +1489,12 @@ function createThreeArcadeEngine(opts) {
     addCyl(f35, 0.022, 0.024, 0.12, 16, 0.032, 0.016, -0.22, Math.PI / 2, 0, 0, machinedSteel);
     addCyl(f35, 0.016, 0.016, 0.012, 16, 0.032, 0.016, -0.285, Math.PI / 2, 0, 0, nv ? cyanGlow : purpleGlow);
     addBox(f35, 0.092, 0.050, 0.01, 0, 0.012, -0.006, nv ? cyanGlow : purpleGlow);
-    const fRHand = buildGlovedHand(1);
-    fRHand.position.set(0.064, -0.052, -0.05);
-    const fLHand = buildGlovedHand(-1);
-    fLHand.position.set(-0.064, -0.052, -0.05);
+    const fRHand = buildGlovedHand(1, "side_grip");
+    fRHand.position.set(0.066, -0.028, -0.058);
+    const fLHand = buildGlovedHand(-1, "side_grip");
+    fLHand.position.set(-0.066, -0.028, -0.058);
     f35.add(fRHand, fLHand);
+    f35.userData.handGroups = [fRHand, fLHand];
     f35.userData.muzzleFlash = buildMuzzleFlash("f35");
     f35.add(f35.userData.muzzleFlash);
     weaponModels.f35 = f35;
@@ -1685,7 +1817,7 @@ function createThreeArcadeEngine(opts) {
           if (state.wave <= 2 && hits[0]) {
             const pt = hit.point;
             let bestT = null;
-            let bestD = 0.42;
+            let bestD = 0.54;
             for (const t of state.targets) {
               if (t.corrupted && t.hp <= 0) continue;
               if (t.worldPos) {
@@ -1802,13 +1934,13 @@ function createThreeArcadeEngine(opts) {
 
     // Gentle anatomical specimen presentation rotation + hover bob
     if (brainRig) {
-      const targetScale = state.wave === 5 && state.boss ? 1.42 : 1.0;
+      const targetScale = state.wave === 5 && state.boss ? 1.24 : 1.0;
       const curS = brainRig.scale.x + (targetScale - brainRig.scale.x) * Math.min(1, dt * 4.5);
       brainRig.scale.setScalar(curS);
       const spinSpeed = state.wave === 5 ? 0.52 : state.wave === 2 ? 0.34 : 0.24;
       if (!reducedMotion) {
         brainRig.rotation.y += dt * spinSpeed;
-        brainRig.position.y = 0.10 + Math.sin(state.time * 1.9) * 0.06;
+        brainRig.position.y = BRAIN_REST_Y + Math.sin(state.time * 1.9) * 0.05;
       }
       brainRig.updateMatrixWorld(true);
     }
@@ -1848,10 +1980,10 @@ function createThreeArcadeEngine(opts) {
         const t = state.targets.find((item) => item.id === id);
         if (!t) continue;
         const ang = state.time * (0.72 + (t.speedX || 0.9) * 0.32) + (t.phase || 0);
-        const rad = 2.05 + Math.sin(state.time * 1.3 + (t.seed || 0)) * 0.42;
+        const rad = 2.25 + Math.sin(state.time * 1.3 + (t.seed || 0)) * 0.38;
         const dx = Math.cos(ang) * rad;
         const dy = ((t.baseY || 0.4) - 0.42) * 2.4 + Math.sin(state.time * (t.speedY || 1.2) + (t.phase || 0)) * 0.48;
-        const dz = -3.35 + Math.sin(ang) * 1.45;
+        const dz = -3.35 + Math.sin(ang) * 1.55;
         dm.position.set(dx, dy, dz);
         dm.lookAt(cameraWorld.position);
         if (dm.userData.gimbal) dm.userData.gimbal.rotation.z += dt * 3.8;
@@ -1889,7 +2021,7 @@ function createThreeArcadeEngine(opts) {
         const t = state.targets.find((item) => item.id === id);
         if (!t) continue;
         const a = (t.ang || 0) + state.time * 1.35;
-        bm.position.set(Math.cos(a) * 1.95, Math.sin(a * 1.2) * 0.72, Math.sin(a) * 1.45);
+        bm.position.set(Math.cos(a) * 2.15, Math.sin(a * 1.2) * 0.76, Math.sin(a) * 1.65);
         bm.rotation.y += dt * 2.8;
         if (bm.userData.halo) bm.userData.halo.rotation.x += dt * 3.4;
         const worldPos = bm.position.clone().add(bossGroup.position);
@@ -2172,7 +2304,7 @@ function createThreeArcadeEngine(opts) {
           box.getCenter(center);
           box.getSize(size);
           const radius = Math.max(1, size.length() * 0.5);
-          const scale = 1.48 / radius;
+          const scale = BRAIN_NORM_RADIUS / radius;
           root.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
           root.scale.setScalar(scale);
 
@@ -2225,10 +2357,38 @@ function createThreeArcadeEngine(opts) {
 
   boot();
 
+  function getVisualTelemetry(w, h) {
+    const out = {
+      brainNormRadius: BRAIN_NORM_RADIUS,
+      brainRestY: BRAIN_REST_Y,
+      brainWorldY: brainRig ? Number(brainRig.position.y.toFixed(3)) : BRAIN_REST_Y,
+      activeWeaponKey: activeWeaponKey(),
+      vmHands: [],
+    };
+    if (!active || !THREE || !cameraVM || !weaponPivot) return out;
+    const grp = weaponModels[activeWeaponKey()];
+    const hands = grp && Array.isArray(grp.userData?.handGroups) ? grp.userData.handGroups : [];
+    if (!hands.length) return out;
+    weaponPivot.updateMatrixWorld(true);
+    cameraVM.updateMatrixWorld(true);
+    for (const hg of hands) {
+      const p = new THREE.Vector3(0, 0, 0).applyMatrix4(hg.matrixWorld).project(cameraVM);
+      out.vmHands.push({
+        side: hg.userData.handSide || 0,
+        style: hg.userData.handStyle || "",
+        visible: Boolean(weaponPivot.visible && grp.visible),
+        x: Number(((p.x * 0.5 + 0.5) * w).toFixed(1)),
+        y: Number(((-p.y * 0.5 + 0.5) * h).toFixed(1)),
+      });
+    }
+    return out;
+  }
+
   return {
     isActive: () => active,
     isGlbLoaded: () => glbLoaded,
     hasEnvMap: () => Boolean(envRenderTarget && envRenderTarget.texture && sceneVM && sceneVM.environment && sceneWorld && sceneWorld.environment),
+    getVisualTelemetry,
     syncCameraPose,
     resize,
     render,
@@ -2432,6 +2592,12 @@ export default function (component) {
 
   function syncDebugSnapshot() {
     if (!parentElement) return;
+    const rect = typeof canvas.getBoundingClientRect === "function" ? canvas.getBoundingClientRect() : null;
+    const vw = Math.max(320, Math.floor((rect && rect.width) || 880));
+    const vh = Math.max(360, Math.floor((rect && rect.height) || 540));
+    const vmTel = threeEngine && typeof threeEngine.getVisualTelemetry === "function"
+      ? threeEngine.getVisualTelemetry(vw, vh)
+      : null;
     parentElement.__qcArcadeState = {
       phase: state.phase,
       wave: state.wave,
@@ -2441,6 +2607,9 @@ export default function (component) {
       rendererMode: threeEngine && threeEngine.isActive() ? "three_3d" : "canvas_2d",
       envMapActive: Boolean(threeEngine && typeof threeEngine.hasEnvMap === "function" && threeEngine.hasEnvMap()),
       brainAtlasUrl: assetUrls.brain_atlas_glb || "",
+      brainNormRadius: vmTel ? vmTel.brainNormRadius : null,
+      brainWorldY: vmTel ? vmTel.brainWorldY : null,
+      vmHands: vmTel ? vmTel.vmHands : [],
       scoped: isScoped(),
       adsBlend: Number(state.adsBlend.toFixed(3)),
       sniperZoom: state.sniperZoom,
@@ -2610,7 +2779,7 @@ export default function (component) {
     if (menuLockBtn) menuLockBtn.textContent = state.pointerLocked ? "🔓 Release Lock" : "🎯 Engage Lock";
     if (lockHintEl) {
       lockHintEl.textContent = state.pointerLocked
-        ? "FPS POINTER-LOCK ACTIVE · LMB: Fire · RMB: ADS/Scope · F: 3.5×/8× · ESC: Unlock"
+        ? "FPS LOCK ON · LMB: Fire · RMB: ADS/Scope · F: 3.5×/8× · ESC: Unlock"
         : "LMB: Fire · RMB: ADS/Scope · F: 3.5×/8× · 1–7: Arsenal · L: FPS Lock";
     }
     if (canvas && canvas.style) {
@@ -5234,17 +5403,19 @@ export default function (component) {
   }
 
   function drawHudBanners(c, w, h) {
+    const waveBaseY = state.wave === 5 && state.boss ? 42 : 12;
+    const waveBh = state.waveBannerSub ? 50 : 34;
+
     // Dramatic Upper-Center Wave Transition Banner
     if (state.waveBannerTimer > 0 && state.waveBannerText) {
       const alpha = Math.min(1, state.waveBannerTimer * 1.8, (state.waveBannerMax - state.waveBannerTimer) * 5.0 + 0.15);
       const bw = Math.min(540, w - 40);
-      const bh = state.waveBannerSub ? 50 : 34;
       const bx = (w - bw) * 0.5;
-      const by = state.wave === 5 && state.boss ? 48 : 22;
+      const by = waveBaseY;
 
       c.save();
       c.globalAlpha = Math.max(0, Math.min(1, alpha));
-      roundRectPath(c, bx, by, bw, bh, 9);
+      roundRectPath(c, bx, by, bw, waveBh, 9);
       c.fillStyle = "rgba(8, 13, 25, 0.88)";
       c.fill();
       c.strokeStyle = state.waveBannerColor;
@@ -5263,18 +5434,17 @@ export default function (component) {
       c.restore();
     }
 
-    // Upper-Center Feedback / Penalty Toast (below top HUD bar — zero overlap with brain or bottom hint!)
+    // Upper-Center Feedback / Penalty Toast (cleanly stacked below Wave banner, zero overlap over hero brain!)
     if (state.bannerTimer > 0 && state.bannerText) {
       c.save();
       c.globalAlpha = Math.min(1, state.bannerTimer * 1.8);
       c.font = "800 12px system-ui, sans-serif";
       const tw = Math.min(w - 36, Math.max(220, measureTextSafe(c, state.bannerText) + 36));
       const bx = (w - tw) * 0.5;
-      let by = state.wave === 5 && state.boss ? 44 : 12;
-      if (state.waveBannerTimer > 0 && state.waveBannerText) {
-        by += state.waveBannerSub ? 64 : 48;
-      }
-      roundRectPath(c, bx, by, tw, 30, 8);
+      const by = state.waveBannerTimer > 0 && state.waveBannerText
+        ? waveBaseY + waveBh + 8
+        : waveBaseY;
+      roundRectPath(c, bx, by, tw, 28, 8);
       c.fillStyle = "rgba(5, 9, 18, 0.92)";
       c.fill();
       c.strokeStyle = state.bannerColor;
@@ -5282,7 +5452,7 @@ export default function (component) {
       c.stroke();
       c.fillStyle = state.bannerColor;
       c.textAlign = "center";
-      c.fillText(state.bannerText, w * 0.5, by + 19);
+      c.fillText(state.bannerText, w * 0.5, by + 18);
       c.restore();
     }
   }
@@ -5306,7 +5476,7 @@ export default function (component) {
     if (state.wave === 5 && state.boss && state.boss.hp > 0) {
       const bw = Math.min(460, w - 80);
       const bx = (w - bw) * 0.5;
-      const by = 14;
+      const by = 12;
       const hpFrac = Math.max(0, state.boss.hp / state.boss.maxHp);
       c.save();
       roundRectPath(c, bx, by, bw, 22, 6);
